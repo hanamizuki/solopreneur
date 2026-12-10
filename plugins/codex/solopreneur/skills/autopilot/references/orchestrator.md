@@ -174,9 +174,9 @@ For each executable PR, run its two stages as two Agent calls:
    result may report null or drift.
    A review agent that dies, is refused, or returns no Result JSON still ends
    this PR: its final result is `failed`, with the hand-off's `github_number`
-   and `worktree_path` and an `error` saying what happened and that the PR is
-   open and can be finished with `/greenlight` and `/merge-pr` — the row the
-   wave script reports.
+   and `worktree_path` and an `error` saying what happened and to check the PR
+   (if it is still open, it can be finished with `/greenlight` and
+   `/merge-pr`) — the row the wave script reports.
 
 Dispatch every PR's implement agent first; each review agent starts as soon as
 its own implement agent reports, without waiting for the rest of the wave.

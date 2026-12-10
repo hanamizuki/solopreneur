@@ -160,7 +160,8 @@ re-implement it. Follow Steps 5–8 below in order.
 `{WORKTREE_PATH}`, on branch `{BRANCH}`. Your shell does NOT start there and
 resets between commands, so:
 - Start every shell command with `cd "{WORKTREE_PATH}" && …` (quoted — the path
-  may contain spaces), and give every file tool an absolute path under it. The
+  may contain spaces; backslash-escape any `$`, backtick, `"` or backslash in
+  it), and give every file tool an absolute path under it. The
   one repository path outside it you may touch is the spec below, read-only; a
   skill's own files, config and temp files are not covered by this rule.
 - Do not create, rename, remove, or switch a worktree or branch yourself. What
@@ -205,6 +206,9 @@ Invoke the /greenlight skill to run the automated code review loop, **always wit
 prompt, and `unattended` is what makes greenlight pick a defensible default gate and
 keep going instead of blocking on input.
 
+Where /greenlight would ask whether to process review feedback that is already on the
+PR, the answer is yes — process it first.
+
 When the plan set a size for this PR, also pass `size={SIZE}` so review weight matches
 the planned risk; greenlight still recomputes the size from the real diff and takes the
 upward max, so the token never under-reviews. When the plan recorded a reviewer
@@ -243,7 +247,8 @@ at most 4 calls per pushed SHA (the 10 minutes).
 foreground command to the background once it has run for 180 seconds.)
 
     END=$(( $(date +%s) + 150 ))
-    until <outcome decided: head caught up, checks reported, none still pending>; do
+    # decided = head caught up AND checks reported AND (a check failed OR none still pending)
+    until <outcome decided>; do
       LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
       sleep $(( LEFT < 30 ? LEFT : 30 ))
     done
@@ -257,7 +262,8 @@ foreground command to the background once it has run for 180 seconds.)
   Absence of checks is never a pass.
 - All checks green for `PUSHED_SHA` → invoke /merge-pr skill (which
   re-verifies the same head-SHA gate before merging).
-- Any check failed → read CI log, attempt one fix. After pushing the fix,
+- Any check failed (even while others are still running) → read CI log,
+  attempt one fix. After pushing the fix,
   re-capture `PUSHED_SHA=$(git rev-parse HEAD)` and restart this gate from the
   headRefOid check — the new commit needs its own CI and must never inherit the
   old SHA's result. If still failing → stop

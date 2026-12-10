@@ -139,6 +139,7 @@ test('a review agent that dies keeps the PR number so the PR can be finished by 
   assert.equal(out.results[0].github_number, 7);
   assert.equal(out.results[0].worktree_path, '/wt/pr1');
   assert.match(out.results[0].error, /#7/);
+  assert.match(out.results[0].error, /check PR #7 — if it is still open/);
 });
 
 test('a review agent() call that throws keeps the PR number as well', async () => {

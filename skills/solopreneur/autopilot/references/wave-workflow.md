@@ -77,8 +77,8 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
      { agentType: 'general-purpose', schema: RESULT_SCHEMA, … })`. It runs
      `/greenlight`, the CI gate and `/merge-pr` inside the implement stage's
      worktree. **No `isolation`** — a second worktree could not check out the
-     PR's branch. The script never retries it: the PR is open, and
-     `/greenlight` can simply be run on it again. (The
+     PR's branch. The script never retries it: the PR exists, and while it is
+     open `/greenlight` can simply be run on it again. (The
      orchestrator does re-dispatch it after a transient reviewer outage —
      `orchestrator.md` Step 3.) A review agent that dies and an `agent()` call
      that throws are reported alike: `failed`, keeping the PR number and the
@@ -324,7 +324,7 @@ async function runPr(pr) {
   // worktree could not check out the PR's branch. That relies on Claude Code
   // keeping a subagent worktree that has new commits (it removes only a clean,
   // commit-less one).
-  // ponytail: no retry — the PR is open and /greenlight is re-entrant, so a
+  // ponytail: no retry — the PR exists and /greenlight is re-entrant, so a
   // human can resume it; add one if dead review agents turn out to be common.
   let review = null;
   let reviewDied = "returned null (died or skipped)";
@@ -340,14 +340,16 @@ async function runPr(pr) {
     );
   } catch (e) {
     // agent() itself can throw — e.g. once the turn's token budget is spent.
-    // The PR is open either way, so its number must survive: letting this
+    // The PR exists either way, so its number must survive: letting this
     // propagate would reach the null guard in (d), which knows no PR number.
     reviewDied = "threw: " + (e && e.message ? e.message : String(e));
   }
   if (review === null) {
+    // The agent may have died after merging, so ask for a look at the PR
+    // rather than asserting it is still open.
     return result("failed", impl.github_number, null,
-      "review agent " + reviewDied + "; PR #" + impl.github_number +
-      " is open — finish it with /greenlight and /merge-pr");
+      "review agent " + reviewDied + "; check PR #" + impl.github_number +
+      " — if it is still open, finish it with /greenlight and /merge-pr");
   }
   // The PR number is the implement stage's: it opened the PR, and a
   // model-reported copy from the review stage could drift.
