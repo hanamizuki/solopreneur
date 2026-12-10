@@ -12,8 +12,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RECIPES } from '../scripts/reviewer-registry.mjs';
 
-const md = fs.readFileSync(
-  path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md'), 'utf8');
+const skillDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const md = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+
+// Everything an agent can be told to execute: the skill body plus the reference
+// files it sends a run to (the mode-specific flows live there, not in SKILL.md).
+const instructionFiles = [
+  ['SKILL.md', md],
+  ...fs.readdirSync(path.join(skillDir, 'references'))
+    .filter((name) => name.endsWith('.md'))
+    .sort()
+    .map((name) => [`references/${name}`,
+      fs.readFileSync(path.join(skillDir, 'references', name), 'utf8')]),
+];
 
 /**
  * Markdown table rows whose first cell is exactly one backticked token, keyed by
@@ -69,9 +80,46 @@ test('no loop depends on the shell splitting an unquoted expansion', () => {
   // activity detection had been silently returning an empty bot list because of
   // exactly this line. The failure is invisible by construction — the loop body
   // just runs against garbage — so guard the shape, not the symptom.
-  const offenders = md.split('\n')
-    .map((line, i) => [i + 1, line])
-    .filter(([, line]) => /^\s*for\s+\w+\s+in\s+\$[\w{]/.test(line));
+  const offenders = instructionFiles.flatMap(([name, text]) => text.split('\n')
+    .map((line, i) => [`${name}:${i + 1}`, line])
+    .filter(([, line]) => /^\s*for\s+\w+\s+in\s+\$[\w{]/.test(line)));
   assert.deepEqual(offenders, [],
     'use `while IFS= read -r x; do … done <<< "$list"` instead of `for x in $list`');
+});
+
+test('every references/ file the skill body points at exists, and none is orphaned', () => {
+  const onDisk = instructionFiles.map(([name]) => name).filter((name) => name !== 'SKILL.md');
+  // Not preceded by a path segment: `../autopilot/references/x.md` is another skill's file.
+  const pointedAt = [...new Set(md.match(/(?<![\w./-])references\/[\w-]+\.md/g) ?? [])];
+  assert.deepEqual(pointedAt.filter((name) => !onDisk.includes(name)), [],
+    'SKILL.md points at a reference file that does not exist');
+  assert.deepEqual(onDisk.filter((name) => !pointedAt.includes(name)), [],
+    'a reference file is never mentioned in SKILL.md, so no run would ever read it');
+});
+
+test('links between the skill body and its references resolve', () => {
+  // GitHub's heading slug: lowercase, drop punctuation except hyphens, spaces to hyphens.
+  const slug = (heading) => heading.trim().toLowerCase().replace(/`/g, '')
+    .replace(/[^\p{L}\p{N}_\- ]/gu, '').replace(/ /g, '-');
+  const anchors = new Map(instructionFiles.map(([name, text]) => {
+    const found = new Set();
+    let fenced = false;
+    for (const line of text.split('\n')) {
+      if (line.trimStart().startsWith('```')) { fenced = !fenced; continue; }
+      const heading = fenced ? null : line.match(/^#{1,6}\s+(.*)$/);
+      if (heading) found.add(slug(heading[1]));
+    }
+    return [name, found];
+  }));
+  const broken = [];
+  for (const [name, text] of instructionFiles) {
+    for (const [, target, anchor] of text.matchAll(/\]\(([\w./-]*)#([^)]+)\)/g)) {
+      if (/^https?:/.test(target)) continue;
+      const file = target === '' ? name
+        : path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
+      if (!anchors.has(file)) continue;   // a link out of this skill — not ours to check
+      if (!anchors.get(file).has(anchor)) broken.push(`${name} -> ${target}#${anchor}`);
+    }
+  }
+  assert.deepEqual(broken, []);
 });
