@@ -114,8 +114,10 @@ task-completion event.
    `output_file`. On `status: "failed"` / `"stopped"`, the wave did not
    complete. If the failure is the script refusing its arguments (the error
    names `args.prs`), no agent ran: fix the prompt assembly and launch again.
-   Otherwise roll the batch back to `pending` and fall back to Step 2b (or
-   re-dispatch); if the session died while waiting, the Phase 0 reset recovers
+   Otherwise roll the batch back and fall back to Step 2b (or re-dispatch) —
+   each PR returns to `pending` only after the leftover check Step 3's fallback
+   mode makes before a re-queue; a PR whose branch or open PR already exists is
+   `blocked` instead, with that PR's number; if the session died while waiting, the Phase 0 reset recovers
    the stuck `implementing` PRs on the next run.
 5. Branch on the payload read from `output_file`:
    - `{ error: "file-overlap", pairs: [...] }` — no agent ran; roll the batch's
@@ -182,7 +184,8 @@ For each executable PR, run its two stages as two Agent calls:
    (if it is still open, it can be finished with `/greenlight` and
    `/merge-pr`) — the row the wave script reports.
 
-Dispatch every PR's implement agent first; each review agent starts as soon as
+Dispatch every PR's implement agent first, in one message so they run
+concurrently; each review agent starts as soon as
 its own implement agent reports, without waiting for the rest of the wave.
 
 **Important**: When using `isolation: "worktree"`, the worktree branch name is auto-generated
@@ -198,10 +201,12 @@ The wave was dispatched by either Step 2a (Workflow) or Step 2b (fallback
 Agent) — process results accordingly.
 
 **One exception, in both modes — a transient review halt.** When a PR's final
-result is a failure whose `error` carries `reason_class: transient-dependency`
-(greenlight stopped because its reviewers were down, and the review agent
-copies the halt's class and payload path into `error`), the PR is not blocked
-yet. Set every such PR aside first — a wave can hold more than one — and record
+result is a review-stage failure (`stage: "review"` in a workflow row; the
+review agent's own result in fallback mode) whose `error` carries
+`reason_class: transient-dependency` (greenlight stopped because its reviewers
+were down, and the review agent copies the halt's class and payload path into
+`error`), the PR is not blocked yet. An implement-stage failure never
+qualifies, whatever its error text quotes. Set every such PR aside first — a wave can hold more than one — and record
 its `number` and `worktree`; apply the results of the wave's other PRs to
 state.json as below. Then wait 60 seconds — start `sleep 60` as a background
 shell command and end the turn; its completion re-invokes this session the
@@ -258,9 +263,10 @@ hand-off when the review stage never ran):
   - The implement stage ended without opening a PR — it died, or its hand-off
     is `failed`/`blocked` with a null `github_number` — and `retry_count < 2` →
     first check that it left nothing a fresh attempt would collide with:
-    `gh pr list --head <the PR's branch>` lists no open PR, and
-    `git branch --list <the PR's branch>` prints nothing. Then update
-    state.json: status → `pending`, retry_count += 1
+    `gh pr list --head <the PR's branch>` lists no open PR, and neither
+    `git branch --list <the PR's branch>` nor
+    `git ls-remote --heads origin <the PR's branch>` prints anything. Then
+    update state.json: status → `pending`, retry_count += 1
   - Anything else (a review-stage failure, an implement failure after
     `gh pr create`, an incomplete `success` hand-off, an attempt that left an
     open PR or its branch behind, or retries exhausted) → update state.json:

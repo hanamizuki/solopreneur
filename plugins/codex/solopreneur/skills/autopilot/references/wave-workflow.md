@@ -84,7 +84,7 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
      `orchestrator.md` Step 3.) A review agent that dies and an `agent()` call
      that throws are reported alike: `failed`, keeping the PR number and the
      worktree path.
-4. **Return** `{ results: [{ pr_id, status, github_number, worktree_path,
+4. **Return** `{ results: [{ pr_id, stage, status, github_number, worktree_path,
    review_summary, error, attempts }] }`. `github_number` and `worktree_path`
    always come from the implement stage; `status` is the review stage's when it
    ran, the implement stage's otherwise — except that a review `success` naming
@@ -116,6 +116,7 @@ The orchestrator consumes each element of `results` and writes state.json
 |-----------------------|--------------------|-------|
 | `status == "success"` | PR status → `merged` | Merged path (the review agent ran `/merge-pr`) — once the orchestrator has confirmed the PR's state is `MERGED` (`orchestrator.md` Step 3). |
 | `status != "success"` | PR status → `blocked` | **Final** for the wave — in-script retries already happened; do NOT re-queue to `pending`. One exception: a `transient-dependency` review halt, which the orchestrator re-dispatches first (`orchestrator.md` Step 3). |
+| `stage` | — (not stored) | `implement` or `review`: which stage produced the row. Only a `review` row can be a transient review halt (`orchestrator.md` Step 3). |
 | `github_number` | `number` | May be non-null even for a blocked PR (it was opened, then stuck). |
 | `worktree_path` | `worktree` | Where the PR's worktree is; null when no implement attempt reported one. A blocked PR that has one can be finished there by hand. |
 | `review_summary` | `review_summary` | Object or null. |
@@ -268,9 +269,14 @@ function fill(template, values) {
 async function runPr(pr) {
   let attempts = 0;
   let impl = null;
+  // Which stage a row comes from. The orchestrator retries a transient review
+  // halt, and it must not mistake an implement failure whose error merely
+  // quotes the same words for one.
+  let stage = "implement";
   function result(status, githubNumber, reviewSummary, error) {
     return {
       pr_id: pr.id,
+      stage: stage,
       status: status,
       github_number: githubNumber,
       // Where the PR's worktree is, so the orchestrator can record it and a
@@ -332,6 +338,7 @@ async function runPr(pr) {
   // commit-less one).
   // ponytail: no retry — the PR exists and /greenlight is re-entrant, so a
   // human can resume it; add one if dead review agents turn out to be common.
+  stage = "review";
   let review = null;
   let reviewDied = "returned null (died or skipped)";
   try {
@@ -386,6 +393,7 @@ return {
     if (r === null) {
       return {
         pr_id: prs[i].id,
+        stage: "implement",
         status: "failed",
         github_number: null,
         worktree_path: null,

@@ -50,9 +50,10 @@ worktree by absolute path, prefixing every shell command with a `cd` into it
 that stops the whole command when it fails.
 This relies on Claude Code keeping a subagent worktree that contains new commits
 (it removes only a clean, commit-less one). On entry the review agent checks
-that the worktree is the right one, clean, and at the PR's current head. Untracked files under
-`docs/loops/` do not count: a halted review leaves its payload there, and the
-retry has to get past it. The payload stays untracked — never committed — and
+that the worktree is the right one, clean, and at the PR's current head.
+Untracked halt payloads — files in a `halts/` directory under `docs/loops/` —
+do not count: a halted review leaves its payload there, and the retry has to
+get past it. The payload stays untracked — never committed — and
 the review agent does not count it when `/greenlight` runs its own clean-tree
 check either. Agents and scripts the review dispatches start in the
 orchestrator's checkout as well, so every prompt it writes opens with the
@@ -95,15 +96,16 @@ implementation.
 
 | Situation | Result |
 |---|---|
-| Implement agent dies, or fails before opening a PR | Retried in a fresh worktree, up to `max_retries` extra attempts. The Agent fallback first checks that the attempt left no open PR and no branch behind; if it did, the failure is final |
+| Implement agent dies, or fails before opening a PR | Retried in a fresh worktree, up to `max_retries` extra attempts. The Agent fallback first checks that the attempt left no open PR and no branch, local or remote, behind; if it did, the failure is final |
 | Implement agent fails after opening a PR | Terminal — a new attempt would collide with the open PR |
 | Implement reports success without a PR number or worktree path | Blocked; the review stage is not started |
 | Review agent dies, or the call that starts it throws | Failed, carrying the PR number and worktree path; the PR is normally still open — the error says to check — and `/greenlight` can be re-run on it |
 | Review reports blocked or failed | Passed through as the PR's result |
 | Review reports success | Recorded as merged only after the orchestrator has confirmed with GitHub that the PR is merged; otherwise blocked. A dependent PR never starts on a base that lacks the change |
-| Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure — in scheduled and run-now runs alike. The wave is not finished until every such PR has its final result |
+| Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure — in scheduled and run-now runs alike. Only a review-stage result counts: every workflow row names the stage that produced it, so an implement failure that merely quotes the same words is never retried as a review. The wave is not finished until every such PR has its final result |
 | The Agent fallback gets a review result with no PR number | The hand-off's number is kept — the review result never overrides it |
 | Review reports success for a different PR number | Blocked — the hand-off's PR is not recorded as merged |
+| A wave fails or is stopped after launch | Scheduled runs re-queue a PR only after the same leftover check; a PR whose branch or open PR already exists is blocked. Run-now dispatches nothing again on its own, and a run someone stopped stays stopped |
 | A PR's implement or review prompt is missing, blank, or not a string | The wave refuses to launch, before any agent runs. The orchestrator fixes the prompt assembly and launches again instead of falling back to per-PR agents |
 
 A review agent that dies or reports a failure is not retried; only the transient
@@ -113,7 +115,8 @@ blocked, and once a PR exists its failure is final for the run — never re-queu
 to `pending`.
 
 The implement stage's PR number is authoritative. A number reported by the
-review agent is ignored.
+review agent never replaces it, and a success that names a different one is
+blocked.
 
 ## Codex V1
 

@@ -391,8 +391,12 @@ the explicit worktree passes validation.
      response (`{ status, taskId, error? }`); if `error` is set the script failed
      its syntax check — fall back to the Agent path. Otherwise wait for the
      matching `task_notification` completion event and read the workflow result
-     from its `output_file`. A `failed` or `stopped` event carries no result:
-     handle it as orchestrator.md Step 2a item 4 does.
+     from its `output_file`. A `failed` or `stopped` event carries no result, and
+     run-now never falls back on its own after a launch. `stopped`: someone
+     stopped the run — report that and dispatch nothing. A script that refused
+     its arguments (the error names `args.prs`) ran no agent — fix the prompt
+     assembly and launch again. Any other failure: report it, with what
+     `gh pr list --head <branch>` shows, and stop.
    - `results[0]` from that payload is this PR's result row (fields:
      `references/wave-workflow.md`, "Result mapping") — in-script retries and
      the hand-off between the two agents are already handled.

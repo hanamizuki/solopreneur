@@ -82,7 +82,7 @@ test('review and merge run in a second agent that reuses the implement worktree'
 
   assert.deepEqual(out, {
     results: [{
-      pr_id: 'pr1', status: 'success', github_number: 7, worktree_path: '/wt/pr1',
+      pr_id: 'pr1', stage: 'review', status: 'success', github_number: 7, worktree_path: '/wt/pr1',
       review_summary: merged.review_summary, error: null, attempts: 1,
     }],
   });
@@ -105,7 +105,7 @@ test('an implement failure that already opened a PR is terminal and skips review
 
   assert.equal(calls.length, 1);
   assert.deepEqual(out.results[0], {
-    pr_id: 'pr1', status: 'blocked', github_number: 9, worktree_path: '/wt/pr1',
+    pr_id: 'pr1', stage: 'implement', status: 'blocked', github_number: 9, worktree_path: '/wt/pr1',
     review_summary: null, error: 'push rejected', attempts: 1,
   });
 });
@@ -162,9 +162,30 @@ test('a review that stops is passed through with its error, so a transient halt 
   const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
 
   assert.deepEqual(out.results[0], {
-    pr_id: 'pr1', status: 'blocked', github_number: 7, worktree_path: '/wt/pr1',
+    pr_id: 'pr1', stage: 'review', status: 'blocked', github_number: 7, worktree_path: '/wt/pr1',
     review_summary: null, error: halted.error, attempts: 1,
   });
+});
+
+test('every row says which stage produced it, so only a review halt can be retried as one', async () => {
+  // The orchestrator re-dispatches the review agent on a transient review
+  // halt. An implement failure whose error merely quotes the same words (a
+  // failing test's output, say) must not be mistaken for one.
+  const quoted = 'acceptance test failed: expected "reason_class: transient-dependency"';
+  const afterPr = { ...implemented, status: 'failed', error: quoted };
+  const first = runtime([afterPr]);
+  const out1 = await script({ prs: [pr()], max_retries: 0 }, first.agent, parallel);
+  assert.equal(first.calls.length, 1);
+  assert.equal(out1.results[0].stage, 'implement');
+
+  const halted = { ...merged, status: 'blocked', error: 'reason_class: transient-dependency; payload docs/loops/x/halts/1.md' };
+  const second = runtime([implemented, halted]);
+  const out2 = await script({ prs: [pr()], max_retries: 0 }, second.agent, parallel);
+  assert.equal(out2.results[0].stage, 'review');
+
+  const third = runtime([new Error('budget spent')]);
+  const out3 = await script({ prs: [pr()], max_retries: 0 }, third.agent, parallel);
+  assert.equal(out3.results[0].stage, 'implement');
 });
 
 test('an implement agent() that throws still yields a full failed row', async () => {
@@ -172,7 +193,7 @@ test('an implement agent() that throws still yields a full failed row', async ()
   const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
 
   assert.deepEqual(Object.keys(out.results[0]).sort(),
-    ['attempts', 'error', 'github_number', 'pr_id', 'review_summary', 'status', 'worktree_path']);
+    ['attempts', 'error', 'github_number', 'pr_id', 'review_summary', 'stage', 'status', 'worktree_path']);
   assert.equal(out.results[0].status, 'failed');
 });
 

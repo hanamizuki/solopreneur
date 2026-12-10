@@ -172,8 +172,8 @@ resets between commands, so:
 - First verify all five: `git rev-parse --show-toplevel` is exactly that path,
   `git branch --show-current` is `{BRANCH}`,
   `git status --porcelain --untracked-files=all` lists nothing but untracked
-  (`??`) files under `docs/loops/` (a halt payload an earlier review attempt
-  left there is expected), and
+  (`??`) files in a `halts/` directory under `docs/loops/` (a halt payload an
+  earlier review attempt left there is expected), and
   `gh pr view {PR_NUMBER} --json state,headRefName,headRefOid` reports `OPEN`,
   `{BRANCH}`, and the commit `git rev-parse HEAD` prints — a PR head that moved
   on, or a local commit that never got pushed, is not what you were sent to
