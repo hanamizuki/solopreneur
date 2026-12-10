@@ -124,20 +124,21 @@ test('links between the skill body and its references resolve', () => {
   }));
   const broken = [];
   for (const [name, text] of instructionFiles) {
-    for (const [, target, anchor] of text.matchAll(/\]\(([\w./-]*)#([^)]+)\)/g)) {
-      if (/^https?:/.test(target)) continue;
+    // The fragment is optional: a file-only link has to point at a real file too.
+    for (const [, target, anchor] of text.matchAll(/\]\(([^)#\s]*)(?:#([^)\s]+))?\)/g)) {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;   // http:, https:, mailto: …
+      if (target === '' && anchor === undefined) continue;  // "]()" links to nothing
       const file = target === '' ? name
         : path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
       if (file.startsWith('../')) continue;   // leaves this skill — not ours to check
+      const label = `${name} -> ${target}${anchor === undefined ? '' : `#${anchor}`}`;
       if (!anchors.has(file)) {
         // Inside the skill but not an instruction file (a script, say): no
         // headings to check, but the file itself has to exist.
-        if (!fs.existsSync(path.join(skillDir, file))) {
-          broken.push(`${name} -> ${target}#${anchor} (no such file)`);
-        }
+        if (!fs.existsSync(path.join(skillDir, file))) broken.push(`${label} (no such file)`);
         continue;
       }
-      if (!anchors.get(file).has(anchor)) broken.push(`${name} -> ${target}#${anchor}`);
+      if (anchor !== undefined && !anchors.get(file).has(anchor)) broken.push(label);
     }
   }
   assert.deepEqual(broken, []);
