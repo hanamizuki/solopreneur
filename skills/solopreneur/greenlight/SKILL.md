@@ -636,15 +636,16 @@ How to run it depends on who you are:
   watchdog as its first line:
 
   ```bash
-  ( E=$(( $(date +%s) + <seconds> + 120 )); while kill -0 $$ 2>/dev/null; do [ "$(date +%s)" -ge "$E" ] && { kill $$; break; }; sleep 5; done ) >/dev/null 2>&1 &
+  ( E=$(( $(date +%s) + <seconds> + 120 )); while kill -0 $$ 2>/dev/null; do [ "$(date +%s)" -ge "$E" ] && { kill -TERM -- -$$ 2>/dev/null || kill $$; break; }; sleep 5; done ) >/dev/null 2>&1 &
   ```
 
-  It ends the command two minutes after its deadline, which wakes you, and it
-  ends itself within seconds of the command finishing — no timer is left to
-  signal whatever process later gets that id. It stops the command, not the
-  read: a stuck `gh` is left to end on its own. A command that ended without
-  printing its result was cut short: treat what it was checking as a failed
-  read and run the checks again, never as a silent gate.
+  It ends the command two minutes after its deadline, which wakes you — the
+  whole command, stuck read included: Claude Code starts each command at the
+  head of its own process group, and that group is what the watchdog signals.
+  It ends itself within seconds of the command finishing, so no timer is left
+  behind. A command that ended without printing its result was cut short:
+  treat what it was checking as a failed read and run the checks again, never
+  as a silent gate.
 - A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
   Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
   known to be short (the 60-second 👀 ladder).

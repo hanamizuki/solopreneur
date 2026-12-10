@@ -60,11 +60,15 @@ One wake-up per wait, with the polling done inside the shell.
   deadline: nothing else could stop it if a read never returned, and the
   session would never be woken. A command cut short this way has printed no
   result, which is read as a failed check, not as a silent gate. The watchdog
-  watches the command it belongs to and ends itself within seconds of that
-  command finishing, so no timer outlives a finished wait to signal an
-  unrelated process that later gets the same id. It stops the command, not the
-  read inside it: `gh` has no request timeout, and the stuck process is left to
-  end on its own.
+  signals the command's whole process group, which takes the stuck read with
+  it: `gh` has no request timeout of its own, and a read left behind on every
+  retry would pile up. It watches the command it belongs to and ends itself
+  within seconds of that command finishing, so a finished wait leaves no timer
+  behind. Claude Code starts each command at the head of its own process
+  group, and while the watchdog — a member of that group — is alive, the
+  group's id cannot pass to another process. Where a shell does not lead its
+  own group, the watchdog falls back to ending the shell alone, and the stuck
+  read is left to end on its own.
 - **Dispatched subagent, and any Codex session:** one foreground call per cycle
   that exits on the condition or once the check made at its 150-second deadline
   returns, re-issued while the window is open. A one-shot `codex exec` run that
@@ -189,8 +193,11 @@ The watchdog was run on the current harness as the first line of a background
 command. With a stand-in read that never returns, the command was ended at the
 watchdog's time and the session was notified of its exit; a command that
 finished normally was notified at once, and its watchdog was gone seconds
-later. Both cases behave the same under bash and zsh. The stand-in read itself
-outlived the command, which is the limit stated above.
+later. Both cases behave the same under bash and zsh. The stand-in read sat in
+a pipeline inside a command substitution, as the real checks do: it was gone
+with the command wherever the shell led its own process group — which both a
+foreground and a background command do on the current harness — and outlived
+it where the shell did not.
 
 ## Not covered here
 
