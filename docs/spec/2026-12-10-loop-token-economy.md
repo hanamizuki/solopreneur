@@ -60,14 +60,20 @@ One wake-up per wait, with the polling done inside the shell.
   subagent's report is a notification and gives a shell nothing to test. Codex
   waits for a child it started with `spawn_agent` through that host's
   `wait_agent` instead, where the session offers it.
-- **Local CLI review:** one foreground call. If the harness moves it to the
-  background, its completion arrives as a notification: the main session ends
-  its turn, and a subagent uses the keep-alive call.
+- **Local CLI review:** one foreground call.
+- **A call the harness moved to the background** — it outlived its timeout, or
+  ran 180 seconds in the foreground, as a local CLI review usually does — is
+  never issued again. Its completion arrives as a notification: the main session
+  ends its turn, and a subagent uses the keep-alive call.
 
 The last check of a wait lands on its deadline: the final sleep is cut to the
 time that is left, so a response in the closing seconds of a window is read
 instead of timed out, and a call ends one check after its deadline at the
-latest.
+latest. The feedback poll goes one step further, because a false timeout there
+marks a working gate unresponsive: a pass of its checks that began before the
+deadline and ended after it is followed by one more, so its last reading always
+starts at the deadline or later, and its call ends two passes after the
+deadline at the latest.
 
 A gate's poll budget is the least it is given before it counts as silent, not a
 cutoff: the last cycle may run past it, and a verdict read there still counts.
@@ -105,9 +111,10 @@ Why these shapes, each verified on the current harness:
 
 ### Reviewer prompts carry the diff command
 
-Internal reviewers are given the command that produces the diff (with SHAs
-already resolved in post-commit mode) and the worktree to run it in, never the
-diff text. A reviewer reads the diff with its own tools either way; pasted
+Internal reviewers are given the command that produces the diff and the
+worktree to run it in, never the diff text. Both ends of the range are resolved
+to SHAs once, before dispatch, so every reviewer reads the same patch whenever
+it runs. A reviewer reads the diff with its own tools either way; pasted
 content is additionally re-emitted by the dispatcher, as output tokens, once
 per reviewer. In post-commit mode the prompt also tells the reviewer to review
 that command's output instead of detecting the scope itself: on a clean `main`

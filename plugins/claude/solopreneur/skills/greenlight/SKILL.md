@@ -619,6 +619,11 @@ How to run it depends on who you are:
   silence re-writes the whole context, which costs more than a dozen wake-ups.
   The main session's cache lasts an hour, and a background command has no such
   limit.
+- A call still running at its `timeout` — or at 180 seconds, whatever the
+  timeout — is moved to the background, not killed, and you are notified when
+  it completes. Never issue it again while it runs: wait for that notice the way
+  the table has you wait for a subagent you dispatched, then read the output
+  file the notice names.
 - A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
   Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
   known to be short (the 60-second 👀 ladder).
@@ -1496,7 +1501,7 @@ line — skipping the attempt does not skip the report.
 - All fail → notify user "Phase 1: all internal reviewers unavailable", skip Phase 1 + 2, proceed to Phase 3
 
 **Each subagent prompt must include:**
-- The diff **command** — `git diff main...HEAD` — and the absolute path of the worktree to run it in. Pass the command, not its output: a reviewer reads the diff with its own tools either way, while a pasted diff is re-emitted in full, as output tokens, once per reviewer.
+- The diff **command**, with both ends resolved once before dispatch — `git diff <merge-base SHA> <head SHA>`, from `git merge-base main HEAD` and `git rev-parse HEAD` — and the absolute path of the worktree to run it in. Resolved SHAs give every reviewer the same patch, whenever it runs. Pass the command, not its output: a reviewer reads the diff with its own tools either way, while a pasted diff is re-emitted in full, as output tokens, once per reviewer.
 - Explicit instruction: "report-only mode, do not modify any files"
 - Required format: each suggestion includes **file path, line number, issue description, specific fix suggestion (with proposed code)**
 
@@ -1525,7 +1530,7 @@ After receiving all successful reports:
 > consolidated suggestion list before dispatching 2b — see
 > [Verification gate](#verification-gate) and
 > `references/adversarial-verify.md`. Pass the deduped suggestions as `findings`
-> and `git diff main...HEAD` as `diff_cmd`. Dispatch 2b with only the **confirmed
+> and that same resolved diff command as `diff_cmd`. Dispatch 2b with only the **confirmed
 > (survivor)** findings; record each **rejected** finding as pushed back (with the
 > skeptics' reasoning). If every finding is rejected, **skip 2b and proceed to
 > Phase 3**. Tool unavailable → skip the gate, pass the full list to 2b.
@@ -2548,10 +2553,8 @@ This step is important: `@codex review` comments sometimes don't trigger the bot
 #### Step 2: Wait for Feedback
 
 **Local CLI results** — Wait for stdout to complete (typically 1-3 min, set timeout 5 min).
-Claude Code moves a call that is still running at 180 seconds to the background
-and notifies you when it completes: wait for that notice the way
-[Waiting](#waiting) has you wait for a subagent you dispatched, then read the
-output file the notice names.
+A review still running at 180 seconds is moved to the background — collect it
+as [Waiting](#waiting) says, never by running it again.
 
 On failure ("usage limit" in stderr, or a non-zero exit), **branch on whether that
 CLI is the gate**:
@@ -2769,10 +2772,12 @@ and stop as soon as a priority 1–3 row above matches:
 # whole budget in place of 150.
 END=$(( $(date +%s) + 150 ))
 while :; do
+  T=$(date +%s)
   # … checks [A], [B] (GATE_COMMENT_BODY), [C] and [D], exactly as written above …
   # … `break` when a priority 1–3 row matches, echoing which row it was …
-  LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
-  sleep $(( LEFT < 30 ? LEFT : 30 ))   # the last sleep stops at END, so the last check lands on it
+  [ "$T" -ge "$END" ] && break   # only a pass that STARTED at END or later is the last one
+  LEFT=$(( END - $(date +%s) ))
+  [ "$LEFT" -gt 0 ] && sleep $(( LEFT < 30 ? LEFT : 30 ))   # the last sleep stops at END
 done
 # Shell variables do not outlive the call: print what Step 2b classifies on.
 # `failed` is a check that returned nothing, not a zero — run the checks again
