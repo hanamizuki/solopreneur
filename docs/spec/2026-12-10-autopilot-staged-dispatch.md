@@ -100,10 +100,11 @@ implementation.
 | Implement reports success without a PR number or worktree path | Blocked; the review stage is not started |
 | Review agent dies, or the call that starts it throws | Failed, carrying the PR number and worktree path; the PR is normally still open — the error says to check — and `/greenlight` can be re-run on it |
 | Review reports blocked or failed | Passed through as the PR's result |
+| Review reports success | Recorded as merged only after the orchestrator has confirmed with GitHub that the PR is merged; otherwise blocked. A dependent PR never starts on a base that lacks the change |
 | Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure — in scheduled and run-now runs alike. The wave is not finished until every such PR has its final result |
 | The Agent fallback gets a review result with no PR number | The hand-off's number is kept — the review result never overrides it |
 | Review reports success for a different PR number | Blocked — the hand-off's PR is not recorded as merged |
-| A PR's implement or review prompt is missing, blank, or not a string | The wave refuses to launch, before any agent runs |
+| A PR's implement or review prompt is missing, blank, or not a string | The wave refuses to launch, before any agent runs. The orchestrator fixes the prompt assembly and launches again instead of falling back to per-PR agents |
 
 A review agent that dies or reports a failure is not retried; only the transient
 halt above is, and by the orchestrator rather than the wave script. The Agent

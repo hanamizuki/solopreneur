@@ -391,7 +391,8 @@ the explicit worktree passes validation.
      response (`{ status, taskId, error? }`); if `error` is set the script failed
      its syntax check — fall back to the Agent path. Otherwise wait for the
      matching `task_notification` completion event and read the workflow result
-     from its `output_file`.
+     from its `output_file`. A `failed` or `stopped` event carries no result:
+     handle it as orchestrator.md Step 2a item 4 does.
    - `results[0]` from that payload is this PR's result row (fields:
      `references/wave-workflow.md`, "Result mapping") — in-script retries and
      the hand-off between the two agents are already handled.
@@ -408,8 +409,9 @@ the explicit worktree passes validation.
    again.
 6. Get the result JSON: `results[0]` from the workflow (Workflow branch), or the
    final result Step 2b arrives at (Agent branch). In either branch, apply
-   `references/orchestrator.md` Step 3's transient-review-halt exception before
-   reporting — re-dispatch the review agent, at most twice — taking the PR
+   `references/orchestrator.md` Step 3's two both-mode rules before reporting —
+   the transient-review-halt exception (re-dispatch the review agent, at most
+   twice) and the merge confirmation — taking the PR
    number and worktree path from the result row (Workflow branch) or the
    hand-off (Agent branch), since run-now keeps no `state.json`.
 7. Print a completion report inline (see "Completion Report" below).

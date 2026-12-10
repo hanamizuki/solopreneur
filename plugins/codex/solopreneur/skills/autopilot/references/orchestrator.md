@@ -112,7 +112,9 @@ task-completion event.
    (`task_notification`) whose `task_id` matches `taskId`. On `status:
    "completed"`, read the workflow's returned value from the event's
    `output_file`. On `status: "failed"` / `"stopped"`, the wave did not
-   complete — roll the batch back to `pending` and fall back to Step 2b (or
+   complete. If the failure is the script refusing its arguments (the error
+   names `args.prs`), no agent ran: fix the prompt assembly and launch again.
+   Otherwise roll the batch back to `pending` and fall back to Step 2b (or
    re-dispatch); if the session died while waiting, the Phase 0 reset recovers
    the stuck `implementing` PRs on the next run.
 5. Branch on the payload read from `output_file`:
@@ -210,6 +212,12 @@ and `worktree`, at most 2 times per PR. Only `status`, `review_summary` and
 `attempts` stay as first reported. Every other halt class, and a third
 transient halt, is handled as a plain failure below. The wave is not over, and
 Step 1 is not re-entered, until every PR set aside has its final result.
+
+**A success is confirmed before it is recorded, in both modes.** Before writing
+`merged`, run `gh pr view <number> --json state`: only `MERGED` counts. Any
+other state makes the result `blocked` ("review reported success but PR
+#<number> is <state>") — a dependent PR must never start on a base that lacks
+the change.
 
 #### Workflow mode (dispatched via Step 2a)
 

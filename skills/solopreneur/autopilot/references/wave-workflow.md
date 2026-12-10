@@ -114,7 +114,7 @@ The orchestrator consumes each element of `results` and writes state.json
 
 | Workflow result field | Maps to state.json | Notes |
 |-----------------------|--------------------|-------|
-| `status == "success"` | PR status → `merged` | Merged path (the review agent ran `/merge-pr`). |
+| `status == "success"` | PR status → `merged` | Merged path (the review agent ran `/merge-pr`) — once the orchestrator has confirmed the PR's state is `MERGED` (`orchestrator.md` Step 3). |
 | `status != "success"` | PR status → `blocked` | **Final** for the wave — in-script retries already happened; do NOT re-queue to `pending`. One exception: a `transient-dependency` review halt, which the orchestrator re-dispatches first (`orchestrator.md` Step 3). |
 | `github_number` | `number` | May be non-null even for a blocked PR (it was opened, then stuck). |
 | `worktree_path` | `worktree` | Where the PR's worktree is; null when no implement attempt reported one. A blocked PR that has one can be finished there by hand. |
