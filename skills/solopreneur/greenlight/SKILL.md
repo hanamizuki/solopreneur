@@ -595,9 +595,12 @@ turn per check. Every wait is this one loop:
 
 ```bash
 END=$(( $(date +%s) + <seconds> )); R=timeout
-until { <condition> && R=ready; }; do
-  LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
-  sleep $(( LEFT < 20 ? LEFT : 20 ))   # the last sleep stops at END, so the last check lands on it
+while :; do
+  T=$(date +%s)
+  <condition> && { R=ready; break; }
+  [ "$T" -ge "$END" ] && break   # only a check that STARTED at END or later is the last one
+  LEFT=$(( END - $(date +%s) ))
+  [ "$LEFT" -gt 0 ] && sleep $(( LEFT < 20 ? LEFT : 20 ))   # the last sleep stops at END
 done
 echo "WAIT=$R"   # a shell variable does not outlive the call
 ```
@@ -614,23 +617,25 @@ How to run it depends on who you are:
 - The 150-second cap is deliberate. Claude Code moves a foreground command to
   the background once it has run for 180 seconds, which leaves you holding a
   second wait for the same thing; the loop never starts a sleep that would end
-  past `END`, so a call lasts at most 150 seconds plus one `<condition>` check. The
+  past `END`, so a call lasts at most 150 seconds plus two `<condition>` checks. The
   cap also keeps a subagent well inside its five-minute prompt cache: one longer
   silence re-writes the whole context, which costs more than a dozen wake-ups.
   The main session's cache lasts an hour, and a background command has no such
   limit.
-- A call still running at its `timeout` — or at 180 seconds, whatever the
-  timeout — is moved to the background, not killed, and you are notified when
-  it completes. Never issue it again while it runs: wait for that notice the way
-  the table has you wait for a subagent you dispatched, then read the output
-  file the notice names.
+- Claude Code moves a call still running at its `timeout` — or at 180 seconds,
+  whatever the timeout — to the background instead of killing it, and notifies
+  you when it completes. Never issue it again while it runs: wait for that
+  notice the way the table has you wait for a subagent you dispatched, then read
+  the output file the notice names.
 - A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
   Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
   known to be short (the 60-second 👀 ladder).
 - **On Codex, use the foreground row whatever your position.** `run_in_background`
   and `timeout` are Claude Code parameters, and a one-shot `codex exec` session
   that ends its turn is over — nothing is left to re-invoke. Let the shell call
-  run its full cycle with that host's own timeout setting. A child you started
+  run its full cycle with that host's own timeout setting; when the shell tool
+  hands a still-running command back, keep waiting on that same command — never
+  start a second one. A child you started
   with `spawn_agent` is the exception: where the session offers `wait_agent`,
   wait with that — again if it returns on a timeout — not with a keep-alive loop.
 
@@ -1501,7 +1506,7 @@ line — skipping the attempt does not skip the report.
 - All fail → notify user "Phase 1: all internal reviewers unavailable", skip Phase 1 + 2, proceed to Phase 3
 
 **Each subagent prompt must include:**
-- The diff **command**, with both ends resolved once before dispatch — `git diff <merge-base SHA> <head SHA>`, from `git merge-base main HEAD` and `git rev-parse HEAD` — and the absolute path of the worktree to run it in. Resolved SHAs give every reviewer the same patch, whenever it runs. Pass the command, not its output: a reviewer reads the diff with its own tools either way, while a pasted diff is re-emitted in full, as output tokens, once per reviewer.
+- The diff **command**, with both ends resolved once before dispatch — `git diff <merge-base SHA> <head SHA>`, from `git merge-base main HEAD` and `git rev-parse HEAD` — and the absolute path of the worktree to run it in. Resolved SHAs give every reviewer the same patch, whenever it runs. Tell the reviewer to review this command's output instead of detecting the scope itself (`/specialist-review` would pick `gh pr diff`). Pass the command, not its output: a reviewer reads the diff with its own tools either way, while a pasted diff is re-emitted in full, as output tokens, once per reviewer.
 - Explicit instruction: "report-only mode, do not modify any files"
 - Required format: each suggestion includes **file path, line number, issue description, specific fix suggestion (with proposed code)**
 
@@ -2534,10 +2539,12 @@ to appear on that entry's own trigger comment — one call, polling in the shell
 ```bash
 END=$(( $(date +%s) + 60 ))
 while :; do
+  T=$(date +%s)
   EYES_COUNT=$(gh api repos/{owner}/{repo}/issues/comments/{TRIGGER_COMMENT_ID}/reactions \
     --jq '[.[] | select(.content == "eyes")] | length')
-  { [ "${EYES_COUNT:-0}" -gt 0 ] || [ "$(date +%s)" -ge "$END" ]; } && break
-  sleep 10
+  { [ "${EYES_COUNT:-0}" -gt 0 ] || [ "$T" -ge "$END" ]; } && break   # last read STARTED at END or later
+  LEFT=$(( END - $(date +%s) ))
+  [ "$LEFT" -gt 0 ] && sleep $(( LEFT < 10 ? LEFT : 10 ))
 done
 echo "EYES_COUNT=${EYES_COUNT:-0}"   # a shell variable does not outlive the call
 ```
@@ -2874,7 +2881,7 @@ Build `$OBSERVATIONS` from that set plus `RESOLVED`:
 |---|---|
 | Bot login produced an item, was **not** in `trigger` | `{login, auto: true}` |
 | login was in `trigger` **because non-auto** and produced an item | `{login, auto: false}` — check the entry's `auto` in `RESOLVED.available`; the gate's forced trigger never rewrites `auto` |
-| login was in `trigger`, stayed silent all window, **and** the window covered its own recipe's poll budget | `{login, triggerable: false}` — the gate always qualifies (the window *is* its budget); a non-gate reviewer slower than the gate's window is merely unobserved this round, not unresponsive |
+| login was in `trigger`, stayed silent all window, **and** the window covered its own recipe's poll budget | `{login, triggerable: false}` — the gate qualifies only when the window ran its whole budget: one that findings closed early says nothing about a silent gate. A non-gate reviewer slower than the gate's window is merely unobserved this round, not unresponsive |
 | a cached `triggerable: false` login produced any item | `{login, triggerable: true}` — self-healing back |
 | an unidentified Bot login produced an evidence-shaped item (review comment / formal review) | attended: offer identify (or leave it for the next selection prompt); unattended: nothing — its findings are already collected |
 

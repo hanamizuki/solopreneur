@@ -66,17 +66,18 @@ One wake-up per wait, with the polling done inside the shell.
   never issued again. Its completion arrives as a notification: the main session
   ends its turn, and a subagent uses the keep-alive call.
 
-The last check of a wait lands on its deadline: the final sleep is cut to the
-time that is left, so a response in the closing seconds of a window is read
-instead of timed out, and a call ends one check after its deadline at the
-latest. The feedback poll goes one step further, because a false timeout there
-marks a working gate unresponsive: a pass of its checks that began before the
-deadline and ended after it is followed by one more, so its last reading always
-starts at the deadline or later, and its call ends two passes after the
-deadline at the latest.
+The last check of every wait starts at its deadline or later: the final sleep
+is cut to the time that is left, and a check that began before the deadline and
+ended after it is followed by one more. A response in the closing seconds of a
+window is therefore read instead of timed out — a false timeout in the feedback
+poll would mark a working gate unresponsive — and a call ends two checks after
+its deadline at the latest. The 60-second wait for a bot's acknowledgement
+follows the same rule.
 
 A gate's poll budget is the least it is given before it counts as silent, not a
 cutoff: the last cycle may run past it, and a verdict read there still counts.
+A window that another reviewer's findings closed early has not given the gate
+its budget, so a gate that was silent in it is not recorded as unresponsive.
 
 Whatever a wait learns has to be printed before the call returns: a shell
 variable does not outlive the call, so a loop that only assigns its result
@@ -102,7 +103,7 @@ Why these shapes, each verified on the current harness:
   by the harness, which leaves the caller holding a second wait. A 150-second
   cycle leaves its last check room to return before that: the loop never starts
   a sleep that would end past its deadline, so a call lasts 150 seconds plus
-  one condition check. That check is not bounded: one that hangs carries the
+  two condition checks at the most. A check is not bounded: one that hangs carries the
   call past the limit, and the harness then moves it to the background, keeps
   its output and notifies the caller when it completes.
 - The same cycle keeps a subagent inside its five-minute cache lifetime. With a
@@ -114,12 +115,12 @@ Why these shapes, each verified on the current harness:
 Internal reviewers are given the command that produces the diff and the
 worktree to run it in, never the diff text. Both ends of the range are resolved
 to SHAs once, before dispatch, so every reviewer reads the same patch whenever
-it runs. A reviewer reads the diff with its own tools either way; pasted
-content is additionally re-emitted by the dispatcher, as output tokens, once
-per reviewer. In post-commit mode the prompt also tells the reviewer to review
-that command's output instead of detecting the scope itself: on a clean `main`
-with no PR, `specialist-review`'s own scope detection ends by asking what to
-review.
+it runs. The prompt tells the reviewer to review that command's output instead
+of detecting the scope itself: `specialist-review`'s own detection would pick
+the PR's diff on GitHub in PR mode, and on a clean `main` with no PR — the
+post-commit case — it ends by asking what to review. A reviewer reads the diff
+with its own tools either way; pasted content is additionally re-emitted by the
+dispatcher, as output tokens, once per reviewer.
 
 ## Verification
 
@@ -144,7 +145,8 @@ hands a command that is still running back to the agent after at most 30
 seconds, so the two cycles cost five or six tool calls rather than two. Both
 runs kept waiting on the same command until it printed its result and only then
 issued the next cycle; neither started a second loop, and neither ended its
-turn early.
+turn early. The skill states that behaviour as the rule for Codex, without
+naming a tool, because the tool differs by session type.
 
 ## Not covered here
 
