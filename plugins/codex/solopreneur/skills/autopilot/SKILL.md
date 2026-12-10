@@ -403,8 +403,9 @@ the explicit worktree passes validation.
    its `state.json` writes, since run-now keeps no state.
    An implement stage that ends without opening a PR is dispatched again in a
    fresh worktree, at most 2 more times (orchestrator.md Step 3's fallback
-   rule, with the count kept in this session); once a PR exists, the implement
-   stage is never dispatched again.
+   rule, its check for a leftover PR or branch included, with the count kept in
+   this session); once a PR exists, the implement stage is never dispatched
+   again.
 6. Get the result JSON: `results[0]` from the workflow (Workflow branch), or the
    final result Step 2b arrives at (Agent branch). In either branch, apply
    `references/orchestrator.md` Step 3's transient-review-halt exception before

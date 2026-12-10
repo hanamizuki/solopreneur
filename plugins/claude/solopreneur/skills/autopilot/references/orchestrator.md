@@ -206,7 +206,8 @@ Step 2b item 3, with the same review prompt and that PR's recorded `number`
 and `worktree`, at most 2 times per PR. Only `status`, `review_summary` and
 `error` are taken from the new result; the PR number, the worktree path and
 `attempts` stay as first reported. Every other halt class, and a third
-transient halt, is handled as a plain failure below.
+transient halt, is handled as a plain failure below. The wave is not over, and
+Step 1 is not re-entered, until every PR set aside has its final result.
 
 #### Workflow mode (dispatched via Step 2a)
 
@@ -246,12 +247,16 @@ hand-off when the review stage never ran):
 - **Reports failure**:
   - The implement stage ended without opening a PR — it died, or its hand-off
     is `failed`/`blocked` with a null `github_number` — and `retry_count < 2` →
-    update state.json: status → `pending`, retry_count += 1, return to Step 1
+    first check that it left nothing a fresh attempt would collide with:
+    `gh pr list --head <the PR's branch>` lists no open PR, and
+    `git branch --list <the PR's branch>` prints nothing. Then update
+    state.json: status → `pending`, retry_count += 1
   - Anything else (a review-stage failure, an implement failure after
-    `gh pr create`, an incomplete `success` hand-off, or retries exhausted) →
-    update state.json: status → `blocked`, fill in `error`, and `number` when
-    there is one. Never re-queue a PR that may be open: a fresh implement
-    attempt would collide with it.
+    `gh pr create`, an incomplete `success` hand-off, an attempt that left an
+    open PR or its branch behind, or retries exhausted) → update state.json:
+    status → `blocked`, fill in `error`, and `number` when there is one — the
+    PR that check found included. Never re-queue a PR that may be open, or a
+    branch that still exists: a fresh implement attempt would collide with it.
   - Blocked PRs won't be retried, but PRs that don't depend on them can continue
 
 **Return to Step 1.**

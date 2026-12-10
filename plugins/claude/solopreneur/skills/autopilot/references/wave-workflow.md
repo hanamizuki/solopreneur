@@ -56,8 +56,9 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
 
 ## Script behavior, in order
 
-1. **Prompt check.** A PR missing `prompt` or `review_prompt` throws before any
-   agent runs, so the launch fails instead of opening a PR nobody reviews.
+1. **Prompt check.** A PR whose `prompt` or `review_prompt` is not a non-blank
+   string throws before any agent runs, so the launch fails instead of opening a
+   PR nobody reviews.
 2. **Pairwise file-overlap check** across `input.prs`. If any two PRs share a
    repo-relative path, return `{ error: "file-overlap", pairs: [...] }`
    **without dispatching any agent**. The orchestrator then runs the
@@ -214,13 +215,17 @@ const prs = input.prs;
 // never silently collapse the retry loop to zero attempts.
 const maxRetries = input.max_retries ?? 2;
 
-// Both prompts are required before anything is dispatched. A PR without its
-// review prompt would otherwise implement, open its PR, and only then fail —
-// leaving an open PR nobody reviews. Throwing here fails the launch instead.
+// Both prompts are required, as non-blank strings, before anything is
+// dispatched. A PR without a usable review prompt would otherwise implement,
+// open its PR, and only then fail — leaving an open PR nobody reviews. Prompt
+// blocks handed over unjoined (an array) are the likely slip. Throwing here
+// fails the launch instead.
 prs.forEach(function (pr) {
-  if (!pr.prompt || !pr.review_prompt) {
-    throw new Error("args.prs[" + pr.id + "] needs both prompt and review_prompt");
-  }
+  [pr.prompt, pr.review_prompt].forEach(function (text) {
+    if (typeof text !== "string" || !text.trim()) {
+      throw new Error("args.prs[" + pr.id + "] needs both prompt and review_prompt as non-blank strings");
+    }
+  });
 });
 
 // (a) Pairwise file-overlap check. Two PRs that write the same repo-relative
@@ -406,7 +411,9 @@ return {
   out of scope here — the script has no git access, so the upgrade path is one
   of: make the implement stage's push idempotent (`--force-with-lease` / adopt
   an existing branch), or add a "branch pushed" signal to its hand-off so the
-  script hands such an attempt to the orchestrator instead of retrying.
+  script hands such an attempt to the orchestrator instead of retrying. The
+  Agent fallback has git access and checks before it retries
+  (`orchestrator.md` Step 3).
 - **Hung agents block the barrier**: `parallel()` resolves only when every PR
   settles, so a stuck agent stalls the wave. This relies on the Workflow
   runtime's own per-agent lifecycle; the script adds no timeout.

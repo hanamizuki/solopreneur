@@ -200,6 +200,21 @@ test('a PR without a review prompt fails the wave before any agent runs', async 
   assert.equal(calls.length, 0);
 });
 
+test('a prompt that is not a non-blank string fails the wave before any agent runs', async () => {
+  // An orchestrator that hands over prompt blocks unjoined, or an empty review
+  // prompt, must not get as far as opening a PR nobody can review.
+  for (const broken of [
+    { prompt: ['Standard Prefix', 'spec'] }, { review_prompt: ['Review Prefix'] },
+    { review_prompt: '   ' }, { prompt: { text: 'x' } },
+  ]) {
+    const { calls, agent } = runtime([implemented, merged]);
+    await assert.rejects(
+      script({ prs: [pr(broken)], max_retries: 0 }, agent, parallel),
+      /pr1.*prompt/, JSON.stringify(broken));
+    assert.equal(calls.length, 0, JSON.stringify(broken));
+  }
+});
+
 test('args delivered as a JSON string behave the same', async () => {
   const { calls, agent } = runtime([implemented, merged]);
   const out = await script(JSON.stringify({ prs: [pr()], max_retries: 2 }), agent, parallel);
