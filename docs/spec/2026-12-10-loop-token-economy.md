@@ -52,11 +52,14 @@ One wake-up per wait, with the polling done inside the shell.
 - **Main session:** one background command that exits on the condition or at
   the window's deadline, then end the turn. The harness re-invokes the session.
 - **Dispatched subagent, and any Codex session:** one foreground call per cycle
-  that exits on the condition or after 150 seconds, re-issued while the window
+  that exits on the condition or by its 150-second deadline, re-issued while the window
   is open. A one-shot `codex exec` run that ends its turn is over, so Codex
   never waits by ending a turn. Waiting
   for a nested subagent uses the same call as a keep-alive, because a
   subagent's report is a notification and gives a shell nothing to test.
+- **Local CLI review:** one foreground call. If the harness moves it to the
+  background, its completion arrives as a notification: the main session ends
+  its turn, and a subagent uses the keep-alive call.
 
 Whatever a wait learns has to be printed before the call returns: a shell
 variable does not outlive the call, so a loop that only assigns its result
@@ -72,7 +75,8 @@ Why these shapes, each verified on the current harness:
   can mistake it for one, so subagents block in the foreground instead.
 - A foreground command that has run for 180 seconds is moved to the background
   by the harness, which leaves the caller holding a second wait. A 150-second
-  cycle stays under that with room for the loop's last sleep.
+  cycle stays under that: the loop never starts a sleep that would end past
+  its deadline, so a call lasts at most 150 seconds plus one condition check.
 - The same cycle keeps a subagent inside its five-minute cache lifetime. With a
   context of size C, a wake-up costs 0.1 C and a cold re-write 1.25 C, so
   staying warm is cheaper for any wait shorter than about 30 minutes.
@@ -98,8 +102,9 @@ scored from their transcripts.
 | Rule with a 270-second cycle | 6–8 min | 4 | The harness moved every first call to the background at 180 seconds, and each run then spent a second call waiting on it — the reason the cycle sits below 180 |
 | Rule with a cycle below 180 seconds | ~5 min | 3 | All three: one foreground call per cycle, re-issued in the same shape; none moved to the background, none ended its turn early |
 
-The last row ran with a 170-second cycle. The shipped value is 150, so that the
-loop's final sleep cannot carry a call past 180 seconds.
+The last row ran with a 170-second cycle. The shipped value is 150, which leaves
+the final condition check room to finish before the harness would move the call
+to the background.
 
 ## Not covered here
 

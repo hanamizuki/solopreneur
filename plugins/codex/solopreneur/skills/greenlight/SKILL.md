@@ -594,8 +594,9 @@ wake-up** — however long it lasts. Poll inside the shell; never spend a model
 turn per check. Every wait is this one loop:
 
 ```bash
-END=$(( $(date +%s) + <seconds> ))
-until <condition> || [ "$(date +%s)" -ge "$END" ]; do sleep 20; done
+END=$(( $(date +%s) + <seconds> )); R=timeout
+until { <condition> && R=ready; } || [ $(( $(date +%s) + 20 )) -gt "$END" ]; do sleep 20; done
+echo "WAIT=$R"   # a shell variable does not outlive the call
 ```
 
 How to run it depends on who you are:
@@ -603,14 +604,15 @@ How to run it depends on who you are:
 | You are | Run the loop as |
 |---|---|
 | **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. Then end your turn — the harness re-invokes you when it exits. A subagent you dispatched needs no command at all: its report re-invokes you. |
-| **A dispatched subagent** — another agent or a workflow started you, and your final message is your result | ONE foreground Bash call per cycle, with `<seconds>` = 150 and the Bash `timeout` set to `170000`. Re-issue it while the window is still open. When you are waiting for a subagent you dispatched, there is nothing for a shell to test — its report arrives as a notification after your next tool call — so drop `<condition>` and use the same call as a 150-second keep-alive. Never end your turn to wait: your final message is delivered to your dispatcher as your result. |
+| **A dispatched subagent** — another agent or a workflow started you, and your final message is your result | ONE foreground Bash call per cycle, with `<seconds>` = 150 and the Bash `timeout` set to `170000`. Re-issue it while the window is still open. When you are waiting for a subagent you dispatched, there is nothing for a shell to test — its report arrives as a notification after your next tool call — so put `false` in place of `<condition>` and use the same call as a keep-alive. Never end your turn to wait: your final message is delivered to your dispatcher as your result. |
 
 - `<condition>` is the real check — the gate's reply, a CLI's exit marker, a log's
   last line — so the call returns the moment the wait is over.
 - The 150-second cap is deliberate. Claude Code moves a foreground command to
   the background once it has run for 180 seconds, which leaves you holding a
-  second wait for the same thing; 150 leaves room for the loop's last sleep. It
-  also keeps a subagent well inside its five-minute prompt cache: one longer
+  second wait for the same thing; the loop never starts a sleep that would end
+  past `END`, so a call lasts at most 150 seconds plus one `<condition>` check. The
+  cap also keeps a subagent well inside its five-minute prompt cache: one longer
   silence re-writes the whole context, which costs more than a dozen wake-ups.
   The main session's cache lasts an hour, and a background command has no such
   limit.
@@ -2538,6 +2540,10 @@ This step is important: `@codex review` comments sometimes don't trigger the bot
 #### Step 2: Wait for Feedback
 
 **Local CLI results** — Wait for stdout to complete (typically 1-3 min, set timeout 5 min).
+Claude Code moves a call that is still running at 180 seconds to the background
+and notifies you when it completes: wait for that notice the way
+[Waiting](#waiting) has you wait for a subagent you dispatched, then read the
+output file the notice names.
 
 On failure ("usage limit" in stderr, or a non-zero exit), **branch on whether that
 CLI is the gate**:
@@ -2737,7 +2743,7 @@ is Step 2b's job:
 > the next review round will naturally catch any that were missed. Waiting only wastes time
 > and violates the "process feedback when available" principle.
 
-**Polling cadence — from `RESOLVED.gate.poll`, never a per-reviewer branch here:**
+**Poll budget — from `RESOLVED.gate.poll`, never a per-reviewer branch here:**
 
 The registry row supplies the gate's poll budget — `FIRST_WAIT + TRIES × INTERVAL`
 seconds from its trigger (Codex bot 60s + 20 × 60s, Gemini 180s + 2 × 120s, anything
