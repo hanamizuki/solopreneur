@@ -179,7 +179,7 @@ reviewer uses live in `references/` and are read when a run takes that path:
 | File | Read when | Size |
 |---|---|---|
 | `references/uncommitted-mode.md` | `MODE=uncommitted` | 4.7 KB |
-| `references/post-commit-mode.md` | `MODE=post-commit`; in PR mode only for the `agy` recipe | 27.0 KB |
+| `references/post-commit-mode.md` | `MODE=post-commit`; in PR mode only for the `agy` recipe | 27.2 KB |
 | `references/grok-cli.md` | `grok-cli` is in `trigger[]` or the caller named it | 6.7 KB |
 
 The move is a pure relocation. The skill body keeps a short stub under each
