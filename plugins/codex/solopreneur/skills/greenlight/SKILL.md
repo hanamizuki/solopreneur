@@ -618,9 +618,9 @@ How to run it depends on who you are:
   Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
   known to be short (the 60-second 👀 ladder).
 - **On Codex, use the foreground row whatever your position.** `run_in_background`
-  and `timeout` are Claude Code parameters, and nothing re-invokes a Codex
-  session that ended its turn — a one-shot `codex exec` run is simply over. Let
-  the shell call run its full cycle with that host's own timeout setting.
+  and `timeout` are Claude Code parameters, and a one-shot `codex exec` session
+  that ends its turn is over — nothing is left to re-invoke. Let the shell call
+  run its full cycle with that host's own timeout setting.
 
 ## Pre-flight Checks
 
