@@ -52,7 +52,11 @@ This relies on Claude Code keeping a subagent worktree that contains new commits
 (it removes only a clean, commit-less one), and on the session's permissions
 letting an agent run a command that begins with a `cd` into that worktree: the
 runtime offers no way to set a dispatched agent's working directory, and the
-worktree sits under the orchestrator's own checkout. On entry the review agent checks
+worktree sits under the orchestrator's own checkout. Starting the review agent
+in a worktree of its own and moving it across is not an option either: an
+isolated agent may write only inside its own worktree, and the runtime refuses
+to switch it into another one (checked on the current version). A session that
+asks for approval on such commands cannot run the review stage unattended. On entry the review agent checks
 that the worktree is the right one, clean, and at the PR's current head.
 Untracked halt payloads — files in a `halts/` directory under `docs/loops/` —
 do not count: a halted review leaves its payload there, and the retry has to
