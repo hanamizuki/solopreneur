@@ -184,8 +184,9 @@ For each executable PR, run its two stages as two Agent calls:
    (if it is still open, it can be finished with `/greenlight` and
    `/merge-pr`) — the row the wave script reports.
 
-Dispatch every PR's implement agent first, in one message so they run
-concurrently; each review agent starts as soon as
+Dispatch every PR's implement agent first, each as a background agent
+(`run_in_background: true`); each review agent — dispatched the same way —
+starts as soon as
 its own implement agent reports, without waiting for the rest of the wave.
 
 **Important**: When using `isolation: "worktree"`, the worktree branch name is auto-generated
@@ -263,10 +264,12 @@ hand-off when the review stage never ran):
   - The implement stage ended without opening a PR — it died, or its hand-off
     is `failed`/`blocked` with a null `github_number` — and `retry_count < 2` →
     first check that it left nothing a fresh attempt would collide with:
-    `gh pr list --head <the PR's branch>` lists no open PR, and neither
-    `git branch --list <the PR's branch>` nor
-    `git ls-remote --heads origin <the PR's branch>` prints anything. Then
-    update state.json: status → `pending`, retry_count += 1
+    `gh pr list --head <the PR's branch>` lists no open PR,
+    `git branch --list <the PR's branch>` prints nothing, and
+    `git ls-remote --exit-code --heads "$(git remote get-url --push origin)" "refs/heads/<the PR's branch>"`
+    exits with status 2 — the ref is absent on the push remote. A probe that
+    errors is not an answer: do not re-queue on it. Then update state.json:
+    status → `pending`, retry_count += 1
   - Anything else (a review-stage failure, an implement failure after
     `gh pr create`, an incomplete `success` hand-off, an attempt that left an
     open PR or its branch behind, or retries exhausted) → update state.json:
