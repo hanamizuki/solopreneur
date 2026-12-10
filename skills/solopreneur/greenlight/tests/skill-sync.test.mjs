@@ -117,7 +117,15 @@ test('links between the skill body and its references resolve', () => {
       if (/^https?:/.test(target)) continue;
       const file = target === '' ? name
         : path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
-      if (!anchors.has(file)) continue;   // a link out of this skill — not ours to check
+      if (file.startsWith('../')) continue;   // leaves this skill — not ours to check
+      if (!anchors.has(file)) {
+        // Inside the skill but not an instruction file (a script, say): no
+        // headings to check, but the file itself has to exist.
+        if (!fs.existsSync(path.join(skillDir, file))) {
+          broken.push(`${name} -> ${target}#${anchor} (no such file)`);
+        }
+        continue;
+      }
       if (!anchors.get(file).has(anchor)) broken.push(`${name} -> ${target}#${anchor}`);
     }
   }
