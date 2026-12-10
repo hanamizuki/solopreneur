@@ -159,26 +159,30 @@ re-implement it. Follow Steps 5–8 below in order.
 [Working Directory] The PR's worktree already exists at the absolute path
 `{WORKTREE_PATH}`, on branch `{BRANCH}`. Your shell does NOT start there and
 resets between commands, so:
-- Start every shell command with `cd "{WORKTREE_PATH}" && …` (quoted — the path
+- Start every shell command with `cd "{WORKTREE_PATH}" || exit;` (quoted — the path
   may contain spaces; backslash-escape any `$`, backtick, `"` or backslash in
-  it), and give every file tool an absolute path under it. The
+  it; `|| exit` so that no line of a multi-line command runs in the wrong
+  checkout when the worktree is gone), and give every file tool an absolute
+  path under it. The
   one repository path outside it you may touch is the spec below, read-only; a
   skill's own files, config and temp files are not covered by this rule.
 - Do not create, rename, remove, or switch a worktree or branch yourself. What
   `/merge-pr` does on its own — deleting the merged branch, cleaning up other
   already-merged worktrees — is expected; let it run.
-- First verify all four: `git rev-parse --show-toplevel` is exactly that path,
+- First verify all five: `git rev-parse --show-toplevel` is exactly that path,
   `git branch --show-current` is `{BRANCH}`,
   `git status --porcelain --untracked-files=all` lists nothing but untracked
   (`??`) files under `docs/loops/` (a halt payload an earlier review attempt
   left there is expected), and
-  `gh pr view {PR_NUMBER} --json state,headRefName` reports `OPEN` and
-  `{BRANCH}`. A mismatch is a blocked result.
+  `gh pr view {PR_NUMBER} --json state,headRefName,headRefOid` reports `OPEN`,
+  `{BRANCH}`, and the commit `git rev-parse HEAD` prints — a PR head that moved
+  on, or a local commit that never got pushed, is not what you were sent to
+  review. A mismatch is a blocked result.
 - Such a payload is not uncommitted work: leave it untracked — never stage,
   commit, stash or delete it — and do not count it when a skill checks that the
   working tree is clean (`/greenlight`'s pre-flight does).
 - When a skill tells you to run something in "the current directory", or not to
-  `cd`, it means this worktree: the `cd "{WORKTREE_PATH}" &&` prefix is how you
+  `cd`, it means this worktree: the `cd "{WORKTREE_PATH}" || exit;` prefix is how you
   stay in it.
 - Every agent you dispatch — the reviewers and fix subagents `/greenlight` has
   you dispatch included — starts where you did, not in this worktree, and the

@@ -46,10 +46,11 @@ only the review stage can report a merge.
 
 **Worktree.** The review agent gets no worktree of its own, because a second
 worktree cannot check out the PR's branch. It works in the implement stage's
-worktree by absolute path, prefixing every shell command with a `cd` into it.
+worktree by absolute path, prefixing every shell command with a `cd` into it
+that stops the whole command when it fails.
 This relies on Claude Code keeping a subagent worktree that contains new commits
 (it removes only a clean, commit-less one). On entry the review agent checks
-that the worktree is the right one and clean. Untracked files under
+that the worktree is the right one, clean, and at the PR's current head. Untracked files under
 `docs/loops/` do not count: a halted review leaves its payload there, and the
 retry has to get past it. The payload stays untracked — never committed — and
 the review agent does not count it when `/greenlight` runs its own clean-tree
