@@ -51,8 +51,10 @@ One wake-up per wait, with the polling done inside the shell.
 
 - **Main session:** one background command that exits on the condition or once
   the check made at the window's deadline returns, then end the turn. The
-  harness re-invokes the session. Where background tasks are switched off,
-  nothing would, so the main session waits the way a subagent does.
+  harness re-invokes the session. The turn is ended only on the harness's own
+  word that the completion will be delivered; where background tasks are
+  switched off, or that word is missing, the main session waits the way a
+  subagent does.
 - **Dispatched subagent, and any Codex session:** one foreground call per cycle
   that exits on the condition or once the check made at its 150-second deadline
   returns, re-issued while the window is open. A one-shot `codex exec` run that
@@ -65,7 +67,9 @@ One wake-up per wait, with the polling done inside the shell.
 - **A call the harness moved to the background** — it outlived its timeout, or
   ran 180 seconds in the foreground, as a local CLI review usually does — is
   never issued again. Its completion arrives as a notification: the main session
-  ends its turn, and a subagent uses the keep-alive call.
+  ends its turn, and a subagent uses the keep-alive call. The wait is bounded:
+  a call still running two cycles past its deadline is stopped and its checks
+  are run again, so a read that never returns cannot hold the loop for good.
 
 The last check of every wait starts at its deadline or later: the final sleep
 is cut to the time that is left, and a check that began before the deadline and
@@ -77,8 +81,9 @@ follows the same rule.
 
 A gate's poll budget is the moment the registry row's last check used to fall
 on — the first wait plus one interval for each further try — counted from the
-start of the wait step, so polling more often gives no reviewer less time than
-before, and none more. It is the least a gate is given before it counts as
+start of the wait step, so polling more often gives a reviewer the same time as
+before — to within the 20 seconds by which the quicker acknowledgement check
+can start that step earlier. It is the least a gate is given before it counts as
 silent, not a cutoff: the last cycle may run past it, and a verdict read there still counts.
 A window that another reviewer's findings closed early has not given the gate
 its budget, so a gate that was silent in it is not recorded as unresponsive.
@@ -94,6 +99,12 @@ before the gate is classified as silent. The 60-second wait for a bot's 👀
 after a trigger carries no failure marker, on purpose: a failed read taken for
 a missing 👀 costs a re-post of the trigger (that wait allows two), and no
 verdict depends on its count.
+
+The same holds for helpers. The sweep of every collected reviewer's comment and
+review bodies runs once, after the window has closed, in a call of its own —
+inside the poll it would print every body again on every pass. That call has to
+carry the helper and the cursor values it uses: a helper defined in an earlier
+call is gone, and the comment channel would read as empty rather than fail.
 
 Why these shapes, each verified on the current harness:
 

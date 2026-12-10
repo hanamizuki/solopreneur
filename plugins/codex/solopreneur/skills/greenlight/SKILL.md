@@ -609,7 +609,7 @@ How to run it depends on who you are:
 
 | You are | Run the loop as |
 |---|---|
-| **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. Then end your turn — the harness re-invokes you when it exits. If the call did not start a background task (they can be switched off), nothing would wake you: run the subagent row's foreground cycles instead. A subagent you dispatched needs no command at all: its report re-invokes you. |
+| **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. End your turn only when the tool result says you will be notified when it completes — the harness then re-invokes you. If it started no background task (they can be switched off), or warns that the completion may not reach you, nothing would wake you: run the subagent row's foreground cycles instead. A subagent you dispatched needs no command at all: its report re-invokes you. |
 | **A dispatched subagent** — another agent or a workflow started you, and your final message is your result | ONE foreground Bash call per cycle, with `<seconds>` = 150 and the Bash `timeout` set to `170000`. Re-issue it while the window is still open. When you are waiting for a subagent you dispatched, there is nothing for a shell to test — its report arrives as a notification after your next tool call — so put `false` in place of `<condition>` and use the same call as a keep-alive. Never end your turn to wait: your final message is delivered to your dispatcher as your result. |
 
 - `<condition>` is the real check — the gate's reply, a CLI's exit marker, a log's
@@ -626,7 +626,9 @@ How to run it depends on who you are:
   whatever the timeout — to the background instead of killing it, and notifies
   you when it completes. Never issue it again while it runs: wait for that
   notice the way the table has you wait for a subagent you dispatched, then read
-  the output file the notice names.
+  the output file the notice names. A call still running two cycles past its
+  own deadline is stuck on a read that will not return — stop it, and treat
+  what it was checking as a failed read: run the checks again.
 - A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
   Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
   known to be short (the 60-second 👀 ladder).
@@ -2798,7 +2800,11 @@ printf 'GATE_COMMENT_BODY, first 3 lines:\n%s\n' "$(printf '%s' "$GATE_COMMENT_B
 ```
 
 Run the [B2] sweep once, after the window has closed — not inside the loop,
-where it would print every collected body again on every pass.
+where it would print every collected body again on every pass. It is a call of
+its own, and a new call starts with nothing: put `bot_comment_bodies` from [B]
+and the values the sweep reads (`COLLECT`, `CUR_ISSUE`, `CUR_FORMAL_REVIEW`) in
+that same call. Without them the issue-comment channel reads as empty, and a
+finding posted only as a comment is lost.
 
 **Deliberately not waiting for auto reviewers.** The window closes on the gate.
 An auto reviewer still mid-review is not waited for — every channel's ceiling
