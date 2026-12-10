@@ -1,8 +1,7 @@
 # Loop Token Economy
 
 **Affected skills:** `greenlight` (waiting, reviewer prompts). The autopilot side —
-running review in a fresh agent — is specified separately in
-`2026-12-10-autopilot-staged-dispatch.md`.
+running review in a fresh agent — is a separate change with its own spec.
 
 ## Cost model
 
@@ -52,10 +51,16 @@ One wake-up per wait, with the polling done inside the shell.
 
 - **Main session:** one background command that exits on the condition or at
   the window's deadline, then end the turn. The harness re-invokes the session.
-- **Dispatched subagent:** one foreground call per cycle that exits on the
-  condition or after 150 seconds, re-issued while the window is open. Waiting
+- **Dispatched subagent, and any Codex session:** one foreground call per cycle
+  that exits on the condition or after 150 seconds, re-issued while the window
+  is open. A one-shot `codex exec` run that ends its turn is over, so Codex
+  never waits by ending a turn. Waiting
   for a nested subagent uses the same call as a keep-alive, because a
   subagent's report is a notification and gives a shell nothing to test.
+
+Whatever a wait learns has to be printed before the call returns: a shell
+variable does not outlive the call, so a loop that only assigns its result
+leaves the next step unable to tell a response from a timeout.
 
 Why these shapes, each verified on the current harness:
 

@@ -617,8 +617,10 @@ How to run it depends on who you are:
 - A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
   Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
   known to be short (the 60-second 👀 ladder).
-- On Codex the same shell loop applies; `run_in_background` and `timeout` are
-  Claude Code parameters.
+- **On Codex, use the foreground row whatever your position.** `run_in_background`
+  and `timeout` are Claude Code parameters, and nothing re-invokes a Codex
+  session that ended its turn — a one-shot `codex exec` run is simply over. Let
+  the shell call run its full cycle with that host's own timeout setting.
 
 ## Pre-flight Checks
 
@@ -2522,6 +2524,7 @@ while :; do
   { [ "${EYES_COUNT:-0}" -gt 0 ] || [ "$(date +%s)" -ge "$END" ]; } && break
   sleep 10
 done
+echo "EYES_COUNT=${EYES_COUNT:-0}"   # a shell variable does not outlive the call
 ```
 
 - **Has 👀 reaction** → trigger succeeded, proceed to Step 2
@@ -2750,12 +2753,19 @@ and stop as soon as a priority 1–3 row above matches:
 # whole budget in place of 150.
 END=$(( $(date +%s) + 150 ))
 while :; do
-  # … checks [A] [B] [C] [D], exactly as written above …
-  # … `break` when a priority 1–3 row matches …
+  # … checks [A], [B] (GATE_COMMENT_BODY), [C] and [D], exactly as written above …
+  # … `break` when a priority 1–3 row matches, echoing which row it was …
   [ $(( $(date +%s) + 30 )) -gt "$END" ] && break
   sleep 30
 done
+# Shell variables do not outlive the call: print what Step 2b classifies on.
+printf 'UNRESOLVED=%s THUMBSUP=%s GATE_REVIEW_STATE=%s\n' \
+  "${UNRESOLVED:-0}" "${THUMBSUP:-0}" "${GATE_REVIEW_STATE:-}"
+printf 'GATE_COMMENT_BODY, first 3 lines:\n%s\n' "$(printf '%s' "$GATE_COMMENT_BODY" | head -3)"
 ```
+
+Run the [B2] sweep once, after the window has closed — not inside the loop,
+where it would print every collected body again on every pass.
 
 **Deliberately not waiting for auto reviewers.** The window closes on the gate.
 An auto reviewer still mid-review is not waited for — every channel's ceiling
