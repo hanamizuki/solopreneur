@@ -268,7 +268,10 @@ hand-off when the review stage never ran):
   - The implement stage ended without opening a PR — it died, or its hand-off
     is `failed`/`blocked` with a null `github_number` — and `retry_count < 2` →
     first check that it left nothing a fresh attempt would collide with:
-    `gh pr list --head <the PR's branch>` lists no open PR,
+    `gh pr list --head <the PR's branch> --json number,isCrossRepository`
+    lists no open PR of this repository's own (`--head` matches on the branch
+    name alone, so an entry with `isCrossRepository: true` is a fork's PR from
+    a branch of the same name, not a leftover),
     `git branch --list <the PR's branch>` prints nothing, and
     `git ls-remote --exit-code --heads "$(git remote get-url --push origin)" "refs/heads/<the PR's branch>"`
     exits with status 2 — the ref is absent on the push remote. A probe that

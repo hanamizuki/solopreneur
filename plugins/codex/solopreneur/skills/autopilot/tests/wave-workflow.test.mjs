@@ -194,6 +194,31 @@ test('an implement call that throws ends the attempts instead of being retried',
   assert.match(out.results[0].error, /agent errored/);
 });
 
+test('a later failure that kept no worktree does not erase the path an earlier attempt reported', async () => {
+  // The earlier attempt's worktree is still on disk; the row is the only place
+  // the orchestrator learns where.
+  const kept = { pr_id: 'pr1', status: 'failed', github_number: null, worktree_path: '/wt/pr1', error: 'tests fail' };
+  const bare = { pr_id: 'pr1', status: 'failed', github_number: null, worktree_path: null, error: 'still failing' };
+  const { calls, agent } = runtime([kept, bare]);
+  const out = await script({ prs: [pr()], max_retries: 1 }, agent, parallel);
+
+  assert.equal(calls.length, 2);
+  assert.equal(out.results[0].status, 'failed');
+  assert.equal(out.results[0].error, 'still failing');
+  assert.equal(out.results[0].worktree_path, '/wt/pr1');
+});
+
+test('an earlier attempt\'s worktree never stands in for a success that reported none', async () => {
+  const kept = { pr_id: 'pr1', status: 'failed', github_number: null, worktree_path: '/wt/old', error: 'tests fail' };
+  const noPath = { pr_id: 'pr1', status: 'success', github_number: 7, worktree_path: null, error: null };
+  const { calls, agent } = runtime([kept, noPath]);
+  const out = await script({ prs: [pr()], max_retries: 1 }, agent, parallel);
+
+  assert.equal(calls.length, 2, 'no review is dispatched on a path the PR never reported');
+  assert.equal(out.results[0].status, 'blocked');
+  assert.equal(out.results[0].worktree_path, null);
+});
+
 test('every row says which stage produced it, so only a review halt can be retried as one', async () => {
   // The orchestrator re-dispatches the review agent on a transient review
   // halt. An implement failure whose error merely quotes the same words (a

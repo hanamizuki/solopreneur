@@ -318,6 +318,12 @@ async function runPr(pr) {
       break;
     }
     if (r != null) {
+      // A later failure that kept no worktree must not erase the path an
+      // earlier attempt reported — that worktree is still on disk. Never for a
+      // success: it has to name its own.
+      if (!r.worktree_path && r.status !== "success" && impl && impl.worktree_path) {
+        r = Object.assign({}, r, { worktree_path: impl.worktree_path });
+      }
       impl = r;
     }
     // Stop once the outcome is terminal: a success, OR any attempt that already
