@@ -59,7 +59,12 @@ One wake-up per wait, with the polling done inside the shell.
   background command carries a watchdog that ends it two minutes after its
   deadline: nothing else could stop it if a read never returned, and the
   session would never be woken. A command cut short this way has printed no
-  result, which is read as a failed check, not as a silent gate.
+  result, which is read as a failed check, not as a silent gate. The watchdog
+  watches the command it belongs to and ends itself within seconds of that
+  command finishing, so no timer outlives a finished wait to signal an
+  unrelated process that later gets the same id. It stops the command, not the
+  read inside it: `gh` has no request timeout, and the stuck process is left to
+  end on its own.
 - **Dispatched subagent, and any Codex session:** one foreground call per cycle
   that exits on the condition or once the check made at its 150-second deadline
   returns, re-issued while the window is open. A one-shot `codex exec` run that
@@ -71,8 +76,10 @@ One wake-up per wait, with the polling done inside the shell.
 - **Local CLI review:** one foreground call.
 - **A call the harness moved to the background** — it outlived its timeout, or
   ran 180 seconds in the foreground, as a local CLI review usually does — is
-  never issued again. Its completion arrives as a notification: the main session
-  ends its turn, and a subagent uses the keep-alive call. The wait is bounded:
+  never issued again. Its completion arrives as a notification, and whoever
+  is waiting — the main session included — stays in its turn with the
+  keep-alive call: a call moved this way carries no watchdog, so a session that
+  ended its turn on it would never be woken if it hung. The wait is bounded:
   a call still running two cycles past its deadline is stopped and its checks
   are run again, so a read that never returns cannot hold the loop for good.
 
@@ -86,8 +93,8 @@ follows the same rule.
 
 A gate's poll budget is the moment the registry row's last check used to fall
 on — the first wait plus one interval for each further try — counted from the
-start of the wait step. A gate with a reaction handshake gets 30 seconds on
-top: the old acknowledgement wait always spent at least that long before the
+start of the wait step. A round that ran the reaction handshake for any
+reviewer, gate or not, gets 30 seconds on top: the old acknowledgement wait always spent at least that long before the
 wait step began, and the quicker one may spend none. So polling more often
 gives no reviewer less time than before. It is the least a gate is given before it counts as
 silent, not a cutoff: the last cycle may run past it, and a verdict read there still counts.
@@ -111,6 +118,15 @@ review bodies runs once, after the window has closed, in a call of its own —
 inside the poll it would print every body again on every pass. That call has to
 carry the helper and the cursor values it uses: a helper defined in an earlier
 call is gone, and the comment channel would read as empty rather than fail.
+The sweep reads each channel once, so a read that fails there is not made up by
+a later pass: an error in its output means the channel was not read, and the
+sweep is run again before the round is classified.
+
+A keyword match on the gate's comment is provisional. The poll stops on it so
+that the comment's first lines can be read; a match that turns out to be
+boilerplate did not close the window, and the poll goes on for what is left of
+the budget, matching only a newer comment. Classifying at that point would take
+the boilerplate for the gate's response.
 
 Why these shapes, each verified on the current harness:
 
@@ -172,7 +188,9 @@ naming a tool, because the tool differs by session type.
 The watchdog was run on the current harness as the first line of a background
 command. With a stand-in read that never returns, the command was ended at the
 watchdog's time and the session was notified of its exit; a command that
-finished normally was notified at once, with its watchdog still pending.
+finished normally was notified at once, and its watchdog was gone seconds
+later. Both cases behave the same under bash and zsh. The stand-in read itself
+outlived the command, which is the limit stated above.
 
 ## Not covered here
 

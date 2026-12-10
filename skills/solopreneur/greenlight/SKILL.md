@@ -624,18 +624,27 @@ How to run it depends on who you are:
   limit.
 - Claude Code moves a call still running at its `timeout` — or at 180 seconds,
   whatever the timeout — to the background instead of killing it, and notifies
-  you when it completes. Never issue it again while it runs: wait for that
-  notice the way the table has you wait for a subagent you dispatched, then read
-  the output file the notice names. A call still running two cycles past its
-  own deadline is stuck on a read that will not return — stop it, and treat
-  what it was checking as a failed read: run the checks again.
+  you when it completes. Never issue it again while it runs. Wait for that
+  notice with the subagent row's keep-alive call, whoever you are — a call
+  moved this way has no watchdog, so ending your turn on it could leave you
+  asleep for good — then read the output file the notice names. A call still
+  running two cycles past its own deadline is stuck on a read that will not
+  return — stop it, and treat what it was checking as a failed read: run the
+  checks again.
 - A background command has nobody to stop it: if a read inside it never
   returns, it never reaches its deadline check, and you are asleep. Give it a
-  watchdog as its first line —
-  `( sleep $(( <seconds> + 120 )); kill $$ ) >/dev/null 2>&1 &` — which ends the
-  command two minutes after its deadline and so wakes you. A command that ended
-  without printing its result was cut short: treat what it was checking as a
-  failed read and run the checks again, never as a silent gate.
+  watchdog as its first line:
+
+  ```bash
+  ( E=$(( $(date +%s) + <seconds> + 120 )); while kill -0 $$ 2>/dev/null; do [ "$(date +%s)" -ge "$E" ] && { kill $$; break; }; sleep 5; done ) >/dev/null 2>&1 &
+  ```
+
+  It ends the command two minutes after its deadline, which wakes you, and it
+  ends itself within seconds of the command finishing — no timer is left to
+  signal whatever process later gets that id. It stops the command, not the
+  read: a stuck `gh` is left to end on its own. A command that ended without
+  printing its result was cut short: treat what it was checking as a failed
+  read and run the checks again, never as a silent gate.
 - A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
   Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
   known to be short (the 60-second 👀 ladder).
@@ -2764,6 +2773,9 @@ is Step 2b's job:
 > false positives. Be especially vigilant if it matches on the first poll. The same applies to
 > any other login's body read through `bot_latest_comment_body` — the keyword tables were tuned on
 > Codex and Gemini wording, and a newly added reviewer's phrasing is unverified.
+> **A match you reject did not close the window.** The poll below stops on it, so run the
+> poll again for what is left of the budget, with rows 1 and 2 matching only a comment newer
+> than the rejected one — classifying now would read that comment as the gate's response.
 
 > WARNING: **When `UNRESOLVED > 0` is detected, enter Step 3 immediately — don't wait for
 > more threads.** Bots may send inline comments in batches, but waiting is unnecessary —
@@ -2776,8 +2788,9 @@ The registry row supplies the gate's poll budget — `FIRST_WAIT + (TRIES − 1)
 seconds, the moment the row's last check falls on, counted from when this step
 starts (Codex bot 60s + 19 × 60s, Gemini 180s + 1 × 120s, anything unverified
 180s + 2 × 120s) — so adding a reviewer never means editing this step. Add 30
-seconds for a gate with a 👀 handshake: the old acknowledgement wait always took
-at least that long before this step began, and the ladder above may take none.
+seconds when this round ran the 👀 ladder for any reviewer, gate or not: the old
+acknowledgement wait always took at least that long before this step began, and
+the ladder above may take none.
 The budget is the least a gate is given before it counts as silent, not a cutoff:
 the last cycle may run past it, and a verdict read there still counts.
 
@@ -2813,7 +2826,9 @@ where it would print every collected body again on every pass. It is a call of
 its own, and a new call starts with nothing: put `bot_comment_bodies` from [B]
 and the values the sweep reads (`COLLECT`, `CUR_ISSUE`, `CUR_FORMAL_REVIEW`) in
 that same call. Without them the issue-comment channel reads as empty, and a
-finding posted only as a comment is lost.
+finding posted only as a comment is lost. The same goes for a read that fails:
+a `gh` or `jq` error in the sweep's output means a channel was not read — run
+the sweep again before classifying, never take it for an empty one.
 
 **Deliberately not waiting for auto reviewers.** The window closes on the gate.
 An auto reviewer still mid-review is not waited for — every channel's ceiling
