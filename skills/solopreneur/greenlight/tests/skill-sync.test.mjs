@@ -87,13 +87,16 @@ test('no loop depends on the shell splitting an unquoted expansion', () => {
     'use `while IFS= read -r x; do … done <<< "$list"` instead of `for x in $list`');
 });
 
-test('every references/ file the skill body points at exists, and none is orphaned', () => {
+test('every references/ file an instruction file points at exists, and none is orphaned', () => {
   const onDisk = instructionFiles.map(([name]) => name).filter((name) => name !== 'SKILL.md');
   // Not preceded by a path segment: `../autopilot/references/x.md` is another skill's file.
-  const pointedAt = [...new Set(md.match(/(?<![\w./-])references\/[\w-]+\.md/g) ?? [])];
-  assert.deepEqual(pointedAt.filter((name) => !onDisk.includes(name)), [],
-    'SKILL.md points at a reference file that does not exist');
-  assert.deepEqual(onDisk.filter((name) => !pointedAt.includes(name)), [],
+  const mentions = (text) => [...new Set(text.match(/(?<![\w./-])references\/[\w-]+\.md/g) ?? [])];
+  // Every instruction file is checked, not only the body: a relocated flow
+  // names references of its own (post-commit mode points at the verifier's).
+  const missing = instructionFiles.flatMap(([name, text]) =>
+    mentions(text).filter((ref) => !onDisk.includes(ref)).map((ref) => `${name} -> ${ref}`));
+  assert.deepEqual(missing, [], 'an instruction file points at a reference file that does not exist');
+  assert.deepEqual(onDisk.filter((name) => !mentions(md).includes(name)), [],
     'a reference file is never mentioned in SKILL.md, so no run would ever read it');
 });
 

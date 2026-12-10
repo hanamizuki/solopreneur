@@ -188,8 +188,9 @@ After all subagents return, consolidate findings (merge + dedupe) → `PHASE1_FI
 ### Phase 2: Initial fix (Phase 1 findings only)
 
 If `PHASE1_FINDINGS` is non-empty, dispatch a fix subagent with the same evaluation
-framework as Uncommitted Mode (`superpowers:receiving-code-review` first), but with
-post-commit hard constraints:
+framework as Uncommitted Mode — `superpowers:receiving-code-review` first; if that
+skill is unavailable, evaluate each finding: fix genuine issues, push back on false
+positives with solid technical reasoning — but with post-commit hard constraints:
 
 - Edit source files directly.
 - **Inner verify loop** (when `VERIFY_CMD` is set): after editing, run `VERIFY_CMD`
