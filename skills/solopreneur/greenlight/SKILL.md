@@ -625,7 +625,9 @@ How to run it depends on who you are:
 - **On Codex, use the foreground row whatever your position.** `run_in_background`
   and `timeout` are Claude Code parameters, and a one-shot `codex exec` session
   that ends its turn is over — nothing is left to re-invoke. Let the shell call
-  run its full cycle with that host's own timeout setting.
+  run its full cycle with that host's own timeout setting. A child you started
+  with `spawn_agent` is the exception: where the session offers `wait_agent`,
+  wait with that — again if it returns on a timeout — not with a keep-alive loop.
 
 ## Pre-flight Checks
 
@@ -1122,7 +1124,10 @@ parallel, report-only — but the diff range is `RANGE_SPEC` instead of `main...
 Each subagent prompt must include the diff command from the
 [Range resolution](#range-resolution-recap) table **with the SHAs already
 substituted** — a resolved command, never the placeholder expression and never
-the pasted diff content (same reason as PR mode). Subagents are still report-only.
+the pasted diff content (same reason as PR mode) — and must tell the reviewer to
+review that command's output instead of detecting the scope itself: on a clean
+`main` with no PR, `/specialist-review`'s own detection ends at "ask the user
+what to review". Subagents are still report-only.
 
 After all subagents return, consolidate findings (merge + dedupe) → `PHASE1_FINDINGS`
 (at size S there are none — skip to Phase 3).
@@ -2751,6 +2756,8 @@ is Step 2b's job:
 The registry row supplies the gate's poll budget — `FIRST_WAIT + TRIES × INTERVAL`
 seconds from its trigger (Codex bot 60s + 20 × 60s, Gemini 180s + 2 × 120s, anything
 unverified 180s + 3 × 120s) — so adding a reviewer never means editing this step.
+The budget is the least a gate is given before it counts as silent, not a cutoff:
+the last cycle may run past it, and a verdict read there still counts.
 
 **Poll inside the shell, per [Waiting](#waiting) — never one model turn per
 check.** The checks are API calls, not model turns, so run them every 30 seconds
@@ -2769,7 +2776,9 @@ while :; do
 done
 # Shell variables do not outlive the call: print what Step 2b classifies on.
 # `failed` is a check that returned nothing, not a zero — run the checks again
-# before classifying.
+# before classifying. GATE_REVIEW_STATE and GATE_COMMENT_BODY are empty after a
+# failed read too: if this call's output shows a `gh` or `jq` error, run the
+# checks again before calling the gate silent.
 printf 'UNRESOLVED=%s THUMBSUP=%s GATE_REVIEW_STATE=%s\n' \
   "${UNRESOLVED:-failed}" "${THUMBSUP:-failed}" "${GATE_REVIEW_STATE:-}"
 printf 'GATE_COMMENT_BODY, first 3 lines:\n%s\n' "$(printf '%s' "$GATE_COMMENT_BODY" | head -3)"

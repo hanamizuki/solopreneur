@@ -49,14 +49,17 @@ times against a 590k-token context.
 
 One wake-up per wait, with the polling done inside the shell.
 
-- **Main session:** one background command that exits on the condition or at
-  the window's deadline, then end the turn. The harness re-invokes the session.
+- **Main session:** one background command that exits on the condition or once
+  the check made at the window's deadline returns, then end the turn. The
+  harness re-invokes the session.
 - **Dispatched subagent, and any Codex session:** one foreground call per cycle
-  that exits on the condition or at its 150-second deadline, re-issued while the window
-  is open. A one-shot `codex exec` run that ends its turn is over, so Codex
-  never waits by ending a turn. Waiting
+  that exits on the condition or once the check made at its 150-second deadline
+  returns, re-issued while the window is open. A one-shot `codex exec` run that
+  ends its turn is over, so Codex never waits by ending a turn. Waiting
   for a nested subagent uses the same call as a keep-alive, because a
-  subagent's report is a notification and gives a shell nothing to test.
+  subagent's report is a notification and gives a shell nothing to test. Codex
+  waits for a child it started with `spawn_agent` through that host's
+  `wait_agent` instead, where the session offers it.
 - **Local CLI review:** one foreground call. If the harness moves it to the
   background, its completion arrives as a notification: the main session ends
   its turn, and a subagent uses the keep-alive call.
@@ -66,11 +69,20 @@ time that is left, so a response in the closing seconds of a window is read
 instead of timed out, and a call ends one check after its deadline at the
 latest.
 
+A gate's poll budget is the least it is given before it counts as silent, not a
+cutoff: the last cycle may run past it, and a verdict read there still counts.
+
 Whatever a wait learns has to be printed before the call returns: a shell
 variable does not outlive the call, so a loop that only assigns its result
 leaves the next step unable to tell a response from a timeout. The feedback
 poll prints a check that returned nothing as failed, never as zero: a default
-would let an unread channel pass for an empty one.
+would let an unread channel pass for an empty one. Its two verdict reads have
+no such marker, because an empty value is also what an unanswered gate returns:
+when the poll's output shows a `gh` or `jq` error, the checks are run again
+before the gate is classified as silent. The 60-second wait for a bot's 👀
+after a trigger carries no failure marker, on purpose: a failed read taken for
+a missing 👀 costs a re-post of the trigger (that wait allows two), and no
+verdict depends on its count.
 
 Why these shapes, each verified on the current harness:
 
@@ -82,8 +94,11 @@ Why these shapes, each verified on the current harness:
   can mistake it for one, so subagents block in the foreground instead.
 - A foreground command that has run for 180 seconds is moved to the background
   by the harness, which leaves the caller holding a second wait. A 150-second
-  cycle stays under that: the loop never starts a sleep that would end past
-  its deadline, so a call lasts at most 150 seconds plus one condition check.
+  cycle leaves its last check room to return before that: the loop never starts
+  a sleep that would end past its deadline, so a call lasts 150 seconds plus
+  one condition check. That check is not bounded: one that hangs carries the
+  call past the limit, and the harness then moves it to the background, keeps
+  its output and notifies the caller when it completes.
 - The same cycle keeps a subagent inside its five-minute cache lifetime. With a
   context of size C, a wake-up costs 0.1 C and a cold re-write 1.25 C, so
   staying warm is cheaper for any wait shorter than about 30 minutes.
@@ -94,7 +109,10 @@ Internal reviewers are given the command that produces the diff (with SHAs
 already resolved in post-commit mode) and the worktree to run it in, never the
 diff text. A reviewer reads the diff with its own tools either way; pasted
 content is additionally re-emitted by the dispatcher, as output tokens, once
-per reviewer.
+per reviewer. In post-commit mode the prompt also tells the reviewer to review
+that command's output instead of detecting the scope itself: on a clean `main`
+with no PR, `specialist-review`'s own scope detection ends by asking what to
+review.
 
 ## Verification
 
