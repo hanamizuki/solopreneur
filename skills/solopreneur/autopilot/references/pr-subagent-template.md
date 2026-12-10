@@ -1,24 +1,35 @@
 # PR Subagent Prompt Template
 
-The Orchestrator uses this structure to assemble each PR subagent's prompt.
+The Orchestrator uses these blocks to assemble each PR's prompts.
 `{VARIABLES}` are replaced by the Orchestrator with actual values.
 
 ## Prompt Structure
 
-```
-{Standard Prefix}
+A PR's lifecycle runs as **two stages, each in its own agent**:
 
-{Spec Content}
+| Stage | Prompt, assembled in this order | Runs in |
+|---|---|---|
+| 1 — Implement | `Standard Prefix` + spec content + `Implement Suffix` + `Stage 1 Hand-off` | a fresh worktree (`isolation: "worktree"`) |
+| 2 — Review + Merge | `Review Prefix` + `Review Suffix` | a fresh agent, working in stage 1's worktree by absolute path |
 
-{Standard Suffix}
-```
+The review loop makes dozens of model calls and every one of them re-reads the
+whole context, so stage 2 must not inherit stage 1's history — that is the only
+reason for the split. Stage 2 gets no worktree of its own: a second worktree
+could not check out the PR's branch.
+
+**Codex V1 runs both stages in ONE child**, assembled as `Standard Prefix` +
+spec content + `Implement Suffix` + `Review Suffix`. `Stage 1 Hand-off` and
+`Review Prefix` exist only for the two-agent dispatch — leave them out.
+
+Use the inner contents of each fenced block; do not include the markdown
+headers or the surrounding triple-backtick fences.
 
 ---
 
 ## Standard Prefix
 
 ```
-You are responsible for a PR's complete lifecycle: Plan → Implement → Test → PR → Review → Merge.
+You are responsible for one PR. Follow the numbered steps below in order and stop where they end.
 
 [Working Directory] Branch on the host before touching the repository:
 
@@ -51,10 +62,10 @@ Paste the full spec file content (read and injected by the Orchestrator).
 
 ---
 
-## Standard Suffix
+## Implement Suffix
 
 ```
-After completing implementation, execute these steps in order:
+Execute these steps in order:
 
 ### 1. Plan Mode (pre-implementation planning)
 On Claude Code, enter Plan Mode (`EnterPlanMode`). On Codex, those tools do not
@@ -102,7 +113,79 @@ Branch on the Verdict line it emits:
 - Resolve `{PR_NUMBER}` from the created PR before Step 5. If the created PR's
   head/base do not match `{BRANCH}` and the intended base, stop without review
   or merge.
+```
 
+---
+
+## Stage 1 Hand-off
+
+Two-agent dispatch only (Claude Code). Codex V1 skips this block and continues
+straight into the `Review Suffix`.
+
+```
+### 5. Hand off
+Stop here. Review, CI and merge run in a separate agent that starts with a fresh
+context and works in this same worktree.
+- Leave the worktree clean — everything committed and pushed — and do NOT remove it.
+- Your FINAL output is exactly this JSON object — no surrounding prose, no
+  markdown, no code fence:
+
+{
+  "pr_id": "{PR_ID}",
+  "status": "success | failed | blocked",
+  "github_number": <PR number, or null when no PR was opened>,
+  "worktree_path": "<absolute path printed by `git rev-parse --show-toplevel`, or null>",
+  "error": <failure reason string, null on success>
+}
+
+`success` means: the PR is open, its head is pushed, and the worktree is clean.
+A stop in Steps 1–4 is `failed` or `blocked` with the reason in `error`; still
+report `github_number` and `worktree_path` when they exist.
+```
+
+---
+
+## Review Prefix
+
+Two-agent dispatch only (Claude Code). `{PR_NUMBER}` and `{WORKTREE_PATH}` come
+from stage 1's hand-off; `{SPEC_PATH}` is the absolute path of the spec file in
+the Orchestrator's own checkout.
+
+```
+You are responsible for the second half of one PR's lifecycle: Review → CI → Merge.
+The implementation is finished and pushed as PR #{PR_NUMBER} — do not re-plan or
+re-implement it. Follow Steps 5–8 below in order.
+
+[Working Directory] The PR's worktree already exists at the absolute path
+`{WORKTREE_PATH}`, on branch `{BRANCH}`. Your shell does NOT start there and
+resets between commands, so:
+- Start every shell command with `cd {WORKTREE_PATH} && …`, and give every file
+  tool an absolute path under it.
+- Do not create, rename, remove, or switch a worktree or branch.
+- First verify all four: `git rev-parse --show-toplevel` is exactly that path,
+  `git branch --show-current` is `{BRANCH}`, `git status --porcelain` is empty,
+  and `gh pr view {PR_NUMBER} --json state,headRefName` reports `OPEN` and
+  `{BRANCH}`. A mismatch is a blocked result.
+- When a skill tells you to run something in "the current directory", or not to
+  `cd`, it means this worktree: the `cd {WORKTREE_PATH} &&` prefix is how you
+  stay in it.
+- Give every subagent you dispatch the same absolute path and the same rule.
+
+This is an autopilot run; its run directory is `{PLAN_DIR}`. The PR's spec — the
+contract a review finding is judged against — is at `{SPEC_PATH}`. Read it only
+when a finding conflicts with it.
+
+Safety rules:
+- All repository operations stay in the assigned worktree — do not cd to other repos
+- Do not git checkout other branches
+- Before every commit, run git diff --stat to confirm modified files are within expected scope
+```
+
+---
+
+## Review Suffix
+
+```
 ### 5. Auto Review
 Invoke the /greenlight skill to run the automated code review loop, **always with the
 `unattended` token** — a dispatched run has no human to answer a reviewer-selection
@@ -130,9 +213,21 @@ capture the exact commit CI must pass for — the pushed head SHA:
 
     PUSHED_SHA=$(git rev-parse HEAD)
 
-Poll CI pinned to that SHA, every 60 seconds, max 10 attempts. No result is
-trusted until it reflects `PUSHED_SHA` — a just-pushed commit whose CI has not
-registered yet must never inherit an earlier commit's green:
+Wait for CI pinned to that SHA, for at most 10 minutes. No result is trusted
+until it reflects `PUSHED_SHA` — a just-pushed commit whose CI has not
+registered yet must never inherit an earlier commit's green.
+
+Poll inside the shell, never one model turn per check: each shell call (on
+Claude Code, set the Bash `timeout` to 170000) loops the
+two reads below every 30 seconds and returns as soon as the outcome is decided
+or 150 seconds have passed; call it again while the outcome is still pending.
+(Every model turn re-reads your whole context, and Claude Code moves a
+foreground command to the background once it has run for 180 seconds.)
+
+    END=$(( $(date +%s) + 150 ))
+    until <outcome decided: head caught up AND no check still pending> \
+          || [ "$(date +%s)" -ge "$END" ]; do sleep 30; done
+
 - Confirm the PR head has caught up first:
   `gh pr view {PR_NUMBER} --json headRefOid --jq '.headRefOid'` must equal
   `PUSHED_SHA`. Until it does, keep polling (do not read checks against a stale
@@ -146,7 +241,7 @@ registered yet must never inherit an earlier commit's green:
   re-capture `PUSHED_SHA=$(git rev-parse HEAD)` and restart this gate from the
   headRefOid check — the new commit needs its own CI and must never inherit the
   old SHA's result. If still failing → stop
-- Still pending after 10 attempts → stop; do not merge.
+- Still pending after 10 minutes → stop; do not merge.
 - A repo with **zero CI configured** is indistinguishable from "checks not
   registered yet" at this poll, so autopilot deliberately keeps treating it as
   pending and stops rather than auto-merging with no signal — an unattended run
@@ -154,9 +249,10 @@ registered yet must never inherit an earlier commit's green:
   directly; its gate merges with an explicit `merged with no CI signal` flag.
 
 ### 7. Cleanup
-- Claude Code: the isolation mechanism cleans the worktree and deletes the
-  branch after merge; if manual cleanup is needed, inspect `git worktree list`
-  before removing anything.
+- Claude Code: do not remove the worktree yourself. `/merge-pr` leaves it for a
+  later cleanup pass (its own Step 0 on the next run, or the Orchestrator's
+  Phase 0); if manual cleanup is needed, inspect `git worktree list` before
+  removing anything.
 - Codex: do not remove the worktree or local branch. The parent owns cleanup and
   performs it only after independently verifying the merge. Leave the assigned
   worktree clean and report its exact path.
@@ -218,7 +314,7 @@ How you emit the result depends on how you were dispatched:
 | Variable | Source | Example |
 |----------|--------|---------|
 | `{REPO_ROOT}` | Current git repo root | `/Users/dev/my-project` |
-| `{WORKTREE_PATH}` | `{REPO_ROOT}/../{repo-name}-{pr_id}` | `/Users/dev/my-project-pr2` |
+| `{WORKTREE_PATH}` | Claude Code: stage 1's hand-off (`worktree_path`), filled into the `Review Prefix`. Codex: `{REPO_ROOT}/../{repo-name}-autopilot-{pr_id}`, created by the parent | `/Users/dev/my-project-pr2` |
 | `{BASE_BRANCH}` | Captured caller branch; Codex uses it as the explicit PR base | `main` |
 | `{BASE_SHA}` | Captured caller HEAD before worktree creation | `8e13c2a...` |
 | `{BRANCH}` | plan.yaml `prs[].branch` | `feature/mining-pr2` |
@@ -226,7 +322,8 @@ How you emit the result depends on how you were dispatched:
 | `{PR_ID}` | plan.yaml `prs[].id` | `pr2` |
 | `{PLAN_DIR}` | Plan directory path | `docs/loops/2026-03-29_mining` |
 | `{SPEC_FILE}` | plan.yaml `prs[].spec` | `pr2-collector.md` |
+| `{SPEC_PATH}` | Absolute path of the spec in the Orchestrator's checkout: `{REPO_ROOT}/{PLAN_DIR}/{SPEC_FILE}` (`Review Prefix` only) | `/Users/dev/my-project/docs/loops/2026-03-29_mining/pr2-collector.md` |
 | `{SIZE}` | plan.yaml `prs[].size` (`s`/`m`/`l`); **omit the `size=` token entirely when unset** | `m` |
 | `{SELECT}` | plan.yaml `prs[].select`; **omit the `select=` token entirely when unset** | `coderabbit,codex-bot` |
 | `{GATE}` | plan.yaml `prs[].gate`; **omit the `gate=` token entirely when unset** | `codex-bot` |
-| `{PR_NUMBER}` | Obtained after PR creation | `81` |
+| `{PR_NUMBER}` | Claude Code: stage 1's hand-off (`github_number`), filled into the `Review Prefix`. Codex: obtained after PR creation | `81` |

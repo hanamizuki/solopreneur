@@ -1,6 +1,6 @@
 # Wave Dispatch Workflow
 
-Script template for dispatching **one wave** of PR subagents through a single
+Script template for dispatching **one wave** of PRs through a single
 Claude Code [Workflow](https://code.claude.com/docs/en/workflows) call
 (requires Claude Code v2.1.154+, paid plans). The orchestrator uses this only
 when a `Workflow` tool is present in its session; otherwise it falls back to
@@ -8,9 +8,17 @@ per-PR `Agent` dispatch (see `orchestrator.md` Step 2b).
 
 Moving the deterministic parts into one script call removes the orchestrator's
 hand-tracked retry bookkeeping: the per-PR retry loop, the parallel-safety
-file-overlap check, and schema validation of each subagent's result all run
-inside the script. Everything that needs filesystem or git state stays in the
-orchestrator session — see "What stays in the orchestrator" below.
+file-overlap check, the hand-off between a PR's two stages, and schema
+validation of each agent's result all run inside the script. Everything that
+needs filesystem or git state stays in the orchestrator session — see "What
+stays in the orchestrator" below.
+
+**Each PR runs as two agents in sequence** — an implement agent, then a review
+agent that starts with a fresh context (see `pr-subagent-template.md`). The
+split is about cost, not correctness: the review loop makes dozens of model
+calls and each one re-reads the whole context, so it must not inherit the
+implementation's history. Measurements and reasoning:
+`docs/spec/2026-12-10-autopilot-staged-dispatch.md`.
 
 ## Args contract
 
@@ -26,7 +34,8 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
       "branch": "feature/xxx-pr1",
       "title": "feat(scope): description",
       "subagent": "ai-engineer",
-      "prompt": "<fully assembled per-PR prompt>",
+      "prompt": "<assembled implement-stage prompt>",
+      "review_prompt": "<assembled review-stage prompt>",
       "files": ["path/a.py", "path/b.py"]
     }
   ],
@@ -37,79 +46,72 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
 | Field | Meaning |
 |-------|---------|
 | `prs[].id` | Canonical plan id (used for labels and result keying). |
-| `prs[].branch` | Target branch name (the subagent renames its worktree to this). |
+| `prs[].branch` | Target branch name (the implement agent renames its worktree to this). |
 | `prs[].title` | PR title; already baked into `prompt`. Part of the contract for parity with plan.yaml — the script itself does not read it (the label uses `id` + `branch`). |
-| `prs[].subagent` | Same string the Agent tool takes as `subagent_type`. |
-| `prs[].prompt` | The **fully assembled** prompt: Standard Prefix + spec + Standard Suffix, exactly as the orchestrator assembles it today (see `pr-subagent-template.md`). |
+| `prs[].subagent` | Same string the Agent tool takes as `subagent_type`. Used for the implement stage only. |
+| `prs[].prompt` | The **implement-stage** prompt, fully assembled: Standard Prefix + spec + Implement Suffix + Stage 1 hand-off (see `pr-subagent-template.md`). |
+| `prs[].review_prompt` | The **review-stage** prompt, fully assembled: Review Prefix + Review Suffix — except `{PR_NUMBER}` and `{WORKTREE_PATH}`, which stay as literals. Only the implement stage knows those two values, so the script fills them in from its hand-off. |
 | `prs[].files` | Repo-relative create/modify paths for the overlap check. From plan.yaml `prs[].files`, or derived from the spec's "Files to Create/Modify" section when absent. |
-| `max_retries` | Extra attempts per PR beyond the first (default 2 → up to 3 total). |
+| `max_retries` | Extra implement attempts per PR beyond the first (default 2 → up to 3 total). |
 
 ## Script behavior, in order
 
-1. **(a) Pairwise file-overlap check** across `input.prs`. If any two PRs share a
+1. **Prompt check.** A PR missing `prompt` or `review_prompt` throws before any
+   agent runs, so the launch fails instead of opening a PR nobody reviews.
+2. **Pairwise file-overlap check** across `input.prs`. If any two PRs share a
    repo-relative path, return `{ error: "file-overlap", pairs: [...] }`
    **without dispatching any agent**. The orchestrator then runs the
    overlapping PRs in separate sequential waves.
-2. **(b) Dispatch all PRs via `parallel()`**, each through a per-PR retry helper
-   that calls `agent(pr.prompt, { isolation: 'worktree', agentType: pr.subagent,
-   schema: RESULT_SCHEMA, label: pr.id + ':' + pr.branch, phase: 'Implement' })`.
-3. **(c)** The retry helper re-dispatches only on a *clean pre-PR failure* — a
-   `null` return (agent died or was skipped), or a non-`success` result that
-   opened no PR (`github_number` null) — up to `max_retries` extra attempts.
-   Any attempt that already opened a PR (non-null `github_number`) is terminal:
-   retrying would re-run the same branch push / `gh pr create` and collide with
-   the existing PR. A `success` missing its `github_number` is downgraded to
-   `blocked`. It keeps the last non-null result so a final-attempt null cannot
-   erase a richer earlier one.
-4. **(d) Return** `{ results: [{ pr_id, status, github_number, review_summary,
-   error, attempts }] }`.
+3. **Dispatch all PRs via `parallel()`**, each through a per-PR chain of two
+   stages:
+   - **Implement** — `agent(pr.prompt, { isolation: 'worktree', agentType:
+     pr.subagent, schema: IMPL_SCHEMA, … })`. It plans, implements, opens the PR,
+     and hands off `{ github_number, worktree_path }`; `success` here means "PR
+     open, head pushed, worktree clean", not merged. It is re-dispatched only on
+     a *clean pre-PR failure* — a `null` return (agent died or was skipped), or a
+     non-`success` result that opened no PR — up to `max_retries` extra attempts.
+     Any attempt that already opened a PR is terminal: retrying would re-run the
+     same branch push / `gh pr create` and collide with the existing PR.
+   - **Review** — only after an implement `success` that carries both a PR number
+     and a worktree path: `agent(<review_prompt with the two values filled in>,
+     { agentType: 'general-purpose', schema: RESULT_SCHEMA, … })`. It runs
+     `/greenlight`, the CI gate and `/merge-pr` inside the implement stage's
+     worktree. **No `isolation`** — a second worktree could not check out the
+     PR's branch. It is never retried: the PR is open, and re-running
+     `/greenlight` on it by hand resumes where a dead agent stopped.
+4. **Return** `{ results: [{ pr_id, status, github_number, worktree_path,
+   review_summary, error, attempts }] }`. `github_number` and `worktree_path`
+   always come from the implement stage; `status` is the review stage's when it
+   ran, the implement stage's otherwise.
 
 The return is **dual-shaped**: `{ error, pairs }` when the overlap check
 refuses the wave (no agent ran), or `{ results }` otherwise. The orchestrator
 branches on whether `error` is present.
 
-## RESULT_SCHEMA
+## Schemas
 
-Each subagent's result is validated against this JSON Schema (the runtime forces
-structured output and retries the agent on a mismatch). It mirrors the Result
-JSON in `pr-subagent-template.md` **exactly** — the two are duplicated on
-purpose (the script has no filesystem access and cannot read that file), so
-**keep them in sync** when either changes:
+Both are `const`s in the script, enforced by the runtime as structured output
+(it retries an agent on a mismatch):
 
-```json
-{
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "pr_id": { "type": "string" },
-    "status": { "type": "string", "enum": ["success", "failed", "blocked"] },
-    "github_number": { "type": ["integer", "null"], "minimum": 1 },
-    "review_summary": {
-      "type": ["object", "null"],
-      "required": ["rounds", "fixed", "pushed_back"],
-      "properties": {
-        "rounds": { "type": "integer", "minimum": 0 },
-        "fixed": { "type": "integer", "minimum": 0 },
-        "pushed_back": { "type": "integer", "minimum": 0 }
-      }
-    },
-    "error": { "type": ["string", "null"] }
-  },
-  "required": ["pr_id", "status", "github_number", "review_summary", "error"]
-}
-```
+- `IMPL_SCHEMA` — the implement stage's hand-off: `pr_id`, `status`,
+  `github_number`, `worktree_path`, `error`.
+- `RESULT_SCHEMA` — the review stage's Result JSON. It mirrors the copy shown
+  to the agent in `pr-subagent-template.md` **exactly**; the two are duplicated
+  on purpose (the script has no filesystem access and cannot read that file),
+  and `tests/wave-workflow.test.mjs` fails when they drift.
 
 ## Result mapping (workflow result → state.json)
 
 The orchestrator consumes each element of `results` and writes state.json
-(Step 3). `attempts` is 1 for a first-try success, up to `max_retries + 1` when
-retries are exhausted.
+(Step 3). `attempts` counts implement attempts: 1 for a first-try PR, up to
+`max_retries + 1` when retries are exhausted.
 
 | Workflow result field | Maps to state.json | Notes |
 |-----------------------|--------------------|-------|
-| `status == "success"` | PR status → `merged` | Merged path (the subagent ran `/merge-pr`). |
+| `status == "success"` | PR status → `merged` | Merged path (the review agent ran `/merge-pr`). |
 | `status != "success"` | PR status → `blocked` | **Final** for the wave — in-script retries already happened; do NOT re-queue to `pending`. |
 | `github_number` | `number` | May be non-null even for a blocked PR (it was opened, then stuck). |
+| `worktree_path` | `worktree` | Where the PR's worktree is; null when no implement attempt reported one. A blocked PR that has one can be finished there by hand. |
 | `review_summary` | `review_summary` | Object or null. |
 | `error` | `error` | Failure reason string. |
 | `attempts` | `retry_count` = `max(attempts - 1, 0)` | Clamped; the outer null guard reports `attempts: 0` in the rare thunk-throw case. |
@@ -150,15 +152,31 @@ wrapper (top-level `await` and `return` are allowed). It uses no `Date.now()`,
 ```js
 export const meta = {
   name: "autopilot-wave",
-  description: "Dispatch one wave of PR subagents with per-PR retry and schema-validated results.",
-  phases: [{ title: "Implement" }]
+  description: "Dispatch one wave of PRs: implement each in its own worktree, then review and merge it in a fresh agent.",
+  phases: [{ title: "Implement" }, { title: "Review" }]
 };
 
-// JSON Schema each PR subagent's Result JSON is validated against. Mirrors the
-// Result JSON block in pr-subagent-template.md exactly — the two MUST stay in
-// sync (the script cannot read that file: no filesystem access). The runtime
-// forces structured output and retries the agent on a schema mismatch, so a
-// non-null return here is always a well-formed result object.
+// What the implement stage hands to the review stage. `success` here means
+// "PR open, head pushed, worktree clean" — NOT merged. The runtime forces
+// structured output and retries the agent on a schema mismatch, so a non-null
+// return is always a well-formed object.
+const IMPL_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    pr_id: { type: "string" },
+    status: { type: "string", enum: ["success", "failed", "blocked"] },
+    github_number: { type: ["integer", "null"], minimum: 1 },
+    worktree_path: { type: ["string", "null"] },
+    error: { type: ["string", "null"] }
+  },
+  required: ["pr_id", "status", "github_number", "worktree_path", "error"]
+};
+
+// JSON Schema the review stage's Result JSON is validated against. Mirrors the
+// RESULT_SCHEMA block in pr-subagent-template.md exactly — the two MUST stay in
+// sync (the script cannot read that file: no filesystem access), and
+// tests/wave-workflow.test.mjs compares them.
 const RESULT_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -192,6 +210,15 @@ const prs = input.prs;
 // never silently collapse the retry loop to zero attempts.
 const maxRetries = input.max_retries ?? 2;
 
+// Both prompts are required before anything is dispatched. A PR without its
+// review prompt would otherwise implement, open its PR, and only then fail —
+// leaving an open PR nobody reviews. Throwing here fails the launch instead.
+prs.forEach(function (pr) {
+  if (!pr.prompt || !pr.review_prompt) {
+    throw new Error("args.prs[" + pr.id + "] needs both prompt and review_prompt");
+  }
+});
+
 // (a) Pairwise file-overlap check. Two PRs that write the same repo-relative
 // path cannot run in parallel safely, so we refuse the whole wave before any
 // agent spawns and let the orchestrator fall back to sequential handling. A PR
@@ -216,74 +243,105 @@ if (overlapPairs.length > 0) {
   return { error: "file-overlap", pairs: overlapPairs };
 }
 
-// (b + c) Per-PR retry helper. One attempt == one agent() spawn in a fresh
-// worktree. A null return (agent died or was skipped) or any non-success status
-// counts as a failed attempt and triggers a re-dispatch, up to maxRetries EXTRA
-// attempts (maxRetries + 1 total). The loop lives per PR so one PR's retries
-// never block a sibling. `pr_id` is always the canonical plan id (never the
-// model-reported one, which could drift); only outcome fields come from the
-// agent. We keep the last NON-null result so a final-attempt null cannot erase
-// a richer earlier result (e.g. a PR that was opened, then blocked in review).
+// Fill the implement stage's hand-off values into the review prompt.
+// split/join rather than replace(): it fills every occurrence, and a worktree
+// path can never be read as a `$&`-style replacement pattern.
+function fill(template, values) {
+  return Object.keys(values).reduce(function (text, key) {
+    return text.split("{" + key + "}").join(String(values[key]));
+  }, template);
+}
+
+// (b) One PR, two stages. The loop lives per PR so one PR's retries never block
+// a sibling. `pr_id` is always the canonical plan id (never the model-reported
+// one, which could drift); only outcome fields come from the agents.
 async function runPr(pr) {
   let attempts = 0;
-  let last = null;
+  let impl = null;
+  function result(status, githubNumber, reviewSummary, error) {
+    return {
+      pr_id: pr.id,
+      status: status,
+      github_number: githubNumber,
+      // Where the PR's worktree is, so the orchestrator can record it and a
+      // stuck PR can be picked up by hand. Null when no attempt reported one.
+      worktree_path: impl ? impl.worktree_path : null,
+      review_summary: reviewSummary,
+      error: error,
+      attempts: attempts
+    };
+  }
+
+  // Stage 1 — implement and open the PR. One attempt == one agent() spawn in a
+  // fresh worktree. A null return (agent died or was skipped) or a non-success
+  // that opened no PR is a clean pre-PR failure and is re-dispatched, up to
+  // maxRetries EXTRA attempts. We keep the last NON-null result so a
+  // final-attempt null cannot erase a richer earlier one.
   while (attempts <= maxRetries) {
     attempts++;
     const r = await agent(pr.prompt, {
       isolation: "worktree",
       agentType: pr.subagent,
-      schema: RESULT_SCHEMA,
+      schema: IMPL_SCHEMA,
       label: pr.id + ":" + pr.branch,
       phase: "Implement"
     });
     if (r !== null) {
-      last = r;
+      impl = r;
     }
     // Stop once the outcome is terminal: a success, OR any attempt that already
     // opened a PR (non-null github_number). Retrying a PR-opened attempt would
     // re-run the same `git branch -m` / `gh pr create` and collide with the
-    // existing remote branch/PR. Only a clean pre-PR failure (null return, or a
-    // non-success with no PR) is worth another fresh-worktree attempt.
+    // existing remote branch/PR.
     if (r && (r.status === "success" || r.github_number != null)) {
       break;
     }
   }
-  if (last === null) {
+  if (impl === null) {
     // Every attempt died at the runtime level — synthesize a failed result so
     // the orchestrator still gets a row for this PR.
-    return {
-      pr_id: pr.id,
-      status: "failed",
-      github_number: null,
-      review_summary: null,
-      error: "agent returned null (died or skipped) on all attempts",
-      attempts: attempts
-    };
+    return result("failed", null, null, "agent returned null (died or skipped) on all attempts");
   }
-  // A success must identify its merged PR. A success with a null github_number
-  // means the subagent broke its contract — surface it as blocked (needs a
-  // human) rather than recording a numberless "merged" PR the report can't name.
-  if (last.status === "success" && last.github_number == null) {
-    return {
-      pr_id: pr.id,
-      status: "blocked",
-      github_number: null,
-      review_summary: last.review_summary,
-      error: "subagent reported success without a github_number",
-      attempts: attempts
-    };
+  if (impl.status !== "success") {
+    return result(impl.status, impl.github_number, null, impl.error);
   }
-  return {
-    pr_id: pr.id,
-    status: last.status,
-    github_number: last.github_number,
-    review_summary: last.review_summary,
-    error: last.error,
-    attempts: attempts
-  };
+  // A success must say which PR it opened and where its worktree is — the
+  // review stage can do nothing without both. A success missing either broke
+  // its contract: surface it as blocked (needs a human) rather than guessing.
+  if (impl.github_number == null || !impl.worktree_path) {
+    return result("blocked", impl.github_number, null,
+      "implement stage reported success without a PR number and a worktree path");
+  }
+
+  // Stage 2 — review, CI and merge, in a FRESH agent. The review loop makes
+  // dozens of model calls and each one re-reads the whole context, so it must
+  // not inherit the implementation's history. No `isolation`: the agent works
+  // in the implement stage's worktree by absolute path, because a second
+  // worktree could not check out the PR's branch. That relies on Claude Code
+  // keeping a subagent worktree that has new commits (it removes only a clean,
+  // commit-less one).
+  // ponytail: no retry — the PR is open and /greenlight is re-entrant, so a
+  // human can resume it; add one if dead review agents turn out to be common.
+  const review = await agent(
+    fill(pr.review_prompt, { PR_NUMBER: impl.github_number, WORKTREE_PATH: impl.worktree_path }),
+    {
+      agentType: "general-purpose",
+      schema: RESULT_SCHEMA,
+      label: pr.id + ":review#" + impl.github_number,
+      phase: "Review"
+    }
+  );
+  if (review === null) {
+    return result("failed", impl.github_number, null,
+      "review agent returned null (died or skipped); PR #" + impl.github_number +
+      " is open — finish it with /greenlight and /merge-pr");
+  }
+  // The PR number is the implement stage's: it opened the PR, and a
+  // model-reported copy from the review stage could drift.
+  return result(review.status, impl.github_number, review.review_summary, review.error);
 }
 
-// (b) Dispatch every PR concurrently. parallel() is a barrier: it resolves only
+// (c) Dispatch every PR concurrently. parallel() is a barrier: it resolves only
 // once all PRs settle, so the orchestrator processes the whole wave together —
 // writing state.json once and pulling main once. parallel() preserves input
 // order, so results[i] lines up with prs[i]; the null guard below relies on it.
@@ -300,6 +358,7 @@ return {
         pr_id: prs[i].id,
         status: "failed",
         github_number: null,
+        worktree_path: null,
         review_summary: null,
         error: "wave thunk threw before returning a result",
         attempts: 0
@@ -328,11 +387,10 @@ return {
   agent died just after pushing) looks like a clean pre-PR failure, so the retry
   re-runs the same branch rename/push and collides with the leftover remote
   branch. Phase 0 cleans local worktrees but not remote branches. A full fix is
-  out of scope here — the script has no git access and `RESULT_SCHEMA` is fixed,
-  so the upgrade path is one of: make the subagent's push idempotent
-  (`--force-with-lease` / adopt an existing branch), or add a "branch pushed"
-  signal to the result so the script hands such an attempt to the orchestrator
-  instead of retrying.
+  out of scope here — the script has no git access, so the upgrade path is one
+  of: make the implement stage's push idempotent (`--force-with-lease` / adopt
+  an existing branch), or add a "branch pushed" signal to its hand-off so the
+  script hands such an attempt to the orchestrator instead of retrying.
 - **Hung agents block the barrier**: `parallel()` resolves only when every PR
   settles, so a stuck agent stalls the wave. This relies on the Workflow
   runtime's own per-agent lifecycle; the script adds no timeout.

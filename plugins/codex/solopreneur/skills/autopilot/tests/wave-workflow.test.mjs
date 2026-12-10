@@ -1,0 +1,179 @@
+/**
+ * Runs the wave-workflow script — the one fenced `js` block in
+ * references/wave-workflow.md — against a mocked Workflow runtime.
+ *
+ * The script has no filesystem access at run time and is handed to the
+ * Workflow tool as text, so it cannot be imported. The test reads it the same
+ * way the orchestrator does: out of the fence.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const read = (rel) => fs.readFileSync(path.join(here, '..', rel), 'utf8');
+const workflowDoc = read('references/wave-workflow.md');
+const template = read('references/pr-subagent-template.md');
+
+const fences = [...workflowDoc.matchAll(/^```js\n([\s\S]*?)^```$/gm)];
+assert.equal(fences.length, 1, 'wave-workflow.md must hold exactly one js fence');
+
+// The runtime wraps the body in an async function and strips the meta export;
+// `args`, `agent` and `parallel` are the only globals the script may touch.
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+const script = new AsyncFunction('args', 'agent', 'parallel',
+  fences[0][1].replace('export const meta', 'const meta'));
+
+// parallel() is a barrier that turns a throwing thunk into null.
+const parallel = (thunks) => Promise.all(thunks.map((t) => t().catch(() => null)));
+
+const pr = (over = {}) => ({
+  id: 'pr1',
+  branch: 'feature/x',
+  title: 'feat: x',
+  subagent: 'ai-engineer',
+  prompt: 'IMPLEMENT',
+  review_prompt: 'REVIEW #{PR_NUMBER} in {WORKTREE_PATH} ({WORKTREE_PATH})',
+  files: ['a.py'],
+  ...over,
+});
+
+const implemented = {
+  pr_id: 'pr1', status: 'success', github_number: 7, worktree_path: '/wt/pr1', error: null,
+};
+const merged = {
+  pr_id: 'pr1', status: 'success', github_number: 7,
+  review_summary: { rounds: 2, fixed: 1, pushed_back: 0 }, error: null,
+};
+
+/** Mock runtime: replies are consumed in call order and every call is recorded. */
+function runtime(replies) {
+  const calls = [];
+  const agent = async (prompt, opts) => {
+    calls.push({ prompt, opts });
+    return replies.shift();
+  };
+  return { calls, agent };
+}
+
+test('review and merge run in a second agent that reuses the implement worktree', async () => {
+  const { calls, agent } = runtime([implemented, merged]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].prompt, 'IMPLEMENT');
+  assert.equal(calls[0].opts.isolation, 'worktree');
+  assert.equal(calls[0].opts.agentType, 'ai-engineer');
+  assert.ok(calls[0].opts.schema.required.includes('worktree_path'),
+    'the implement stage must be forced to report where its worktree is');
+
+  // Every placeholder occurrence is filled, and the review agent gets NO
+  // worktree of its own: a second worktree could not check out the PR branch.
+  assert.equal(calls[1].prompt, 'REVIEW #7 in /wt/pr1 (/wt/pr1)');
+  assert.equal(calls[1].opts.isolation, undefined);
+
+  assert.deepEqual(out, {
+    results: [{
+      pr_id: 'pr1', status: 'success', github_number: 7, worktree_path: '/wt/pr1',
+      review_summary: merged.review_summary, error: null, attempts: 1,
+    }],
+  });
+});
+
+test('a clean pre-PR failure is retried, then reviewed once it opens a PR', async () => {
+  const noPr = { pr_id: 'pr1', status: 'failed', github_number: null, worktree_path: null, error: 'tests' };
+  const { calls, agent } = runtime([null, noPr, implemented, merged]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.equal(calls.length, 4);
+  assert.equal(out.results[0].status, 'success');
+  assert.equal(out.results[0].attempts, 3);
+});
+
+test('an implement failure that already opened a PR is terminal and skips review', async () => {
+  const stuck = { pr_id: 'pr1', status: 'blocked', github_number: 9, worktree_path: '/wt/pr1', error: 'push rejected' };
+  const { calls, agent } = runtime([stuck]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.equal(calls.length, 1);
+  assert.deepEqual(out.results[0], {
+    pr_id: 'pr1', status: 'blocked', github_number: 9, worktree_path: '/wt/pr1',
+    review_summary: null, error: 'push rejected', attempts: 1,
+  });
+});
+
+test('an implement stage that never returns is reported failed without a review', async () => {
+  const { calls, agent } = runtime([null, null, null]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.equal(calls.length, 3);
+  assert.equal(out.results[0].status, 'failed');
+  assert.equal(out.results[0].github_number, null);
+  assert.equal(out.results[0].attempts, 3);
+});
+
+test('success without a PR number or a worktree path is blocked before review', async () => {
+  for (const broken of [{ github_number: null }, { worktree_path: null }, { worktree_path: '' }]) {
+    const { calls, agent } = runtime([{ ...implemented, ...broken }]);
+    const out = await script({ prs: [pr()], max_retries: 0 }, agent, parallel);
+
+    assert.equal(calls.length, 1, JSON.stringify(broken));
+    assert.equal(out.results[0].status, 'blocked', JSON.stringify(broken));
+  }
+});
+
+test('a review agent that dies keeps the PR number so the PR can be finished by hand', async () => {
+  const { calls, agent } = runtime([implemented, null]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.equal(calls.length, 2, 'a PR that is already open is never re-implemented');
+  assert.equal(out.results[0].status, 'failed');
+  assert.equal(out.results[0].github_number, 7);
+  assert.equal(out.results[0].worktree_path, '/wt/pr1');
+  assert.match(out.results[0].error, /#7/);
+});
+
+test('the PR number comes from the implement stage, not from the review agent', async () => {
+  const { agent } = runtime([implemented, { ...merged, github_number: 999 }]);
+  const out = await script({ prs: [pr()], max_retries: 0 }, agent, parallel);
+
+  assert.equal(out.results[0].github_number, 7);
+});
+
+test('overlapping files refuse the wave before any agent runs', async () => {
+  const { calls, agent } = runtime([]);
+  const out = await script(
+    { prs: [pr(), pr({ id: 'pr2', files: ['b.py', 'a.py'] })], max_retries: 2 }, agent, parallel);
+
+  assert.equal(calls.length, 0);
+  assert.deepEqual(out, { error: 'file-overlap', pairs: [{ a: 'pr1', b: 'pr2', files: ['a.py'] }] });
+});
+
+test('a PR without a review prompt fails the wave before any agent runs', async () => {
+  const { calls, agent } = runtime([implemented, merged]);
+  await assert.rejects(
+    script({ prs: [pr({ review_prompt: undefined })], max_retries: 2 }, agent, parallel),
+    /review_prompt/);
+  assert.equal(calls.length, 0);
+});
+
+test('args delivered as a JSON string behave the same', async () => {
+  const { calls, agent } = runtime([implemented, merged]);
+  const out = await script(JSON.stringify({ prs: [pr()], max_retries: 2 }), agent, parallel);
+
+  assert.equal(calls.length, 2);
+  assert.equal(out.results[0].status, 'success');
+});
+
+test('the result schema the script enforces is the one the template shows the agent', async () => {
+  const { calls, agent } = runtime([implemented, merged]);
+  await script({ prs: [pr()], max_retries: 0 }, agent, parallel);
+
+  const start = template.indexOf('{', template.indexOf('validated against RESULT_SCHEMA'));
+  const end = template.indexOf('\n\nHow you emit', start);
+  assert.ok(start > 0 && end > start, 'RESULT_SCHEMA block not found in the template');
+  assert.deepEqual(calls[1].opts.schema, JSON.parse(template.slice(start, end)));
+});

@@ -56,14 +56,19 @@ How the overlap check runs depends on the dispatch branch (below):
 
 **Step 2: Dispatch PR subagents**
 
-First, for every executable PR, assemble its prompt — this prep is identical in
-both branches:
+First, for every executable PR, assemble its **two prompts** — a PR runs as two
+agents, implement then review (see the template's Prompt Structure). This prep
+is identical in both branches:
 
 1. Read `subagent` type and `spec` filename from plan.yaml
 2. Read the full content of `{PLAN_DIR}/{spec_file}`
-3. Read `references/pr-subagent-template.md` for the prompt template
-4. Assemble prompt: standard prefix + spec content + standard suffix
-5. **Substitute every template placeholder from this PR's descriptor**, using the
+3. Read `references/pr-subagent-template.md` for the prompt blocks
+4. Assemble the **implement prompt**: Standard Prefix + spec content + Implement
+   Suffix + Stage 1 Hand-off. Assemble the **review prompt**: Review Prefix +
+   Review Suffix, with `{SPEC_PATH}` set to the absolute path of the spec file
+   in this checkout — and with `{PR_NUMBER}` and `{WORKTREE_PATH}` left as
+   literals, because only the implement stage's hand-off knows them.
+5. **Substitute every other template placeholder from this PR's descriptor**, using the
    same rules as `/autopilot`'s inline dispatch (SKILL.md Step 5) and the
    template's own Variable Reference table. That includes the optional
    review-tuning fields: `{SIZE}` ← `size`, `{SELECT}` ← `select`, `{GATE}` ←
@@ -87,9 +92,10 @@ task-completion event.
 
 1. Read `references/wave-workflow.md` for the script + args contract.
 2. Build `args`: `prs` is one entry per executable PR —
-   `{ id, branch, title, subagent, prompt, files }`, where `prompt` is the
-   assembled prompt from above, `subagent` is the plan's subagent type, and
-   `files` is the PR's resolved file list (above). Set `max_retries: 2`.
+   `{ id, branch, title, subagent, prompt, review_prompt, files }`, where
+   `prompt` and `review_prompt` are the implement and review prompts from
+   above, `subagent` is the plan's subagent type, and `files` is the PR's
+   resolved file list (above). Set `max_retries: 2`.
 3. Invoke the `Workflow` tool with the wave-workflow script and `args`, then
    inspect the immediate `WorkflowOutput` — **before** touching state.json:
    - `error` set → the script failed its syntax check and **never launched**;
@@ -116,11 +122,12 @@ task-completion event.
      Step 2b) and retry.
    - `{ results: [...] }` — proceed to Step 3 with `results`.
 
-The script runs the file-overlap check, dispatches every PR via `parallel()`
-with a per-PR retry loop (up to `max_retries` extra attempts), and enforces
-`RESULT_SCHEMA` on each subagent's output. The orchestrator does not manually
-wait on or re-dispatch individual PRs — it only awaits the one wave-completion
-event.
+The script runs the file-overlap check and dispatches every PR via `parallel()`:
+the implement agent with a per-PR retry loop (up to `max_retries` extra
+attempts), then the review agent with the hand-off filled into its prompt. It
+enforces a schema on each agent's output. The orchestrator does not manually
+wait on, hand off between, or re-dispatch individual PRs — it only awaits the
+one wave-completion event.
 
 > **Unattended approval:** launching a workflow may prompt for per-run approval.
 > Because the orchestrator runs unattended via CronCreate, either the scheduled
@@ -143,16 +150,32 @@ event.
 
 #### Step 2b: Workflow tool is unavailable (fallback — today's flow)
 
-For each executable PR:
+For each executable PR, run its two stages as two Agent calls:
 
-5. Dispatch Agent (subagent_type from plan, **use `isolation: "worktree"`** for isolation)
-6. Update state.json: PR status → `implementing`
+1. **Implement** — dispatch Agent with the implement prompt (subagent_type from
+   plan, **use `isolation: "worktree"`** for isolation). Update state.json: PR
+   status → `implementing`.
+2. **Hand-off** — when the implement agent reports, read its hand-off JSON:
+   - `status: "success"` with a `github_number` and a `worktree_path` → record
+     both in state.json (`number`, `worktree`; status stays `implementing`),
+     fill them into the review prompt's `{PR_NUMBER}` and `{WORKTREE_PATH}`,
+     and go to 3.
+   - anything else → the hand-off is this PR's final result (its
+     `review_summary` is null); skip 3.
+3. **Review** — dispatch Agent with the filled review prompt:
+   `subagent_type: "general-purpose"`, **no `isolation`** (it works in the
+   implement stage's worktree; a second worktree could not check out the PR's
+   branch). Its Result JSON is this PR's final result.
+
+Dispatch every PR's implement agent first; each review agent starts as soon as
+its own implement agent reports, without waiting for the rest of the wave.
 
 **Important**: When using `isolation: "worktree"`, the worktree branch name is auto-generated
-(`worktree-agent-xxx`). The subagent's first step is `git branch -m {BRANCH}` to rename it
+(`worktree-agent-xxx`). The implement agent's first step is `git branch -m {BRANCH}` to rename it
 to the correct branch name (see pr-subagent-template.md).
 
-**Wait for all subagents to complete.**
+**Wait for all agents to complete.** Each completion re-invokes this session, so
+end the turn between them — never poll or sleep.
 
 **Step 3: Process results**
 
@@ -162,7 +185,8 @@ Agent) — process results accordingly.
 #### Workflow mode (dispatched via Step 2a)
 
 Consume the `results` array returned by the Workflow call. For each
-`{ pr_id, status, github_number, review_summary, error, attempts }`:
+`{ pr_id, status, github_number, worktree_path, review_summary, error, attempts }`
+(record `worktree_path` as `worktree` whenever it is non-null):
 
 - **`status == "success"`** → update state.json: status → `merged`, fill in
   `number` (from `github_number`) and `review_summary`. A success always carries
@@ -184,15 +208,21 @@ absorb all merges from this wave, then return to Step 1.
 
 #### Fallback mode (dispatched via Step 2b)
 
-For each completed subagent:
+For each PR's final result (the review agent's Result JSON, or the implement
+hand-off when the review stage never ran):
 
-- **Reports success**:
+- **Reports success** (always a review-stage result — an implement `success`
+  only opens the PR):
   - Update state.json: status → `merged`, fill in `number` and `review_summary`
   - `git pull origin main --ff-only` (absorb the just-merged changes)
 
 - **Reports failure**:
-  - `retry_count < 2` → update state.json: status → `pending`, retry_count += 1, return to Step 1
-  - `retry_count >= 2` → update state.json: status → `blocked`, fill in `error`
+  - A PR was opened (`github_number` is non-null — every review-stage failure,
+    and an implement failure after `gh pr create`) → update state.json: status →
+    `blocked`, fill in `error` and `number`. Never re-queue it: a fresh
+    implement attempt would collide with the open PR.
+  - No PR was opened and `retry_count < 2` → update state.json: status → `pending`, retry_count += 1, return to Step 1
+  - No PR was opened and `retry_count >= 2` → update state.json: status → `blocked`, fill in `error`
   - Blocked PRs won't be retried, but PRs that don't depend on them can continue
 
 **Return to Step 1.**
@@ -234,7 +264,7 @@ For each completed subagent:
 | Test failure (within subagent) | subagent self-fixes up to 3 times |
 | Test failure (after retries) | blocked |
 | PR creation failure | retry once |
-| Review loop halt (greenlight returns a halt) | No separate round cap here — defer to greenlight's own per-size round bound (S 3 / M 5 / L 10). Read the halt payload's `reason_class` (greenlight references the `halts/` path in its report): `transient-dependency` → wait-and-retry (same path as "GitHub API unavailable" below); `invariant-violation` / `authority-boundary` → blocked. See greenlight's [Escalation taxonomy](../../greenlight/SKILL.md#escalation-taxonomy-halt--flag--note). |
+| Review loop halt (greenlight returns a halt) | No separate round cap here — defer to greenlight's own per-size round bound (S 3 / M 5 / L 10). Read the halt payload's `reason_class` (greenlight references the `halts/` path in its report): `transient-dependency` → wait-and-retry (same path as "GitHub API unavailable" below), re-dispatching only the PR's review agent — its PR and worktree already exist; `invariant-violation` / `authority-boundary` → blocked. See greenlight's [Escalation taxonomy](../../greenlight/SKILL.md#escalation-taxonomy-halt--flag--note). |
 | CI failure | read CI log, dispatch fix subagent |
 | Merge conflict | auto rebase + force push |
 | GitHub API unavailable | wait 60s and retry, blocked after 2 attempts |
@@ -252,5 +282,5 @@ For each completed subagent:
 - This prompt runs in a new CronCreate session with no context from the previous session
 - All information is read from plan.yaml + state.json + spec files
 - The Orchestrator does not write code directly — it only manages scheduling and state tracking
-- PR subagents have full responsibility for implementation + review + merge
+- Each PR's two agents own the work between them: the implement agent plans, implements and opens the PR; the review agent reviews, waits for CI and merges
 - Session-only CronCreate: if the session is interrupted, the user can paste this prompt manually to resume (state.json remembers progress)

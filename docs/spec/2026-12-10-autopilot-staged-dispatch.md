@@ -1,0 +1,118 @@
+# Autopilot Staged Dispatch
+
+**Affected skills:** `autopilot` — `references/pr-subagent-template.md`,
+`references/wave-workflow.md`, `references/orchestrator.md`, and Step 5 of
+`SKILL.md`. Codex V1 behaviour is unchanged.
+
+## Problem
+
+Autopilot used to hand one agent a PR's whole lifecycle: plan, implement, open
+the PR, run `/greenlight`, wait for CI, merge. The review loop therefore started
+inside whatever context the implementation had built up.
+
+A loop's cost is close to `calls × context size × 0.1` (every model call re-reads
+the whole context; see `2026-12-10-loop-token-economy.md` for the cost model).
+Measured over thirteen autopilot PR agents and six main-session runs from
+production transcripts (2026-11-10 to 2026-11-30):
+
+| Quantity | Value |
+|---|---|
+| Context already present when `/greenlight` starts | median 396k tokens (100k–634k) |
+| Model calls inside the review loop | median 86 |
+| Review loop's share of the agent's weighted cost | median 49% |
+| Same calls replayed without the inherited context (35k floor) | 60% cheaper in total (103.5M → 41.8M weighted) |
+| Merge step after one long CI wait | one call re-wrote 635k tokens of cache |
+
+The review loop needs none of that history. `/greenlight` works on any open PR,
+its fix work already runs in fresh subagents, and the only implementation
+artifact it consults is the spec file.
+
+## Design
+
+A PR runs as **two agents in sequence**:
+
+| Stage | Does | Context |
+|---|---|---|
+| Implement | Plan Mode, `/plan-review internal`, implement and test, commit, push, open the PR | A fresh worktree; ends with a hand-off |
+| Review | `/greenlight unattended`, the CI gate, `/merge-pr`, the result | A fresh agent, working in the implement stage's worktree |
+
+**Hand-off.** The implement stage ends by reporting the PR number and the
+absolute path of its worktree. Those two values are filled into the review
+prompt. `success` at this point means "PR open, head pushed, worktree clean" —
+only the review stage can report a merge.
+
+**Worktree.** The review agent gets no worktree of its own, because a second
+worktree cannot check out the PR's branch. It works in the implement stage's
+worktree by absolute path, prefixing every shell command with a `cd` into it.
+This relies on Claude Code keeping a subagent worktree that contains new commits
+(it removes only a clean, commit-less one).
+
+**Spec.** The review prompt carries the absolute path of the spec file in the
+orchestrator's checkout rather than its content. The spec is read only when a
+review finding conflicts with it.
+
+**Who sequences the stages.**
+
+- *Workflow dispatch:* the wave script chains the two agents per PR. No model
+  context is held while a stage runs, and the orchestrator still awaits a single
+  wave-completion event.
+- *Agent fallback:* the orchestrator dispatches the implement agent, reads its
+  hand-off, then dispatches the review agent. The orchestrator is a main session,
+  so each completion re-invokes it — it never polls.
+
+**Why not nest the review agent under the implement agent.** Claude Code lets a
+subagent spawn subagents up to three layers below the main conversation. Review
+already uses two of them (internal reviewers, and the per-stack specialists
+`/specialist-review` dispatches), so a nested review agent would push the
+specialists past the limit, and the implement agent would also sit idle on a
+large context for the whole review. Sequencing at the orchestration level keeps
+the depth unchanged.
+
+**Why two stages and not three.** Splitting merge from review would save one more
+cold cache re-write, a few percent of a PR's cost, at the price of a second
+hand-off. Review's own context is small once it no longer inherits the
+implementation.
+
+## Failure semantics
+
+| Situation | Result |
+|---|---|
+| Implement agent dies, or fails before opening a PR | Retried in a fresh worktree, up to `max_retries` extra attempts |
+| Implement agent fails after opening a PR | Terminal — a new attempt would collide with the open PR |
+| Implement reports success without a PR number or worktree path | Blocked; the review stage is not started |
+| Review agent dies | Failed, carrying the PR number and worktree path; the PR is open and `/greenlight` can be re-run on it |
+| Review reports blocked or failed | Passed through as the PR's result |
+| A PR's review prompt is missing | The wave refuses to launch, before any agent runs |
+
+The review stage is never retried automatically. The Agent fallback follows the
+same rule as the wave script: once a PR exists, its failure is final for the run
+and is never re-queued to `pending`.
+
+The implement stage's PR number is authoritative. A number reported by the
+review agent is ignored.
+
+## Codex V1
+
+Unchanged. The parent still creates the worktree and spawns exactly one child,
+whose prompt is the implement steps followed by the review steps. The hand-off
+block and the review prefix belong to the two-agent dispatch and are left out.
+
+## Verification
+
+- `skills/solopreneur/autopilot/tests/wave-workflow.test.mjs` runs the wave
+  script against a mocked Workflow runtime: stage order, placeholder filling,
+  the retry and terminal rules above, and that the result schema the script
+  enforces is the one the template shows the agent.
+- The harness facts the design relies on were checked on Claude Code directly:
+  the three-layer nesting limit (documentation), worktree retention after a
+  subagent commits, and a non-isolated agent's ability to work in another
+  worktree by path.
+
+## Not covered here
+
+- Crash recovery stays at wave granularity. A PR interrupted during review is
+  reset to `pending` like any other interrupted PR; resuming at the review stage
+  is a possible follow-up now that the hand-off values are recorded in
+  `state.json`.
+- Shipping the wave script as a file and launching it by path, so the
+  orchestrator neither reads nor re-emits it.

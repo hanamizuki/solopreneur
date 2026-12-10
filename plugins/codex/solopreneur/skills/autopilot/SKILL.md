@@ -338,7 +338,9 @@ the explicit worktree passes validation.
 
 #### Claude Code
 
-1. Read `references/pr-subagent-template.md` (template is unchanged).
+1. Read `references/pr-subagent-template.md`. A PR runs as two agents —
+   implement, then review in a fresh context — so there are two prompts to
+   assemble (the template's Prompt Structure table).
 2. Read the spec just written (`pr1-<short>.md`).
 3. Resolve dispatch-time template variables:
    - `{BRANCH}`    = `feature/<short-name>`
@@ -346,6 +348,8 @@ the explicit worktree passes validation.
    - `{PR_ID}`     = `pr1`
    - `{PLAN_DIR}`  = `docs/loops/<YYYY-MM-DD>_<short-name>`
    - `{SPEC_FILE}` = `pr1-<short>.md`
+   - `{SPEC_PATH}` = the absolute path of that spec file in this checkout (review
+     prompt only)
    - `{SIZE}`      = the PR's `size` (`s`/`m`/`l`) when the descriptor set one — Step 5
      of the suffix passes it to `/greenlight` as `size={SIZE}`. When unset, drop the
      `size={SIZE}` clause so no token is passed (greenlight then auto-classifies).
@@ -361,22 +365,26 @@ the explicit worktree passes validation.
    decision, degrades a stale id with a warning at run time, and falls back to the
    repo's `fallback_order` when neither token is passed.
 
-   Leave `{PR_NUMBER}`, `{REPO_ROOT}`, `{WORKTREE_PATH}` as `{...}` literals — the
-   subagent fills them in at runtime.
-4. Assemble the final prompt by concatenating, in order: the inner contents of
-   the `Standard Prefix` fenced code block, the spec content from step 2, and
-   the inner contents of the `Standard Suffix` fenced code block (do not
-   include the `## Standard Prefix` / `## Standard Suffix` markdown headers
-   or the surrounding triple-backtick fences). Substitute the variables from
-   step 3 into the result.
+   Leave `{PR_NUMBER}`, `{REPO_ROOT}`, `{WORKTREE_PATH}` as `{...}` literals. In
+   the implement prompt the agent resolves them at runtime; in the review
+   prompt `{PR_NUMBER}` and `{WORKTREE_PATH}` are filled from the implement
+   stage's hand-off — by the wave script, or by you in the Agent fallback.
+4. Assemble the two prompts by concatenating the inner contents of the
+   template's fenced blocks (no markdown headers, no triple-backtick fences):
+   - **implement prompt** = `Standard Prefix` + the spec content from step 2 +
+     `Implement Suffix` + `Stage 1 Hand-off`
+   - **review prompt** = `Review Prefix` + `Review Suffix`
+
+   Substitute the variables from step 3 into both.
 5. Dispatch — branch on **Workflow tool availability** (check whether a
    `Workflow` tool is present in this session's available tools):
 
    **Workflow tool available**: dispatch via the wave-workflow template
    (`references/wave-workflow.md`) as a single-PR batch:
-   - `args.prs` = one entry: `{ id: "pr1", branch, title, subagent, prompt, files }`,
-     where `prompt` is the assembled prompt and `files` is this PR's create/modify
-     list from the Step 2 descriptor. With one PR the overlap check trivially passes.
+   - `args.prs` = one entry: `{ id: "pr1", branch, title, subagent, prompt,
+     review_prompt, files }`, where `prompt` and `review_prompt` are the two
+     assembled prompts and `files` is this PR's create/modify list from the
+     Step 2 descriptor. With one PR the overlap check trivially passes.
    - `args.max_retries` = 2.
    - Invoke the `Workflow` tool with the wave-workflow script and these args. The
      call is **async** (see orchestrator.md Step 2a): it returns a launcher
@@ -384,20 +392,26 @@ the explicit worktree passes validation.
      its syntax check — fall back to the Agent path. Otherwise wait for the
      matching `task_notification` completion event and read the workflow result
      from its `output_file`.
-   - `results[0]` from that payload is this PR's result: the schema-validated
-     agent output plus an `attempts` count (in-script retries already handled).
+   - `results[0]` from that payload is this PR's result: the review agent's
+     schema-validated output plus an `attempts` count (in-script retries and the
+     hand-off between the two agents already handled).
 
-   **Workflow tool unavailable** (fallback — unchanged): dispatch the Agent tool:
-   - `subagent_type` = `<subagent declared in Step 2>`
-   - `isolation`     = `"worktree"`
-   - `prompt`        = the assembled prompt
+   **Workflow tool unavailable** (fallback): two Agent calls in sequence, as in
+   `references/orchestrator.md` Step 2b:
+   - implement — `subagent_type` = `<subagent declared in Step 2>`, `isolation` =
+     `"worktree"`, `prompt` = the implement prompt
+   - then, on a `success` hand-off that carries a `github_number` and a
+     `worktree_path`: fill both into the review prompt and dispatch
+     `subagent_type` = `"general-purpose"` with **no** `isolation`
 6. Get the result JSON: `results[0]` from the workflow (Workflow branch), or the
-   subagent's returned result JSON (Agent branch).
+   review agent's Result JSON — the implement hand-off when review never ran
+   (Agent branch).
 7. Print a completion report inline (see "Completion Report" below).
 
-The full lifecycle still runs: Plan Mode → `/plan-review internal` → implement + test →
-commit + push + `gh pr create` → `/greenlight` → CI poll → `/merge-pr` →
-cleanup → result JSON. All defined by the unchanged `pr-subagent-template.md`.
+The full lifecycle still runs, split across the two agents defined in
+`pr-subagent-template.md`: Plan Mode → `/plan-review internal` → implement + test →
+commit + push + `gh pr create` in the implement agent, then `/greenlight` → CI
+poll → `/merge-pr` → result JSON in the review agent.
 
 **Failure / interruption (run-now mode)**: there is no `state.json` to resume
 from. If the session crashes mid-execution, manual cleanup is required: run
@@ -547,8 +561,10 @@ fi
    exactly `?? $PLAN_DIR/$SPEC_FILE`. If the write or check fails, remove this
    newly created worktree and branch as in the preflight and stop. Do not create
    `plan.yaml` or `state.json`.
-3. Read `references/pr-subagent-template.md` and assemble the prompt from its
-   Standard Prefix, the full spec content, and Standard Suffix. Apply the same
+3. Read `references/pr-subagent-template.md` and assemble ONE prompt from its
+   Standard Prefix, the full spec content, the Implement Suffix and the Review
+   Suffix — Codex V1 runs both stages in the single child, so leave out the
+   Stage 1 Hand-off and Review Prefix blocks. Apply the same
    `{SIZE}`, `{SELECT}`, and `{GATE}` rules as the Claude path, and substitute
    `{REPO_ROOT}`, `{WORKTREE_PATH}`, `{BASE_BRANCH}`, `{BASE_SHA}`, `{BRANCH}`,
    `{TITLE}`, `{PR_ID}`, `{PLAN_DIR}`, and `{SPEC_FILE}` with their concrete
