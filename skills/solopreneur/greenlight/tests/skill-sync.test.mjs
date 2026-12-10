@@ -90,11 +90,19 @@ test('no loop depends on the shell splitting an unquoted expansion', () => {
 test('every references/ file an instruction file points at exists, and none is orphaned', () => {
   const onDisk = instructionFiles.map(([name]) => name).filter((name) => name !== 'SKILL.md');
   // Not preceded by a path segment: `../autopilot/references/x.md` is another skill's file.
-  const mentions = (text) => [...new Set(text.match(/(?<![\w./-])references\/[\w-]+\.md/g) ?? [])];
+  // The WHOLE path token is captured, so `references/x.md.bak` is checked as
+  // written instead of passing on its valid-looking prefix. A sentence's own
+  // full stop is not part of the path.
+  const mentions = (text) => [...new Set(
+    (text.match(/(?<![\w./-])references\/[\w./-]+/g) ?? []).map((ref) => ref.replace(/\.+$/, '')))];
+  assert.deepEqual(
+    mentions('see `references/x.md.bak`, references/y.md. and ../other/references/z.md'),
+    ['references/x.md.bak', 'references/y.md']);
   // Every instruction file is checked, not only the body: a relocated flow
   // names references of its own (post-commit mode points at the verifier's).
   const missing = instructionFiles.flatMap(([name, text]) =>
-    mentions(text).filter((ref) => !onDisk.includes(ref)).map((ref) => `${name} -> ${ref}`));
+    mentions(text).filter((ref) => !fs.existsSync(path.join(skillDir, ref)))
+      .map((ref) => `${name} -> ${ref}`));
   assert.deepEqual(missing, [], 'an instruction file points at a reference file that does not exist');
   assert.deepEqual(onDisk.filter((name) => !mentions(md).includes(name)), [],
     'a reference file is never mentioned in SKILL.md, so no run would ever read it');

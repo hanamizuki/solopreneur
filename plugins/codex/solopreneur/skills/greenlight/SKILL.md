@@ -913,8 +913,9 @@ follow it.
 
 The whole flow — range resolution, the internal-review variant, the external CLI
 loop, exit conditions and the final report — lives in
-`references/post-commit-mode.md`. Read that file and follow it. PR mode needs
-it for one thing only: the `agy` invocation in its Phase 3 step 2.
+`references/post-commit-mode.md`, the file argument parsing already had you
+read: continue in it at "The flow", without reading it again. PR mode needs it
+for one thing only: the `agy` invocation in its Phase 3 step 2.
 
 ---
 
