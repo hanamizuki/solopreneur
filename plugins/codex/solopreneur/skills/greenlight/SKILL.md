@@ -609,7 +609,7 @@ How to run it depends on who you are:
 
 | You are | Run the loop as |
 |---|---|
-| **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. Then end your turn — the harness re-invokes you when it exits. A subagent you dispatched needs no command at all: its report re-invokes you. |
+| **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. Then end your turn — the harness re-invokes you when it exits. If the call did not start a background task (they can be switched off), nothing would wake you: run the subagent row's foreground cycles instead. A subagent you dispatched needs no command at all: its report re-invokes you. |
 | **A dispatched subagent** — another agent or a workflow started you, and your final message is your result | ONE foreground Bash call per cycle, with `<seconds>` = 150 and the Bash `timeout` set to `170000`. Re-issue it while the window is still open. When you are waiting for a subagent you dispatched, there is nothing for a shell to test — its report arrives as a notification after your next tool call — so put `false` in place of `<condition>` and use the same call as a keep-alive. Never end your turn to wait: your final message is delivered to your dispatcher as your result. |
 
 - `<condition>` is the real check — the gate's reply, a CLI's exit marker, a log's
@@ -2763,9 +2763,10 @@ is Step 2b's job:
 
 **Poll budget — from `RESOLVED.gate.poll`, never a per-reviewer branch here:**
 
-The registry row supplies the gate's poll budget — `FIRST_WAIT + TRIES × INTERVAL`
-seconds from its trigger (Codex bot 60s + 20 × 60s, Gemini 180s + 2 × 120s, anything
-unverified 180s + 3 × 120s) — so adding a reviewer never means editing this step.
+The registry row supplies the gate's poll budget — `FIRST_WAIT + (TRIES − 1) × INTERVAL`
+seconds, the moment the row's last check falls on, counted from when this step
+starts (Codex bot 60s + 19 × 60s, Gemini 180s + 1 × 120s, anything unverified
+180s + 2 × 120s) — so adding a reviewer never means editing this step.
 The budget is the least a gate is given before it counts as silent, not a cutoff:
 the last cycle may run past it, and a verdict read there still counts.
 

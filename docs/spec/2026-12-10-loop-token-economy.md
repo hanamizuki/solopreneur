@@ -51,7 +51,8 @@ One wake-up per wait, with the polling done inside the shell.
 
 - **Main session:** one background command that exits on the condition or once
   the check made at the window's deadline returns, then end the turn. The
-  harness re-invokes the session.
+  harness re-invokes the session. Where background tasks are switched off,
+  nothing would, so the main session waits the way a subagent does.
 - **Dispatched subagent, and any Codex session:** one foreground call per cycle
   that exits on the condition or once the check made at its 150-second deadline
   returns, re-issued while the window is open. A one-shot `codex exec` run that
@@ -74,8 +75,11 @@ poll would mark a working gate unresponsive — and a call ends two checks after
 its deadline at the latest. The 60-second wait for a bot's acknowledgement
 follows the same rule.
 
-A gate's poll budget is the least it is given before it counts as silent, not a
-cutoff: the last cycle may run past it, and a verdict read there still counts.
+A gate's poll budget is the moment the registry row's last check used to fall
+on — the first wait plus one interval for each further try — counted from the
+start of the wait step, so polling more often gives no reviewer less time than
+before, and none more. It is the least a gate is given before it counts as
+silent, not a cutoff: the last cycle may run past it, and a verdict read there still counts.
 A window that another reviewer's findings closed early has not given the gate
 its budget, so a gate that was silent in it is not recorded as unresponsive.
 
