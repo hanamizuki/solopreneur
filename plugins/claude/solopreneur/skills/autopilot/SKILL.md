@@ -415,7 +415,9 @@ the explicit worktree passes validation.
    final result Step 2b arrives at (Agent branch). In either branch, apply
    `references/orchestrator.md` Step 3's two both-mode rules before reporting —
    the transient-review-halt exception (re-dispatch the review agent, at most
-   twice) and the merge confirmation — taking the PR
+   twice) and the merge confirmation, by state only: run-now pulls nothing and
+   has no dependents, so the PR's own base is the right one (name it in the
+   report) — taking the PR
    number and worktree path from the result row (Workflow branch) or the
    hand-off (Agent branch), since run-now keeps no `state.json`.
 7. Print a completion report inline (see "Completion Report" below).

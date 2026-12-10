@@ -293,16 +293,25 @@ async function runPr(pr) {
   // that opened no PR is a clean pre-PR failure and is re-dispatched, up to
   // maxRetries EXTRA attempts. We keep the last NON-null result so a
   // final-attempt null cannot erase a richer earlier one.
+  let implThrew = null;
   while (attempts <= maxRetries) {
     attempts++;
-    const r = await agent(pr.prompt, {
-      isolation: "worktree",
-      agentType: pr.subagent,
-      schema: IMPL_SCHEMA,
-      label: pr.id + ":" + pr.branch,
-      phase: "Implement"
-    });
-    if (r !== null) {
+    let r = null;
+    try {
+      r = await agent(pr.prompt, {
+        isolation: "worktree",
+        agentType: pr.subagent,
+        schema: IMPL_SCHEMA,
+        label: pr.id + ":" + pr.branch,
+        phase: "Implement"
+      });
+    } catch (e) {
+      // agent() itself can throw (the turn's token budget, say). Count it as a
+      // dead attempt, so what an earlier attempt reported — a kept worktree —
+      // is not lost to the outer guard, which knows nothing about this PR.
+      implThrew = e && e.message ? e.message : String(e);
+    }
+    if (r != null) {
       impl = r;
     }
     // Stop once the outcome is terminal: a success, OR any attempt that already
@@ -313,10 +322,12 @@ async function runPr(pr) {
       break;
     }
   }
-  if (impl === null) {
+  if (impl == null) {
     // Every attempt died at the runtime level — synthesize a failed result so
     // the orchestrator still gets a row for this PR.
-    return result("failed", null, null, "agent returned null (died or skipped) on all attempts");
+    return result("failed", null, null, implThrew
+      ? "implement agent threw: " + implThrew
+      : "agent returned null (died or skipped) on all attempts");
   }
   if (impl.status !== "success") {
     return result(impl.status, impl.github_number, null, impl.error);
@@ -386,8 +397,8 @@ const results = await parallel(prs.map(function (pr) {
 }));
 
 // (d) Shape the wave result. parallel() yields null for a thunk that threw.
-// runPr only lets a stage-1 agent() throw through — the script holds no PR
-// number at that point — so a null here never hides a PR it knew about.
+// runPr catches what its own agent() calls throw, so a null here is something
+// unforeseen — the row keeps its shape anyway.
 return {
   results: results.map(function (r, i) {
     if (r === null) {

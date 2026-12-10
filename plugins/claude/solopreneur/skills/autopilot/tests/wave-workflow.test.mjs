@@ -167,6 +167,20 @@ test('a review that stops is passed through with its error, so a transient halt 
   });
 });
 
+test('an implement retry that throws keeps what the earlier attempt reported', async () => {
+  // Attempt 1 fails before opening a PR but keeps its worktree; attempt 2's
+  // agent() call throws. The row must still say where that worktree is.
+  const kept = { pr_id: 'pr1', status: 'failed', github_number: null, worktree_path: '/wt/pr1', error: 'tests failed' };
+  const { calls, agent } = runtime([kept, new Error('token budget spent')]);
+  const out = await script({ prs: [pr()], max_retries: 1 }, agent, parallel);
+
+  assert.equal(calls.length, 2);
+  assert.equal(out.results[0].status, 'failed');
+  assert.equal(out.results[0].worktree_path, '/wt/pr1');
+  assert.equal(out.results[0].attempts, 2);
+  assert.equal(out.results[0].stage, 'implement');
+});
+
 test('every row says which stage produced it, so only a review halt can be retried as one', async () => {
   // The orchestrator re-dispatches the review agent on a transient review
   // halt. An implement failure whose error merely quotes the same words (a
