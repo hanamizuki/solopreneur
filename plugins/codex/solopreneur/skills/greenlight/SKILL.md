@@ -587,6 +587,79 @@ vocabulary; no bot login is hardcoded here.
 `SIZE_MAX_ROUNDS` (**3 / 5 / 10** for **S / M / L**) is the Phase 3 loop bound in
 **both** PR mode and Post-commit mode.
 
+## Waiting
+
+Every model turn re-reads the whole context, so a wait costs **one turn per
+wake-up** — however long it lasts. Poll inside the shell; never spend a model
+turn per check. Every wait is this one loop:
+
+```bash
+END=$(( $(date +%s) + <seconds> )); R=timeout
+while :; do
+  T=$(date +%s)
+  <condition> && { R=ready; break; }
+  [ "$T" -ge "$END" ] && break   # only a check that STARTED at END or later is the last one
+  LEFT=$(( END - $(date +%s) ))
+  [ "$LEFT" -gt 0 ] && sleep $(( LEFT < 20 ? LEFT : 20 ))   # the last sleep stops at END
+done
+echo "WAIT=$R"   # a shell variable does not outlive the call
+```
+
+How to run it depends on who you are:
+
+| You are | Run the loop as |
+|---|---|
+| **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. End your turn only when the tool result says you will be notified when it completes — the harness then re-invokes you. If it started no background task (they can be switched off), run the subagent row's foreground cycles instead. If it started one but warns that the completion may not reach you, do not start a second poll: stay in the turn and wait for that task with the keep-alive call, then read its output file. A subagent you dispatched needs no command at all: its report re-invokes you. |
+| **A dispatched subagent** — another agent or a workflow started you, and your final message is your result | ONE foreground Bash call per cycle, with `<seconds>` = 150 and the Bash `timeout` set to `170000`. Re-issue it while the window is still open. When you are waiting for a subagent you dispatched, there is nothing for a shell to test — its report arrives as a notification after your next tool call — so put `false` in place of `<condition>` and use the same call as a keep-alive. Never end your turn to wait: your final message is delivered to your dispatcher as your result. |
+
+- `<condition>` is the real check — the gate's reply, a CLI's exit marker, a log's
+  last line — so the call returns the moment the wait is over.
+- The 150-second cap is deliberate. In a subagent, Claude Code moves a
+  foreground command to the background once it has run for 180 seconds,
+  whatever its `timeout`, which leaves you holding a
+  second wait for the same thing; the loop never starts a sleep that would end
+  past `END`, so a call lasts at most 150 seconds plus two `<condition>` checks. The
+  cap also keeps a subagent well inside its five-minute prompt cache: one longer
+  silence re-writes the whole context, which costs more than a dozen wake-ups.
+  The main session's cache lasts an hour, and a background command has no such
+  limit.
+- Claude Code moves a call still running at its `timeout` to the background
+  instead of killing it — at 180 seconds already in a subagent, or when no
+  `timeout` was set — and notifies
+  you when it completes. Never issue it again while it runs. Wait for that
+  notice with the subagent row's keep-alive call, whoever you are — a call
+  moved this way has no watchdog, so ending your turn on it could leave you
+  asleep for good — then read the output file the notice names. A call still
+  running two cycles past its own deadline is stuck on a read that will not
+  return — stop it, and treat what it was checking as a failed read: run the
+  checks again.
+- A background command has nobody to stop it: if a read inside it never
+  returns, it never reaches its deadline check, and you are asleep. Give it a
+  watchdog as its first line:
+
+  ```bash
+  ( E=$(( $(date +%s) + <seconds> + 120 )); while kill -0 $$ 2>/dev/null; do [ "$(date +%s)" -ge "$E" ] && { kill -TERM -- -$$ 2>/dev/null || kill $$; break; }; sleep 5; done ) >/dev/null 2>&1 &
+  ```
+
+  It ends the command two minutes after its deadline, which wakes you — the
+  whole command, stuck read included: Claude Code starts each command at the
+  head of its own process group, and that group is what the watchdog signals.
+  It ends itself within seconds of the command finishing, so no timer is left
+  behind. A command that ended without printing its result was cut short:
+  treat what it was checking as a failed read and run the checks again, never
+  as a silent gate.
+- A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
+  Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
+  known to be short (the 60-second 👀 ladder).
+- **On Codex, use the foreground row whatever your position.** `run_in_background`
+  and `timeout` are Claude Code parameters, and a one-shot `codex exec` session
+  that ends its turn is over — nothing is left to re-invoke. Let the shell call
+  run its full cycle with that host's own timeout setting; when the shell tool
+  hands a still-running command back, keep waiting on that same command — never
+  start a second one. A child you started
+  with `spawn_agent` is the exception: where the session offers `wait_agent`,
+  wait with that — again if it returns on a timeout — not with a keep-alive loop.
+
 ## Pre-flight Checks
 
 ### Step 1: Mode detection
@@ -1079,8 +1152,13 @@ Same as PR mode Phase 1, **including the `EFFECTIVE_SIZE` gate**
 and go straight to Phase 3; at **M** run only `/specialist-review` +
 `ponytail:ponytail-review`; at **L** run all 5. Dispatch the selected subagents in
 parallel, report-only — but the diff range is `RANGE_SPEC` instead of `main...HEAD`.
-Each subagent prompt must include the actual diff content (output of the diff
-command above), not the raw shell expression. Subagents are still report-only.
+Each subagent prompt must include the diff command from the
+[Range resolution](#range-resolution-recap) table **with the SHAs already
+substituted** — a resolved command, never the placeholder expression and never
+the pasted diff content (same reason as PR mode) — and must tell the reviewer to
+review that command's output instead of detecting the scope itself: on a clean
+`main` with no PR, `/specialist-review`'s own detection ends at "ask the user
+what to review". Subagents are still report-only.
 
 After all subagents return, consolidate findings (merge + dedupe) → `PHASE1_FINDINGS`
 (at size S there are none — skip to Phase 3).
@@ -1449,11 +1527,11 @@ line — skipping the attempt does not skip the report.
 - All fail → notify user "Phase 1: all internal reviewers unavailable", skip Phase 1 + 2, proceed to Phase 3
 
 **Each subagent prompt must include:**
-- PR diff (via `git diff main...HEAD`)
+- The diff **command**, with both ends resolved once before dispatch — `git diff <merge-base SHA> <head SHA>`, from `git merge-base main HEAD` and `git rev-parse HEAD` — and the absolute path of the worktree to run it in. Resolved SHAs give every reviewer the same patch, whenever it runs. Tell the reviewer to review this command's output instead of detecting the scope itself (`/specialist-review` would pick `gh pr diff`). Pass the command, not its output: a reviewer reads the diff with its own tools either way, while a pasted diff is re-emitted in full, as output tokens, once per reviewer.
 - Explicit instruction: "report-only mode, do not modify any files"
 - Required format: each suggestion includes **file path, line number, issue description, specific fix suggestion (with proposed code)**
 
-Wait for all successful subagents to report, then proceed to Phase 2.
+Wait for all successful subagents to report — see [Waiting](#waiting) — then proceed to Phase 2.
 
 ---
 
@@ -1478,7 +1556,7 @@ After receiving all successful reports:
 > consolidated suggestion list before dispatching 2b — see
 > [Verification gate](#verification-gate) and
 > `references/adversarial-verify.md`. Pass the deduped suggestions as `findings`
-> and `git diff main...HEAD` as `diff_cmd`. Dispatch 2b with only the **confirmed
+> and that same resolved diff command as `diff_cmd`. Dispatch 2b with only the **confirmed
 > (survivor)** findings; record each **rejected** finding as pushed back (with the
 > skeptics' reasoning). If every finding is rejected, **skip 2b and proceed to
 > Phase 3**. Tool unavailable → skip the gate, pass the full list to 2b.
@@ -2476,27 +2554,41 @@ TRIGGER_COMMENT_ID=$(echo "$COMMENT_URL" | sed 's/.*-//')  # macOS-compatible, e
 | `reaction` | The 👀 ladder below (verified for Codex bot: it reacts 👀 on receipt) |
 | `none` | Post once. Liveness is proven by response-vs-timeout instead — the approach the `gemini` row has always used |
 
-**The 👀 ladder** (`handshake: reaction` only). Wait 30 seconds after triggering
-and check for the reaction on that entry's own trigger comment:
+**The 👀 ladder** (`handshake: reaction` only). Give the reaction up to 60 seconds
+to appear on that entry's own trigger comment — one call, polling in the shell:
 
 ```bash
-sleep 30
-EYES_COUNT=$(gh api repos/{owner}/{repo}/issues/comments/{TRIGGER_COMMENT_ID}/reactions \
-  --jq '[.[] | select(.content == "eyes")] | length')
+END=$(( $(date +%s) + 60 ))
+while :; do
+  T=$(date +%s)
+  EYES_COUNT=$(gh api repos/{owner}/{repo}/issues/comments/{TRIGGER_COMMENT_ID}/reactions \
+    --jq '[.[] | select(.content == "eyes")] | length')
+  # A reply is receipt too: a bot that is out of quota answers with a comment
+  # and no 👀, and re-posting to it would only draw the same notice again.
+  REPLIES=$(gh api repos/{owner}/{repo}/issues/{pr}/comments --paginate | \
+    jq --arg bot "<entry.login>" --argjson tid "{TRIGGER_COMMENT_ID}" \
+       '[.[] | select(.user.login == $bot and .id > $tid)] | length')
+  { [ "${EYES_COUNT:-0}" -gt 0 ] || [ "${REPLIES:-0}" -gt 0 ] || [ "$T" -ge "$END" ]; } && break   # last read STARTED at END or later
+  LEFT=$(( END - $(date +%s) ))
+  [ "$LEFT" -gt 0 ] && sleep $(( LEFT < 10 ? LEFT : 10 ))
+done
+echo "EYES_COUNT=${EYES_COUNT:-0} REPLIES=${REPLIES:-0}"   # a shell variable does not outlive the call
 ```
 
-- **Has 👀 reaction** → trigger succeeded, proceed to Step 2
-- **No 👀 reaction** → wait another 30 seconds and recheck
-- **Still no 👀 on second check** → trigger failed, re-post the same `triggerText` (max 2 retries)
+- **Has 👀 reaction, or the bot has replied** → the trigger landed, proceed to Step 2. A reply with no 👀 is usually a quota notice, and Step 2 is where it is read
+- **Neither after the 60 seconds** → trigger failed, re-post the same `triggerText` (max 2 retries)
 - **2 retries still fail** → if this entry is the gate, follow Fallback Logic above
   (next gate candidate, or ask / halt); if it is a non-gate reviewer, note it and
   carry on — the round is not held open by a reviewer that was never gating it
 
-This step is important: `@codex review` comments sometimes don't trigger the bot. No 👀 means the bot didn't receive it — must re-trigger.
+This step is important: `@codex review` comments sometimes don't trigger the bot. No 👀 and no reply means the bot didn't receive it — must re-trigger.
 
 #### Step 2: Wait for Feedback
 
 **Local CLI results** — Wait for stdout to complete (typically 1-3 min, set timeout 5 min).
+A review that outlasts the call is moved to the background — at 180 seconds
+in a subagent, at the timeout in the main session — collect it
+as [Waiting](#waiting) says, never by running it again.
 
 On failure ("usage limit" in stderr, or a non-zero exit), **branch on whether that
 CLI is the gate**:
@@ -2690,18 +2782,62 @@ is Step 2b's job:
 > false positives. Be especially vigilant if it matches on the first poll. The same applies to
 > any other login's body read through `bot_latest_comment_body` — the keyword tables were tuned on
 > Codex and Gemini wording, and a newly added reviewer's phrasing is unverified.
+> **A match you reject did not close the window.** The poll below stops on it, so run the
+> poll again for what is left of the budget, with rows 1 and 2 matching only a comment newer
+> than the rejected one — classifying now would read that comment as the gate's response.
 
 > WARNING: **When `UNRESOLVED > 0` is detected, enter Step 3 immediately — don't wait for
 > more threads.** Bots may send inline comments in batches, but waiting is unnecessary —
 > the next review round will naturally catch any that were missed. Waiting only wastes time
 > and violates the "process feedback when available" principle.
 
-**Polling cadence — from `RESOLVED.gate.poll`, never a per-reviewer branch here:**
+**Poll budget — from `RESOLVED.gate.poll`, never a per-reviewer branch here:**
 
-`sleep $FIRST_WAIT`, then up to `$TRIES` checks `$INTERVAL` apart. The registry
-row supplies the numbers (Codex bot 60s × 20, Gemini 180s then 120s × 2, anything
-unverified 180s then 120s × 3), so adding a reviewer never means editing this
-step.
+The registry row supplies the gate's poll budget — `FIRST_WAIT + (TRIES − 1) × INTERVAL`
+seconds, the moment the row's last check falls on, counted from when this step
+starts (Codex bot 60s + 19 × 60s, Gemini 180s + 1 × 120s, anything unverified
+180s + 2 × 120s) — so adding a reviewer never means editing this step. Add 30
+seconds when this round ran the 👀 ladder for any reviewer, gate or not: the old
+acknowledgement wait always took at least that long before this step began, and
+the ladder above may take none.
+The budget is the least a gate is given before it counts as silent, not a cutoff:
+the last cycle may run past it, and a verdict read there still counts.
+
+**Poll inside the shell, per [Waiting](#waiting) — never one model turn per
+check.** The checks are API calls, not model turns, so run them every 30 seconds
+and stop as soon as a priority 1–3 row above matches:
+
+```bash
+# A dispatched subagent caps each call at 150 s and re-issues it until the
+# budget is spent. The main session runs ONE background call instead, with the
+# whole budget in place of 150 and the watchdog line from Waiting first.
+END=$(( $(date +%s) + 150 ))
+while :; do
+  T=$(date +%s)
+  # … checks [A], [B] (GATE_COMMENT_BODY), [C] and [D], exactly as written above …
+  # … `break` when a priority 1–3 row matches, echoing which row it was …
+  [ "$T" -ge "$END" ] && break   # only a pass that STARTED at END or later is the last one
+  LEFT=$(( END - $(date +%s) ))
+  [ "$LEFT" -gt 0 ] && sleep $(( LEFT < 30 ? LEFT : 30 ))   # the last sleep stops at END
+done
+# Shell variables do not outlive the call: print what Step 2b classifies on.
+# `failed` is a check that returned nothing, not a zero — run the checks again
+# before classifying. GATE_REVIEW_STATE and GATE_COMMENT_BODY are empty after a
+# failed read too: if this call's output shows a `gh` or `jq` error, run the
+# checks again before calling the gate silent.
+printf 'UNRESOLVED=%s THUMBSUP=%s GATE_REVIEW_STATE=%s\n' \
+  "${UNRESOLVED:-failed}" "${THUMBSUP:-failed}" "${GATE_REVIEW_STATE:-}"
+printf 'GATE_COMMENT_BODY, first 3 lines:\n%s\n' "$(printf '%s' "$GATE_COMMENT_BODY" | head -3)"
+```
+
+Run the [B2] sweep once, after the window has closed — not inside the loop,
+where it would print every collected body again on every pass. It is a call of
+its own, and a new call starts with nothing: put `bot_comment_bodies` from [B]
+and the values the sweep reads (`COLLECT`, `CUR_ISSUE`, `CUR_FORMAL_REVIEW`) in
+that same call. Without them the issue-comment channel reads as empty, and a
+finding posted only as a comment is lost. The same goes for a read that fails:
+a `gh` or `jq` error in the sweep's output means a channel was not read — run
+the sweep again before classifying, never take it for an empty one.
 
 **Deliberately not waiting for auto reviewers.** The window closes on the gate.
 An auto reviewer still mid-review is not waited for — every channel's ceiling
@@ -2785,7 +2921,7 @@ Build `$OBSERVATIONS` from that set plus `RESOLVED`:
 |---|---|
 | Bot login produced an item, was **not** in `trigger` | `{login, auto: true}` |
 | login was in `trigger` **because non-auto** and produced an item | `{login, auto: false}` — check the entry's `auto` in `RESOLVED.available`; the gate's forced trigger never rewrites `auto` |
-| login was in `trigger`, stayed silent all window, **and** the window covered its own recipe's poll budget | `{login, triggerable: false}` — the gate always qualifies (the window *is* its budget); a non-gate reviewer slower than the gate's window is merely unobserved this round, not unresponsive |
+| login was in `trigger`, stayed silent all window, **and** the window covered its own recipe's poll budget | `{login, triggerable: false}` — the gate qualifies only when the window ran its whole budget: one that findings closed early says nothing about a silent gate. A non-gate reviewer slower than the gate's window is merely unobserved this round, not unresponsive |
 | a cached `triggerable: false` login produced any item | `{login, triggerable: true}` — self-healing back |
 | an unidentified Bot login produced an evidence-shaped item (review comment / formal review) | attended: offer identify (or leave it for the next selection prompt); unattended: nothing — its findings are already collected |
 
@@ -2958,5 +3094,5 @@ these conditions is met:
 - Between review rounds, **don't rush to fix** — use the `receiving-code-review` framework to evaluate each suggestion first
 - If the same issue is raised for two consecutive rounds, re-evaluate before deciding to push back
 - If fix volume is large (>20 lines), that is a decision-point **flag** (see [Escalation taxonomy](#escalation-taxonomy-halt--flag--note)): attended runs surface it inline and discuss with the user before implementing; unattended runs proceed and record it in the Flags section
-- Use `sleep` for polling, not busy-wait, to avoid resource waste
+- Every wait follows [Waiting](#waiting): poll inside one shell call, never one model turn per check
 - Reviewer switches stop to ask the user (when no config), or auto-switch per config order with notification
