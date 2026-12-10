@@ -49,7 +49,10 @@ worktree cannot check out the PR's branch. It works in the implement stage's
 worktree by absolute path, prefixing every shell command with a `cd` into it
 that stops the whole command when it fails.
 This relies on Claude Code keeping a subagent worktree that contains new commits
-(it removes only a clean, commit-less one). On entry the review agent checks
+(it removes only a clean, commit-less one), and on the session's permissions
+letting an agent run a command that begins with a `cd` into that worktree: the
+runtime offers no way to set a dispatched agent's working directory, and the
+worktree sits under the orchestrator's own checkout. On entry the review agent checks
 that the worktree is the right one, clean, and at the PR's current head.
 Untracked halt payloads — files in a `halts/` directory under `docs/loops/` —
 do not count: a halted review leaves its payload there, and the retry has to
@@ -101,7 +104,7 @@ implementation.
 | Implement reports success without a PR number or worktree path | Blocked; the review stage is not started |
 | Review agent dies, or the call that starts it throws | Failed, carrying the PR number and worktree path; the PR is normally still open — the error says to check — and `/greenlight` can be re-run on it |
 | Review reports blocked or failed | Passed through as the PR's result |
-| Review reports success | Recorded as merged only after the orchestrator has confirmed with GitHub that the PR is merged; otherwise blocked. A dependent PR never starts on a base that lacks the change |
+| Review reports success | Recorded as merged only after the orchestrator has confirmed with GitHub that the PR is merged, and into the branch the run pulls; otherwise blocked. A dependent PR never starts on a base that lacks the change |
 | Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure — in scheduled and run-now runs alike. Only a review-stage result counts: every workflow row names the stage that produced it, so an implement failure that merely quotes the same words is never retried as a review. The wave is not finished until every such PR has its final result |
 | The Agent fallback gets a review result with no PR number | The hand-off's number is kept — the review result never overrides it |
 | Review reports success for a different PR number | Blocked — the hand-off's PR is not recorded as merged |

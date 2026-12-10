@@ -184,10 +184,11 @@ For each executable PR, run its two stages as two Agent calls:
    (if it is still open, it can be finished with `/greenlight` and
    `/merge-pr`) — the row the wave script reports.
 
-Dispatch every PR's implement agent first, each as a background agent
-(`run_in_background: true`); each review agent — dispatched the same way —
-starts as soon as
-its own implement agent reports, without waiting for the rest of the wave.
+Dispatch every PR's implement agent first — as background agents
+(`run_in_background: true`) where the Agent tool offers that, otherwise together
+in one message so they still run concurrently. Each review agent, dispatched the
+same way, starts as soon as its own implement agent reports; where completions
+arrive one at a time, that is without waiting for the rest of the wave.
 
 **Important**: When using `isolation: "worktree"`, the worktree branch name is auto-generated
 (`worktree-agent-xxx`). The implement agent's first step is `git branch -m {BRANCH}` to rename it
@@ -220,10 +221,11 @@ transient halt, is handled as a plain failure below. The wave is not over, and
 Step 1 is not re-entered, until every PR set aside has its final result.
 
 **A success is confirmed before it is recorded, in both modes.** Before writing
-`merged`, run `gh pr view <number> --json state`: only `MERGED` counts. Any
-other state makes the result `blocked` ("review reported success but PR
-#<number> is <state>") — a dependent PR must never start on a base that lacks
-the change.
+`merged`, run `gh pr view <number> --json state,baseRefName`: only `MERGED`
+into the branch this run pulls after a wave (`main`) counts. Any other state,
+or a merge into another branch, makes the result `blocked` ("review reported
+success but PR #<number> is <state> into <base>") — a dependent PR must never
+start on a base that lacks the change.
 
 #### Workflow mode (dispatched via Step 2a)
 
