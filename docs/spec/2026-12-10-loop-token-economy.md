@@ -79,7 +79,8 @@ One wake-up per wait, with the polling done inside the shell.
   `wait_agent` instead, where the session offers it.
 - **Local CLI review:** one foreground call.
 - **A call the harness moved to the background** — it outlived its timeout, or
-  ran 180 seconds in the foreground, as a local CLI review usually does — is
+  ran 180 seconds in a subagent whatever the timeout, as a long local CLI
+  review does — is
   never issued again. Its completion arrives as a notification, and whoever
   is waiting — the main session included — stays in its turn with the
   keep-alive call: a call moved this way carries no watchdog, so a session that
@@ -115,7 +116,9 @@ when the poll's output shows a `gh` or `jq` error, the checks are run again
 before the gate is classified as silent. The 60-second wait for a bot's 👀
 after a trigger carries no failure marker, on purpose: a failed read taken for
 a missing 👀 costs a re-post of the trigger (that wait allows two), and no
-verdict depends on its count.
+verdict depends on its count. A reply from the bot ends that wait as well as a
+👀 does: a bot that is out of review quota answers with a comment and no
+reaction, and re-posting the trigger to it only draws the same notice again.
 
 The same holds for helpers. The sweep of every collected reviewer's comment and
 review bodies runs once, after the window has closed, in a call of its own —
@@ -141,7 +144,10 @@ Why these shapes, each verified on the current harness:
   parked message as an interim result. A dispatcher that expects a final answer
   can mistake it for one, so subagents block in the foreground instead.
 - A foreground command that has run for 180 seconds is moved to the background
-  by the harness, which leaves the caller holding a second wait. A 150-second
+  by the harness, which leaves the caller holding a second wait. In a subagent
+  this held whatever the timeout (seen with 300- and 590-second timeouts). In
+  the main session it held with no timeout set, while a 300-second timeout ran
+  out in full before the same move. A 150-second
   cycle leaves its last check room to return before that: the loop never starts
   a sleep that would end past its deadline, so a call lasts 150 seconds plus
   two condition checks at the most. A check is not bounded: one that hangs carries the
@@ -198,6 +204,18 @@ a pipeline inside a command substitution, as the real checks do: it was gone
 with the command wherever the shell led its own process group — which both a
 foreground and a background command do on the current harness — and outlived
 it where the shell did not.
+
+One external round was then run for real from a main session, following this
+text against an open PR, with the Codex bot as the gate and the local Codex CLI
+and CodeRabbit collected. The acknowledgement wait ran as one call. The gate
+poll ran as one background command with the watchdog: the session was woken
+when it printed its result — a quota notice, matched on the first pass — and
+the watchdog was gone. The local CLI review, a foreground call with a
+five-minute timeout, was moved to the background at that timeout; its
+completion notice and the poll's both arrived inside the turn, after the next
+tool call. The body sweep ran once, in its own call, and returned the gate's
+notice. In that run the bot answered with its quota notice thirteen seconds
+after the trigger and never reacted, which is why a reply counts as receipt.
 
 ## Not covered here
 

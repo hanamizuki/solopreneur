@@ -614,16 +614,18 @@ How to run it depends on who you are:
 
 - `<condition>` is the real check — the gate's reply, a CLI's exit marker, a log's
   last line — so the call returns the moment the wait is over.
-- The 150-second cap is deliberate. Claude Code moves a foreground command to
-  the background once it has run for 180 seconds, which leaves you holding a
+- The 150-second cap is deliberate. In a subagent, Claude Code moves a
+  foreground command to the background once it has run for 180 seconds,
+  whatever its `timeout`, which leaves you holding a
   second wait for the same thing; the loop never starts a sleep that would end
   past `END`, so a call lasts at most 150 seconds plus two `<condition>` checks. The
   cap also keeps a subagent well inside its five-minute prompt cache: one longer
   silence re-writes the whole context, which costs more than a dozen wake-ups.
   The main session's cache lasts an hour, and a background command has no such
   limit.
-- Claude Code moves a call still running at its `timeout` — or at 180 seconds,
-  whatever the timeout — to the background instead of killing it, and notifies
+- Claude Code moves a call still running at its `timeout` to the background
+  instead of killing it — at 180 seconds already in a subagent, or when no
+  `timeout` was set — and notifies
   you when it completes. Never issue it again while it runs. Wait for that
   notice with the subagent row's keep-alive call, whoever you are — a call
   moved this way has no watchdog, so ending your turn on it could leave you
@@ -2561,25 +2563,31 @@ while :; do
   T=$(date +%s)
   EYES_COUNT=$(gh api repos/{owner}/{repo}/issues/comments/{TRIGGER_COMMENT_ID}/reactions \
     --jq '[.[] | select(.content == "eyes")] | length')
-  { [ "${EYES_COUNT:-0}" -gt 0 ] || [ "$T" -ge "$END" ]; } && break   # last read STARTED at END or later
+  # A reply is receipt too: a bot that is out of quota answers with a comment
+  # and no 👀, and re-posting to it would only draw the same notice again.
+  REPLIES=$(gh api repos/{owner}/{repo}/issues/{pr}/comments --paginate | \
+    jq --arg bot "<entry.login>" --argjson tid "{TRIGGER_COMMENT_ID}" \
+       '[.[] | select(.user.login == $bot and .id > $tid)] | length')
+  { [ "${EYES_COUNT:-0}" -gt 0 ] || [ "${REPLIES:-0}" -gt 0 ] || [ "$T" -ge "$END" ]; } && break   # last read STARTED at END or later
   LEFT=$(( END - $(date +%s) ))
   [ "$LEFT" -gt 0 ] && sleep $(( LEFT < 10 ? LEFT : 10 ))
 done
-echo "EYES_COUNT=${EYES_COUNT:-0}"   # a shell variable does not outlive the call
+echo "EYES_COUNT=${EYES_COUNT:-0} REPLIES=${REPLIES:-0}"   # a shell variable does not outlive the call
 ```
 
-- **Has 👀 reaction** → trigger succeeded, proceed to Step 2
-- **No 👀 after the 60 seconds** → trigger failed, re-post the same `triggerText` (max 2 retries)
+- **Has 👀 reaction, or the bot has replied** → the trigger landed, proceed to Step 2. A reply with no 👀 is usually a quota notice, and Step 2 is where it is read
+- **Neither after the 60 seconds** → trigger failed, re-post the same `triggerText` (max 2 retries)
 - **2 retries still fail** → if this entry is the gate, follow Fallback Logic above
   (next gate candidate, or ask / halt); if it is a non-gate reviewer, note it and
   carry on — the round is not held open by a reviewer that was never gating it
 
-This step is important: `@codex review` comments sometimes don't trigger the bot. No 👀 means the bot didn't receive it — must re-trigger.
+This step is important: `@codex review` comments sometimes don't trigger the bot. No 👀 and no reply means the bot didn't receive it — must re-trigger.
 
 #### Step 2: Wait for Feedback
 
 **Local CLI results** — Wait for stdout to complete (typically 1-3 min, set timeout 5 min).
-A review still running at 180 seconds is moved to the background — collect it
+A review that outlasts the call is moved to the background — at 180 seconds
+in a subagent, at the timeout in the main session — collect it
 as [Waiting](#waiting) says, never by running it again.
 
 On failure ("usage limit" in stderr, or a non-zero exit), **branch on whether that
