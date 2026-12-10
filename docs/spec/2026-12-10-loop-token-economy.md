@@ -185,7 +185,7 @@ reviewer uses live in `references/` and are read when a run takes that path:
 The move is a pure relocation. The skill body keeps a short stub under each
 moved heading, so every in-file anchor still resolves, and links from a
 reference back to a shared section point at `../SKILL.md`. A PR-mode run loads
-146 KB instead of 183 KB — about 14k tokens fewer on every call.
+147 KB instead of 184 KB — about 14k tokens fewer on every call.
 
 `tests/skill-sync.test.mjs` keeps the split honest: every reference the body
 points at exists, no reference is orphaned, links between the files resolve,
