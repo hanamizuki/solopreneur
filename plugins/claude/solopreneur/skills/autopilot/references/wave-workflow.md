@@ -87,7 +87,8 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
 4. **Return** `{ results: [{ pr_id, status, github_number, worktree_path,
    review_summary, error, attempts }] }`. `github_number` and `worktree_path`
    always come from the implement stage; `status` is the review stage's when it
-   ran, the implement stage's otherwise.
+   ran, the implement stage's otherwise — except that a review `success` naming
+   a different PR is reported `blocked`.
 
 The return is **dual-shaped**: `{ error, pairs }` when the overlap check
 refuses the wave (no agent ran), or `{ results }` otherwise. The orchestrator
@@ -357,7 +358,15 @@ async function runPr(pr) {
       " — if it is still open, finish it with /greenlight and /merge-pr");
   }
   // The PR number is the implement stage's: it opened the PR, and a
-  // model-reported copy from the review stage could drift.
+  // model-reported copy from the review stage could drift. But a success that
+  // names a DIFFERENT PR is not passed on as a merge of this one — the
+  // orchestrator would mark this PR merged and start its dependents.
+  if (review.status === "success" && review.github_number != null &&
+      review.github_number !== impl.github_number) {
+    return result("blocked", impl.github_number, review.review_summary,
+      "review agent reported success for PR #" + review.github_number + ", not #" +
+      impl.github_number + " — check which PR was merged");
+  }
   return result(review.status, impl.github_number, review.review_summary, review.error);
 }
 

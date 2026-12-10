@@ -177,10 +177,22 @@ test('an implement agent() that throws still yields a full failed row', async ()
 });
 
 test('the PR number comes from the implement stage, not from the review agent', async () => {
+  const { agent } = runtime([implemented, { ...merged, github_number: null }]);
+  const out = await script({ prs: [pr()], max_retries: 0 }, agent, parallel);
+
+  assert.equal(out.results[0].status, 'success');
+  assert.equal(out.results[0].github_number, 7);
+});
+
+test('a review success that names a different PR is blocked, not recorded as a merge', async () => {
+  // The orchestrator marks a success merged and starts the PR's dependents, so a
+  // review that says it merged some other PR must not pass as a merge of this one.
   const { agent } = runtime([implemented, { ...merged, github_number: 999 }]);
   const out = await script({ prs: [pr()], max_retries: 0 }, agent, parallel);
 
+  assert.equal(out.results[0].status, 'blocked');
   assert.equal(out.results[0].github_number, 7);
+  assert.match(out.results[0].error, /#999/);
 });
 
 test('overlapping files refuse the wave before any agent runs', async () => {

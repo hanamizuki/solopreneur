@@ -187,6 +187,10 @@ resets between commands, so:
   it confirm `git branch --show-current` prints `{BRANCH}` before any commit or
   push, and have it hand the same lines to every agent it dispatches in turn
   (`/specialist-review`'s per-stack reviewers, for one).
+- A diff command you hand over — to a reviewer, or to `/greenlight`'s
+  verification gate, whose script writes its agents' prompts itself — is written
+  `git -C "{WORKTREE_PATH}" diff …`, so it shows this PR from any directory. Give
+  the file paths in the findings you pass along as absolute paths.
 
 This is an autopilot run; its run directory is `{PLAN_DIR}`. The PR's spec is at
 `{SPEC_PATH}`. Read it once, before Step 5: it is the contract a review finding

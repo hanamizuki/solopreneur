@@ -171,7 +171,8 @@ For each executable PR, run its two stages as two Agent calls:
    implement stage's worktree; a second worktree could not check out the PR's
    branch). Its Result JSON is this PR's final result — except `github_number`,
    which stays the hand-off's: the implement stage opened the PR, and a review
-   result may report null or drift.
+   result may report null or drift. A `success` that names a different PR is
+   `blocked` instead — check which PR was merged.
    A review agent that dies, is refused, or returns no Result JSON still ends
    this PR: its final result is `failed`, with the hand-off's `github_number`
    and `worktree_path` and an `error` saying what happened and to check the PR

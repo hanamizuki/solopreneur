@@ -53,7 +53,9 @@ that the worktree is the right one and clean. Untracked files under
 `docs/loops/` do not count: a halted review leaves its payload there, and the
 retry has to get past it. The payload stays untracked — never committed — and
 the review agent does not count it when `/greenlight` runs its own clean-tree
-check either.
+check either. Agents and scripts the review dispatches start in the
+orchestrator's checkout as well, so every prompt it writes opens with the
+worktree path, and a diff command it hands over names the worktree itself.
 
 **Spec.** The review prompt carries the absolute path of the spec file in the
 orchestrator's checkout rather than its content. The review agent reads it once
@@ -99,6 +101,7 @@ implementation.
 | Review reports blocked or failed | Passed through as the PR's result |
 | Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure — in scheduled and run-now runs alike. The wave is not finished until every such PR has its final result |
 | The Agent fallback gets a review result with no PR number | The hand-off's number is kept — the review result never overrides it |
+| Review reports success for a different PR number | Blocked — the hand-off's PR is not recorded as merged |
 | A PR's implement or review prompt is missing, blank, or not a string | The wave refuses to launch, before any agent runs |
 
 A review agent that dies or reports a failure is not retried; only the transient
