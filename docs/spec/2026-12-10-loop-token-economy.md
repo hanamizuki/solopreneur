@@ -52,7 +52,7 @@ One wake-up per wait, with the polling done inside the shell.
 - **Main session:** one background command that exits on the condition or at
   the window's deadline, then end the turn. The harness re-invokes the session.
 - **Dispatched subagent, and any Codex session:** one foreground call per cycle
-  that exits on the condition or by its 150-second deadline, re-issued while the window
+  that exits on the condition or at its 150-second deadline, re-issued while the window
   is open. A one-shot `codex exec` run that ends its turn is over, so Codex
   never waits by ending a turn. Waiting
   for a nested subagent uses the same call as a keep-alive, because a
@@ -61,9 +61,16 @@ One wake-up per wait, with the polling done inside the shell.
   background, its completion arrives as a notification: the main session ends
   its turn, and a subagent uses the keep-alive call.
 
+The last check of a wait lands on its deadline: the final sleep is cut to the
+time that is left, so a response in the closing seconds of a window is read
+instead of timed out, and a call ends one check after its deadline at the
+latest.
+
 Whatever a wait learns has to be printed before the call returns: a shell
 variable does not outlive the call, so a loop that only assigns its result
-leaves the next step unable to tell a response from a timeout.
+leaves the next step unable to tell a response from a timeout. The feedback
+poll prints a check that returned nothing as failed, never as zero: a default
+would let an unread channel pass for an empty one.
 
 Why these shapes, each verified on the current harness:
 
@@ -105,6 +112,14 @@ scored from their transcripts.
 The last row ran with a 170-second cycle. The shipped value is 150, which leaves
 the final condition check room to finish before the harness would move the call
 to the background.
+
+On Codex the rule was run in two one-shot `codex exec` sessions (CLI 0.174.0,
+two reasoning efforts, ~3.5 min and two cycles each). That host's shell tool
+hands a command that is still running back to the agent after at most 30
+seconds, so the two cycles cost five or six tool calls rather than two. Both
+runs kept waiting on the same command until it printed its result and only then
+issued the next cycle; neither started a second loop, and neither ended its
+turn early.
 
 ## Not covered here
 

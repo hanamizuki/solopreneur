@@ -595,7 +595,10 @@ turn per check. Every wait is this one loop:
 
 ```bash
 END=$(( $(date +%s) + <seconds> )); R=timeout
-until { <condition> && R=ready; } || [ $(( $(date +%s) + 20 )) -gt "$END" ]; do sleep 20; done
+until { <condition> && R=ready; }; do
+  LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
+  sleep $(( LEFT < 20 ? LEFT : 20 ))   # the last sleep stops at END, so the last check lands on it
+done
 echo "WAIT=$R"   # a shell variable does not outlive the call
 ```
 
@@ -2761,12 +2764,14 @@ END=$(( $(date +%s) + 150 ))
 while :; do
   # … checks [A], [B] (GATE_COMMENT_BODY), [C] and [D], exactly as written above …
   # … `break` when a priority 1–3 row matches, echoing which row it was …
-  [ $(( $(date +%s) + 30 )) -gt "$END" ] && break
-  sleep 30
+  LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
+  sleep $(( LEFT < 30 ? LEFT : 30 ))   # the last sleep stops at END, so the last check lands on it
 done
 # Shell variables do not outlive the call: print what Step 2b classifies on.
+# `failed` is a check that returned nothing, not a zero — run the checks again
+# before classifying.
 printf 'UNRESOLVED=%s THUMBSUP=%s GATE_REVIEW_STATE=%s\n' \
-  "${UNRESOLVED:-0}" "${THUMBSUP:-0}" "${GATE_REVIEW_STATE:-}"
+  "${UNRESOLVED:-failed}" "${THUMBSUP:-failed}" "${GATE_REVIEW_STATE:-}"
 printf 'GATE_COMMENT_BODY, first 3 lines:\n%s\n' "$(printf '%s' "$GATE_COMMENT_BODY" | head -3)"
 ```
 
