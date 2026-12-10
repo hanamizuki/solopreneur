@@ -215,7 +215,9 @@ prompt, and `unattended` is what makes greenlight pick a defensible default gate
 keep going instead of blocking on input.
 
 Where /greenlight would ask whether to process review feedback that is already on the
-PR, the answer is yes — process it first.
+PR, the answer is yes — but run its reviewer detection and selection first, so that
+`collect` exists when its Step 3 decides which bots' threads it may process. Then
+process those threads before triggering a new round.
 
 When the plan set a size for this PR, also pass `size={SIZE}` so review weight matches
 the planned risk; greenlight still recomputes the size from the real diff and takes the
