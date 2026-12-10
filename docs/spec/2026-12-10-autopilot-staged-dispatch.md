@@ -103,7 +103,8 @@ implementation.
 
 | Situation | Result |
 |---|---|
-| Implement agent dies, its call throws, or it fails before opening a PR | Retried in a fresh worktree, up to `max_retries` extra attempts; what an earlier attempt reported (a kept worktree) stays in the result. The Agent fallback first checks that the attempt left no open PR and no branch, local or remote, behind; if it did, the failure is final |
+| The call that starts an implement agent throws | Failed, with no further attempt: the throw may have come after the attempt left a branch or a PR. What an earlier attempt reported (a kept worktree) stays in the result |
+| Implement agent dies, or fails before opening a PR | Retried in a fresh worktree, up to `max_retries` extra attempts. The Agent fallback first checks that the attempt left no open PR and no branch, local or remote, behind; if it did, the failure is final |
 | Implement agent fails after opening a PR | Terminal — a new attempt would collide with the open PR |
 | Implement reports success without a PR number or worktree path | Blocked; the review stage is not started |
 | Review agent dies, or the call that starts it throws | Failed, carrying the PR number and worktree path; the PR is normally still open — the error says to check — and `/greenlight` can be re-run on it |

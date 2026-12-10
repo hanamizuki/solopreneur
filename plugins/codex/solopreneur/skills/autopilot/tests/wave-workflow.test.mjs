@@ -181,6 +181,19 @@ test('an implement retry that throws keeps what the earlier attempt reported', a
   assert.equal(out.results[0].stage, 'implement');
 });
 
+test('an implement call that throws ends the attempts instead of being retried', async () => {
+  // A throw may come after the attempt pushed its branch or opened its PR, so a
+  // fresh attempt could collide with what it left. A null return is retried; a
+  // throw is not.
+  const { calls, agent } = runtime([new Error('agent errored'), implemented, merged]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.equal(calls.length, 1, 'no second implement attempt after a throw');
+  assert.equal(out.results[0].status, 'failed');
+  assert.equal(out.results[0].attempts, 1);
+  assert.match(out.results[0].error, /agent errored/);
+});
+
 test('every row says which stage produced it, so only a review halt can be retried as one', async () => {
   // The orchestrator re-dispatches the review agent on a transient review
   // halt. An implement failure whose error merely quotes the same words (a

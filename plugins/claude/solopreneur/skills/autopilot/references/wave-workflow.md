@@ -72,7 +72,10 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
      a *clean pre-PR failure* — a `null` return (agent died or was skipped), or a
      non-`success` result that opened no PR — up to `max_retries` extra attempts.
      Any attempt that already opened a PR is terminal: retrying would re-run the
-     same branch push / `gh pr create` and collide with the existing PR.
+     same branch push / `gh pr create` and collide with the existing PR. An
+     `agent()` call that throws is terminal too — the throw may have come after
+     the attempt left a branch or a PR — and the row keeps what an earlier
+     attempt reported.
    - **Review** — only after an implement `success` that carries both a PR number
      and a worktree path: `agent(<review_prompt with the two values filled in>,
      { agentType: 'general-purpose', schema: RESULT_SCHEMA, … })`. It runs
@@ -306,10 +309,13 @@ async function runPr(pr) {
         phase: "Implement"
       });
     } catch (e) {
-      // agent() itself can throw (the turn's token budget, say). Count it as a
-      // dead attempt, so what an earlier attempt reported — a kept worktree —
-      // is not lost to the outer guard, which knows nothing about this PR.
+      // agent() itself can throw (the turn's token budget, say). Catch it here,
+      // so what an earlier attempt reported — a kept worktree — is not lost to
+      // the outer guard, which knows nothing about this PR. A throw also ENDS
+      // the attempts: unlike a null return it may come after the attempt pushed
+      // its branch or opened its PR, and a fresh attempt would collide with that.
       implThrew = e && e.message ? e.message : String(e);
+      break;
     }
     if (r != null) {
       impl = r;
@@ -322,12 +328,16 @@ async function runPr(pr) {
       break;
     }
   }
+  if (implThrew !== null) {
+    // Keep the PR number an earlier attempt reported, if any; the worktree
+    // path comes from `impl` inside result().
+    return result("failed", impl ? impl.github_number : null, null,
+      "implement agent threw: " + implThrew + " — check for a branch or PR it left behind");
+  }
   if (impl == null) {
     // Every attempt died at the runtime level — synthesize a failed result so
     // the orchestrator still gets a row for this PR.
-    return result("failed", null, null, implThrew
-      ? "implement agent threw: " + implThrew
-      : "agent returned null (died or skipped) on all attempts");
+    return result("failed", null, null, "agent returned null (died or skipped) on all attempts");
   }
   if (impl.status !== "success") {
     return result(impl.status, impl.github_number, null, impl.error);

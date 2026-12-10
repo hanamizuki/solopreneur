@@ -412,14 +412,16 @@ the explicit worktree passes validation.
    this session); once a PR exists, the implement stage is never dispatched
    again.
 6. Get the result JSON: `results[0]` from the workflow (Workflow branch), or the
-   final result Step 2b arrives at (Agent branch). In either branch, apply
-   `references/orchestrator.md` Step 3's two both-mode rules before reporting —
-   the transient-review-halt exception (re-dispatch the review agent, at most
-   twice) and the merge confirmation, by state only: run-now pulls nothing and
-   has no dependents, so the PR's own base is the right one (name it in the
-   report) — taking the PR
-   number and worktree path from the result row (Workflow branch) or the
-   hand-off (Agent branch), since run-now keeps no `state.json`.
+   final result Step 2b arrives at (Agent branch). In either branch, before
+   reporting: apply `references/orchestrator.md` Step 3's
+   transient-review-halt exception (re-dispatch the review agent, at most
+   twice), and confirm a `success` yourself —
+   `gh pr view <number> --json state,baseRefName` must report `MERGED`,
+   whatever the base. Run-now pulls nothing and has no dependents, so the
+   scheduled rule's `main` requirement does not apply here; name the base in
+   the report. Take the PR number and worktree path from the result row
+   (Workflow branch) or the hand-off (Agent branch), since run-now keeps no
+   `state.json`.
 7. Print a completion report inline (see "Completion Report" below).
 
 The full lifecycle still runs, split across the two agents defined in

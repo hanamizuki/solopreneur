@@ -112,9 +112,11 @@ task-completion event.
    (`task_notification`) whose `task_id` matches `taskId`. On `status:
    "completed"`, read the workflow's returned value from the event's
    `output_file`. On `status: "failed"` / `"stopped"`, the wave did not
-   complete. If the failure is the script refusing its arguments (the error
-   names `args.prs`), no agent ran: fix the prompt assembly and launch again.
-   Otherwise roll the batch back and fall back to Step 2b (or re-dispatch) —
+   complete. (This item is for scheduled runs. Run-now handles both itself and
+   never falls back — `SKILL.md`, run-now step 5.) If the failure is the script
+   refusing its arguments (the error names `args.prs`), no agent ran: fix the
+   prompt assembly and launch again; the batch stays `implementing` for the
+   relaunch. Otherwise roll the batch back and fall back to Step 2b (or re-dispatch) —
    each PR returns to `pending` only after the leftover check Step 3's fallback
    mode makes before a re-queue; a PR whose branch or open PR already exists is
    `blocked` instead, with that PR's number; if the session died while waiting, the Phase 0 reset recovers
