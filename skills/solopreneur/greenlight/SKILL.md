@@ -609,7 +609,7 @@ How to run it depends on who you are:
 
 | You are | Run the loop as |
 |---|---|
-| **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. End your turn only when the tool result says you will be notified when it completes — the harness then re-invokes you. If it started no background task (they can be switched off), or warns that the completion may not reach you, nothing would wake you: run the subagent row's foreground cycles instead. A subagent you dispatched needs no command at all: its report re-invokes you. |
+| **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. End your turn only when the tool result says you will be notified when it completes — the harness then re-invokes you. If it started no background task (they can be switched off), run the subagent row's foreground cycles instead. If it started one but warns that the completion may not reach you, do not start a second poll: stay in the turn and wait for that task with the keep-alive call, then read its output file. A subagent you dispatched needs no command at all: its report re-invokes you. |
 | **A dispatched subagent** — another agent or a workflow started you, and your final message is your result | ONE foreground Bash call per cycle, with `<seconds>` = 150 and the Bash `timeout` set to `170000`. Re-issue it while the window is still open. When you are waiting for a subagent you dispatched, there is nothing for a shell to test — its report arrives as a notification after your next tool call — so put `false` in place of `<condition>` and use the same call as a keep-alive. Never end your turn to wait: your final message is delivered to your dispatcher as your result. |
 
 - `<condition>` is the real check — the gate's reply, a CLI's exit marker, a log's
@@ -629,6 +629,13 @@ How to run it depends on who you are:
   the output file the notice names. A call still running two cycles past its
   own deadline is stuck on a read that will not return — stop it, and treat
   what it was checking as a failed read: run the checks again.
+- A background command has nobody to stop it: if a read inside it never
+  returns, it never reaches its deadline check, and you are asleep. Give it a
+  watchdog as its first line —
+  `( sleep $(( <seconds> + 120 )); kill $$ ) >/dev/null 2>&1 &` — which ends the
+  command two minutes after its deadline and so wakes you. A command that ended
+  without printing its result was cut short: treat what it was checking as a
+  failed read and run the checks again, never as a silent gate.
 - A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
   Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
   known to be short (the 60-second 👀 ladder).
@@ -2768,7 +2775,9 @@ is Step 2b's job:
 The registry row supplies the gate's poll budget — `FIRST_WAIT + (TRIES − 1) × INTERVAL`
 seconds, the moment the row's last check falls on, counted from when this step
 starts (Codex bot 60s + 19 × 60s, Gemini 180s + 1 × 120s, anything unverified
-180s + 2 × 120s) — so adding a reviewer never means editing this step.
+180s + 2 × 120s) — so adding a reviewer never means editing this step. Add 30
+seconds for a gate with a 👀 handshake: the old acknowledgement wait always took
+at least that long before this step began, and the ladder above may take none.
 The budget is the least a gate is given before it counts as silent, not a cutoff:
 the last cycle may run past it, and a verdict read there still counts.
 
@@ -2779,7 +2788,7 @@ and stop as soon as a priority 1–3 row above matches:
 ```bash
 # A dispatched subagent caps each call at 150 s and re-issues it until the
 # budget is spent. The main session runs ONE background call instead, with the
-# whole budget in place of 150.
+# whole budget in place of 150 and the watchdog line from Waiting first.
 END=$(( $(date +%s) + 150 ))
 while :; do
   T=$(date +%s)

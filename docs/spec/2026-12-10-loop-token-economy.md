@@ -52,9 +52,14 @@ One wake-up per wait, with the polling done inside the shell.
 - **Main session:** one background command that exits on the condition or once
   the check made at the window's deadline returns, then end the turn. The
   harness re-invokes the session. The turn is ended only on the harness's own
-  word that the completion will be delivered; where background tasks are
-  switched off, or that word is missing, the main session waits the way a
-  subagent does.
+  word that the completion will be delivered. Where background tasks are
+  switched off, the main session waits the way a subagent does; where a task
+  started but its completion may not be delivered, the session stays in its
+  turn and waits for that same task — never a second poll beside it. The
+  background command carries a watchdog that ends it two minutes after its
+  deadline: nothing else could stop it if a read never returned, and the
+  session would never be woken. A command cut short this way has printed no
+  result, which is read as a failed check, not as a silent gate.
 - **Dispatched subagent, and any Codex session:** one foreground call per cycle
   that exits on the condition or once the check made at its 150-second deadline
   returns, re-issued while the window is open. A one-shot `codex exec` run that
@@ -81,9 +86,10 @@ follows the same rule.
 
 A gate's poll budget is the moment the registry row's last check used to fall
 on — the first wait plus one interval for each further try — counted from the
-start of the wait step, so polling more often gives a reviewer the same time as
-before — to within the 20 seconds by which the quicker acknowledgement check
-can start that step earlier. It is the least a gate is given before it counts as
+start of the wait step. A gate with a reaction handshake gets 30 seconds on
+top: the old acknowledgement wait always spent at least that long before the
+wait step began, and the quicker one may spend none. So polling more often
+gives no reviewer less time than before. It is the least a gate is given before it counts as
 silent, not a cutoff: the last cycle may run past it, and a verdict read there still counts.
 A window that another reviewer's findings closed early has not given the gate
 its budget, so a gate that was silent in it is not recorded as unresponsive.
@@ -162,6 +168,11 @@ runs kept waiting on the same command until it printed its result and only then
 issued the next cycle; neither started a second loop, and neither ended its
 turn early. The skill states that behaviour as the rule for Codex, without
 naming a tool, because the tool differs by session type.
+
+The watchdog was run on the current harness as the first line of a background
+command. With a stand-in read that never returns, the command was ended at the
+watchdog's time and the session was notified of its exit; a command that
+finished normally was notified at once, with its watchdog still pending.
 
 ## Not covered here
 
