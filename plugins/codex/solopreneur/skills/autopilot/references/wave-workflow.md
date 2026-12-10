@@ -80,7 +80,9 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
      PR's branch. The script never retries it: the PR is open, and
      re-running `/greenlight` on it resumes where a dead agent stopped. (The
      orchestrator does re-dispatch it after a transient reviewer outage —
-     `orchestrator.md` Step 3.)
+     `orchestrator.md` Step 3.) A review agent that dies and an `agent()` call
+     that throws are reported alike: `failed`, keeping the PR number and the
+     worktree path.
 4. **Return** `{ results: [{ pr_id, status, github_number, worktree_path,
    review_summary, error, attempts }] }`. `github_number` and `worktree_path`
    always come from the implement stage; `status` is the review stage's when it
@@ -324,18 +326,27 @@ async function runPr(pr) {
   // commit-less one).
   // ponytail: no retry — the PR is open and /greenlight is re-entrant, so a
   // human can resume it; add one if dead review agents turn out to be common.
-  const review = await agent(
-    fill(pr.review_prompt, { PR_NUMBER: impl.github_number, WORKTREE_PATH: impl.worktree_path }),
-    {
-      agentType: "general-purpose",
-      schema: RESULT_SCHEMA,
-      label: pr.id + ":review#" + impl.github_number,
-      phase: "Review"
-    }
-  );
+  let review = null;
+  let reviewDied = "returned null (died or skipped)";
+  try {
+    review = await agent(
+      fill(pr.review_prompt, { PR_NUMBER: impl.github_number, WORKTREE_PATH: impl.worktree_path }),
+      {
+        agentType: "general-purpose",
+        schema: RESULT_SCHEMA,
+        label: pr.id + ":review#" + impl.github_number,
+        phase: "Review"
+      }
+    );
+  } catch (e) {
+    // agent() itself can throw — e.g. once the turn's token budget is spent.
+    // The PR is open either way, so its number must survive: letting this
+    // propagate would reach the null guard in (d), which knows no PR number.
+    reviewDied = "threw: " + (e && e.message ? e.message : String(e));
+  }
   if (review === null) {
     return result("failed", impl.github_number, null,
-      "review agent returned null (died or skipped); PR #" + impl.github_number +
+      "review agent " + reviewDied + "; PR #" + impl.github_number +
       " is open — finish it with /greenlight and /merge-pr");
   }
   // The PR number is the implement stage's: it opened the PR, and a
@@ -351,8 +362,9 @@ const results = await parallel(prs.map(function (pr) {
   return function () { return runPr(pr); };
 }));
 
-// (d) Shape the wave result. parallel() yields null for a thunk that threw;
-// runPr does not throw, but guard anyway to honor the "always handle null" rule.
+// (d) Shape the wave result. parallel() yields null for a thunk that threw.
+// runPr only lets a stage-1 agent() throw through — the script holds no PR
+// number at that point — so a null here never hides a PR it knew about.
 return {
   results: results.map(function (r, i) {
     if (r === null) {

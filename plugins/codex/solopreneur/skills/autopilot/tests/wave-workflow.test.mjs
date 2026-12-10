@@ -49,12 +49,17 @@ const merged = {
   review_summary: { rounds: 2, fixed: 1, pushed_back: 0 }, error: null,
 };
 
-/** Mock runtime: replies are consumed in call order and every call is recorded. */
+/**
+ * Mock runtime: replies are consumed in call order and every call is recorded.
+ * An Error reply is thrown, the way agent() throws once the token budget is spent.
+ */
 function runtime(replies) {
   const calls = [];
   const agent = async (prompt, opts) => {
     calls.push({ prompt, opts });
-    return replies.shift();
+    const reply = replies.shift();
+    if (reply instanceof Error) throw reply;
+    return reply;
   };
   return { calls, agent };
 }
@@ -134,6 +139,17 @@ test('a review agent that dies keeps the PR number so the PR can be finished by 
   assert.equal(out.results[0].github_number, 7);
   assert.equal(out.results[0].worktree_path, '/wt/pr1');
   assert.match(out.results[0].error, /#7/);
+});
+
+test('a review agent() call that throws keeps the PR number as well', async () => {
+  const { calls, agent } = runtime([implemented, new Error('token budget spent')]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.equal(calls.length, 2);
+  assert.equal(out.results[0].status, 'failed');
+  assert.equal(out.results[0].github_number, 7);
+  assert.equal(out.results[0].worktree_path, '/wt/pr1');
+  assert.match(out.results[0].error, /token budget spent/);
 });
 
 test('the PR number comes from the implement stage, not from the review agent', async () => {

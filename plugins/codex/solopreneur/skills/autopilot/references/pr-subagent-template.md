@@ -164,17 +164,19 @@ resets between commands, so:
   one path outside it you may touch is the spec below, read-only.
 - Do not create, rename, remove, or switch a worktree or branch.
 - First verify all four: `git rev-parse --show-toplevel` is exactly that path,
-  `git branch --show-current` is `{BRANCH}`, `git status --porcelain` is empty,
-  and `gh pr view {PR_NUMBER} --json state,headRefName` reports `OPEN` and
+  `git branch --show-current` is `{BRANCH}`, `git status --porcelain` shows
+  nothing but untracked (`??`) entries under `docs/loops/` (a halt payload an
+  earlier review attempt left there is expected), and
+  `gh pr view {PR_NUMBER} --json state,headRefName` reports `OPEN` and
   `{BRANCH}`. A mismatch is a blocked result.
 - When a skill tells you to run something in "the current directory", or not to
   `cd`, it means this worktree: the `cd "{WORKTREE_PATH}" &&` prefix is how you
   stay in it.
 - Give every subagent you dispatch the same absolute path and the same rule.
 
-This is an autopilot run; its run directory is `{PLAN_DIR}`. The PR's spec — the
-contract a review finding is judged against — is at `{SPEC_PATH}`. Read it only
-when a finding conflicts with it.
+This is an autopilot run; its run directory is `{PLAN_DIR}`. The PR's spec is at
+`{SPEC_PATH}`. Read it once, before Step 5: it is the contract a review finding
+is judged against, and it defines the scope your commits must stay within.
 
 Safety rules:
 - All repository operations stay in the assigned worktree — do not cd to other repos

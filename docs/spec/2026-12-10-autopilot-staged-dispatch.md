@@ -46,11 +46,15 @@ only the review stage can report a merge.
 worktree cannot check out the PR's branch. It works in the implement stage's
 worktree by absolute path, prefixing every shell command with a `cd` into it.
 This relies on Claude Code keeping a subagent worktree that contains new commits
-(it removes only a clean, commit-less one).
+(it removes only a clean, commit-less one). On entry the review agent checks
+that the worktree is the right one and clean. Untracked files under
+`docs/loops/` do not count: a halted review leaves its payload there, and the
+retry has to get past it.
 
 **Spec.** The review prompt carries the absolute path of the spec file in the
-orchestrator's checkout rather than its content. The spec is read only when a
-review finding conflicts with it.
+orchestrator's checkout rather than its content. The review agent reads it once
+before it starts: findings are judged against it, and it bounds what a fix may
+touch.
 
 **Who sequences the stages.**
 
@@ -81,7 +85,7 @@ implementation.
 | Implement agent dies, or fails before opening a PR | Retried in a fresh worktree, up to `max_retries` extra attempts |
 | Implement agent fails after opening a PR | Terminal — a new attempt would collide with the open PR |
 | Implement reports success without a PR number or worktree path | Blocked; the review stage is not started |
-| Review agent dies | Failed, carrying the PR number and worktree path; the PR is open and `/greenlight` can be re-run on it |
+| Review agent dies, or the call that starts it throws | Failed, carrying the PR number and worktree path; the PR is open and `/greenlight` can be re-run on it |
 | Review reports blocked or failed | Passed through as the PR's result |
 | Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure |
 | The Agent fallback gets a review result with no PR number | The hand-off's number is kept — the review result never overrides it |
