@@ -159,15 +159,16 @@ re-implement it. Follow Steps 5–8 below in order.
 [Working Directory] The PR's worktree already exists at the absolute path
 `{WORKTREE_PATH}`, on branch `{BRANCH}`. Your shell does NOT start there and
 resets between commands, so:
-- Start every shell command with `cd {WORKTREE_PATH} && …`, and give every file
-  tool an absolute path under it.
+- Start every shell command with `cd "{WORKTREE_PATH}" && …` (quoted — the path
+  may contain spaces), and give every file tool an absolute path under it. The
+  one path outside it you may touch is the spec below, read-only.
 - Do not create, rename, remove, or switch a worktree or branch.
 - First verify all four: `git rev-parse --show-toplevel` is exactly that path,
   `git branch --show-current` is `{BRANCH}`, `git status --porcelain` is empty,
   and `gh pr view {PR_NUMBER} --json state,headRefName` reports `OPEN` and
   `{BRANCH}`. A mismatch is a blocked result.
 - When a skill tells you to run something in "the current directory", or not to
-  `cd`, it means this worktree: the `cd {WORKTREE_PATH} &&` prefix is how you
+  `cd`, it means this worktree: the `cd "{WORKTREE_PATH}" &&` prefix is how you
   stay in it.
 - Give every subagent you dispatch the same absolute path and the same rule.
 
@@ -205,7 +206,10 @@ marked unresponsive since planning — degrades with a warning and never fails t
 
 Greenlight caps itself at its per-size max rounds (S 3 / M 5 / L 10); let it run to
 that cap rather than imposing a separate lower cap here, which would negate the size
-profile. If it stops with unresolved issues still open, report and halt.
+profile. If it stops with unresolved issues still open, report and halt. When
+greenlight halted, copy the halt payload's path and its `reason_class` into
+`error` — the Orchestrator retries a `transient-dependency` halt and blocks on
+the others.
 
 ### 6. CI Check + Merge
 After the final push (greenlight may have pushed fix commits in Step 5),

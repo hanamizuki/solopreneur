@@ -396,16 +396,13 @@ the explicit worktree passes validation.
      schema-validated output plus an `attempts` count (in-script retries and the
      hand-off between the two agents already handled).
 
-   **Workflow tool unavailable** (fallback): two Agent calls in sequence, as in
-   `references/orchestrator.md` Step 2b:
-   - implement — `subagent_type` = `<subagent declared in Step 2>`, `isolation` =
-     `"worktree"`, `prompt` = the implement prompt
-   - then, on a `success` hand-off that carries a `github_number` and a
-     `worktree_path`: fill both into the review prompt and dispatch
-     `subagent_type` = `"general-purpose"` with **no** `isolation`
+   **Workflow tool unavailable** (fallback): two Agent calls in sequence. Follow
+   `references/orchestrator.md` Step 2b items 1–3 for this one PR — the implement
+   agent, the hand-off rules (an incomplete `success` is `blocked`; the PR
+   number always stays the hand-off's), then the review agent — skipping only
+   its `state.json` writes, since run-now keeps no state.
 6. Get the result JSON: `results[0]` from the workflow (Workflow branch), or the
-   review agent's Result JSON — the implement hand-off when review never ran
-   (Agent branch).
+   final result Step 2b arrives at (Agent branch).
 7. Print a completion report inline (see "Completion Report" below).
 
 The full lifecycle still runs, split across the two agents defined in

@@ -77,8 +77,10 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
      { agentType: 'general-purpose', schema: RESULT_SCHEMA, … })`. It runs
      `/greenlight`, the CI gate and `/merge-pr` inside the implement stage's
      worktree. **No `isolation`** — a second worktree could not check out the
-     PR's branch. It is never retried: the PR is open, and re-running
-     `/greenlight` on it by hand resumes where a dead agent stopped.
+     PR's branch. The script never retries it: the PR is open, and
+     re-running `/greenlight` on it resumes where a dead agent stopped. (The
+     orchestrator does re-dispatch it after a transient reviewer outage —
+     `orchestrator.md` Step 3.)
 4. **Return** `{ results: [{ pr_id, status, github_number, worktree_path,
    review_summary, error, attempts }] }`. `github_number` and `worktree_path`
    always come from the implement stage; `status` is the review stage's when it

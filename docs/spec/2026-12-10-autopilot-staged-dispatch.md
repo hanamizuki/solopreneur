@@ -10,8 +10,9 @@ Autopilot used to hand one agent a PR's whole lifecycle: plan, implement, open
 the PR, run `/greenlight`, wait for CI, merge. The review loop therefore started
 inside whatever context the implementation had built up.
 
-A loop's cost is close to `calls × context size × 0.1` (every model call re-reads
-the whole context; see `2026-12-10-loop-token-economy.md` for the cost model).
+A loop's cost is close to `calls × context size × 0.1`: every model call re-reads
+the whole context, and a cache read is priced at a tenth of fresh input (cache
+write ×1.25, output ×5).
 Measured over thirteen autopilot PR agents and six main-session runs from
 production transcripts (2026-11-10 to 2026-11-30):
 
@@ -82,11 +83,15 @@ implementation.
 | Implement reports success without a PR number or worktree path | Blocked; the review stage is not started |
 | Review agent dies | Failed, carrying the PR number and worktree path; the PR is open and `/greenlight` can be re-run on it |
 | Review reports blocked or failed | Passed through as the PR's result |
+| Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure |
+| The Agent fallback gets a review result with no PR number | The hand-off's number is kept — the review result never overrides it |
 | A PR's review prompt is missing | The wave refuses to launch, before any agent runs |
 
-The review stage is never retried automatically. The Agent fallback follows the
-same rule as the wave script: once a PR exists, its failure is final for the run
-and is never re-queued to `pending`.
+A review agent that dies or reports a failure is not retried; only the transient
+halt above is, and by the orchestrator rather than the wave script. The Agent
+fallback follows the same rules as the wave script: an incomplete hand-off is
+blocked, and once a PR exists its failure is final for the run — never re-queued
+to `pending`.
 
 The implement stage's PR number is authoritative. A number reported by the
 review agent is ignored.

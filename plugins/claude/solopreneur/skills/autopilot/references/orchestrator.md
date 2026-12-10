@@ -155,17 +155,23 @@ For each executable PR, run its two stages as two Agent calls:
 1. **Implement** — dispatch Agent with the implement prompt (subagent_type from
    plan, **use `isolation: "worktree"`** for isolation). Update state.json: PR
    status → `implementing`.
-2. **Hand-off** — when the implement agent reports, read its hand-off JSON:
-   - `status: "success"` with a `github_number` and a `worktree_path` → record
-     both in state.json (`number`, `worktree`; status stays `implementing`),
-     fill them into the review prompt's `{PR_NUMBER}` and `{WORKTREE_PATH}`,
-     and go to 3.
-   - anything else → the hand-off is this PR's final result (its
+2. **Hand-off** — when the implement agent reports, read its hand-off JSON and
+   record whatever `github_number` and `worktree_path` it carries in state.json
+   (`number`, `worktree`; status stays `implementing`):
+   - `status: "success"` with **both** values → fill them into the review
+     prompt's `{PR_NUMBER}` and `{WORKTREE_PATH}`, and go to 3.
+   - `status: "success"` missing either value → the hand-off broke its contract:
+     this PR's final result is `blocked` ("implement stage reported success
+     without a PR number and a worktree path"); skip 3. An implement `success`
+     is never a final success — it only says the PR is open.
+   - any other status → the hand-off is this PR's final result (its
      `review_summary` is null); skip 3.
 3. **Review** — dispatch Agent with the filled review prompt:
    `subagent_type: "general-purpose"`, **no `isolation`** (it works in the
    implement stage's worktree; a second worktree could not check out the PR's
-   branch). Its Result JSON is this PR's final result.
+   branch). Its Result JSON is this PR's final result — except `github_number`,
+   which stays the hand-off's: the implement stage opened the PR, and a review
+   result may report null or drift.
 
 Dispatch every PR's implement agent first; each review agent starts as soon as
 its own implement agent reports, without waiting for the rest of the wave.
@@ -181,6 +187,15 @@ end the turn between them — never poll or sleep.
 
 The wave was dispatched by either Step 2a (Workflow) or Step 2b (fallback
 Agent) — process results accordingly.
+
+**One exception, in both modes — a transient review halt.** When a PR's final
+result is a failure whose `error` carries `reason_class: transient-dependency`
+(greenlight stopped because its reviewers were down, and the review agent
+copies the halt's class and payload path into `error`), the PR is not blocked
+yet. Wait 60 seconds and dispatch its Review agent again — Step 2b item 3, with
+the same review prompt and the PR's recorded `number` and `worktree` — at most
+2 times; the new result replaces the old one. Every other halt class, and a
+third transient halt, is handled as a plain failure below.
 
 #### Workflow mode (dispatched via Step 2a)
 
@@ -264,7 +279,7 @@ hand-off when the review stage never ran):
 | Test failure (within subagent) | subagent self-fixes up to 3 times |
 | Test failure (after retries) | blocked |
 | PR creation failure | retry once |
-| Review loop halt (greenlight returns a halt) | No separate round cap here — defer to greenlight's own per-size round bound (S 3 / M 5 / L 10). Read the halt payload's `reason_class` (greenlight references the `halts/` path in its report): `transient-dependency` → wait-and-retry (same path as "GitHub API unavailable" below), re-dispatching only the PR's review agent — its PR and worktree already exist; `invariant-violation` / `authority-boundary` → blocked. See greenlight's [Escalation taxonomy](../../greenlight/SKILL.md#escalation-taxonomy-halt--flag--note). |
+| Review loop halt (greenlight returns a halt) | No separate round cap here — defer to greenlight's own per-size round bound (S 3 / M 5 / L 10). Read the halt payload's `reason_class` (greenlight references the `halts/` path in its report): `transient-dependency` → wait and re-dispatch the PR's review agent only, as Step 3's exception prescribes — its PR and worktree already exist; `invariant-violation` / `authority-boundary` → blocked. See greenlight's [Escalation taxonomy](../../greenlight/SKILL.md#escalation-taxonomy-halt--flag--note). |
 | CI failure | read CI log, dispatch fix subagent |
 | Merge conflict | auto rebase + force push |
 | GitHub API unavailable | wait 60s and retry, blocked after 2 attempts |
