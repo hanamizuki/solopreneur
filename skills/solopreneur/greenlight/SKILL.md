@@ -587,6 +587,39 @@ vocabulary; no bot login is hardcoded here.
 `SIZE_MAX_ROUNDS` (**3 / 5 / 10** for **S / M / L**) is the Phase 3 loop bound in
 **both** PR mode and Post-commit mode.
 
+## Waiting
+
+Every model turn re-reads the whole context, so a wait costs **one turn per
+wake-up** — however long it lasts. Poll inside the shell; never spend a model
+turn per check. Every wait is this one loop:
+
+```bash
+END=$(( $(date +%s) + <seconds> ))
+until <condition> || [ "$(date +%s)" -ge "$END" ]; do sleep 20; done
+```
+
+How to run it depends on who you are:
+
+| You are | Run the loop as |
+|---|---|
+| **The main session** — a user or a schedule started this run | ONE background Bash command (`run_in_background: true`), with the window's whole budget as `<seconds>`. Then end your turn — the harness re-invokes you when it exits. A subagent you dispatched needs no command at all: its report re-invokes you. |
+| **A dispatched subagent** — another agent or a workflow started you, and your final message is your result | ONE foreground Bash call per cycle, with `<seconds>` = 150 and the Bash `timeout` set to `170000`. Re-issue it while the window is still open. When you are waiting for a subagent you dispatched, there is nothing for a shell to test — its report arrives as a notification after your next tool call — so drop `<condition>` and use the same call as a 150-second keep-alive. Never end your turn to wait: your final message is delivered to your dispatcher as your result. |
+
+- `<condition>` is the real check — the gate's reply, a CLI's exit marker, a log's
+  last line — so the call returns the moment the wait is over.
+- The 150-second cap is deliberate. Claude Code moves a foreground command to
+  the background once it has run for 180 seconds, which leaves you holding a
+  second wait for the same thing; 150 leaves room for the loop's last sleep. It
+  also keeps a subagent well inside its five-minute prompt cache: one longer
+  silence re-writes the whole context, which costs more than a dozen wake-ups.
+  The main session's cache lasts an hour, and a background command has no such
+  limit.
+- A long bare `sleep` as its own command (`sleep 30; …`) is rejected by Claude
+  Code. A `sleep` inside the loop is fine, and so is a foreground loop for a wait
+  known to be short (the 60-second 👀 ladder).
+- On Codex the same shell loop applies; `run_in_background` and `timeout` are
+  Claude Code parameters.
+
 ## Pre-flight Checks
 
 ### Step 1: Mode detection
@@ -1079,8 +1112,10 @@ Same as PR mode Phase 1, **including the `EFFECTIVE_SIZE` gate**
 and go straight to Phase 3; at **M** run only `/specialist-review` +
 `ponytail:ponytail-review`; at **L** run all 5. Dispatch the selected subagents in
 parallel, report-only — but the diff range is `RANGE_SPEC` instead of `main...HEAD`.
-Each subagent prompt must include the actual diff content (output of the diff
-command above), not the raw shell expression. Subagents are still report-only.
+Each subagent prompt must include the diff command from the
+[Range resolution](#range-resolution-recap) table **with the SHAs already
+substituted** — a resolved command, never the placeholder expression and never
+the pasted diff content (same reason as PR mode). Subagents are still report-only.
 
 After all subagents return, consolidate findings (merge + dedupe) → `PHASE1_FINDINGS`
 (at size S there are none — skip to Phase 3).
@@ -1449,11 +1484,11 @@ line — skipping the attempt does not skip the report.
 - All fail → notify user "Phase 1: all internal reviewers unavailable", skip Phase 1 + 2, proceed to Phase 3
 
 **Each subagent prompt must include:**
-- PR diff (via `git diff main...HEAD`)
+- The diff **command** — `git diff main...HEAD` — and the absolute path of the worktree to run it in. Pass the command, not its output: a reviewer reads the diff with its own tools either way, while a pasted diff is re-emitted in full, as output tokens, once per reviewer.
 - Explicit instruction: "report-only mode, do not modify any files"
 - Required format: each suggestion includes **file path, line number, issue description, specific fix suggestion (with proposed code)**
 
-Wait for all successful subagents to report, then proceed to Phase 2.
+Wait for all successful subagents to report — see [Waiting](#waiting) — then proceed to Phase 2.
 
 ---
 
@@ -2476,18 +2511,21 @@ TRIGGER_COMMENT_ID=$(echo "$COMMENT_URL" | sed 's/.*-//')  # macOS-compatible, e
 | `reaction` | The 👀 ladder below (verified for Codex bot: it reacts 👀 on receipt) |
 | `none` | Post once. Liveness is proven by response-vs-timeout instead — the approach the `gemini` row has always used |
 
-**The 👀 ladder** (`handshake: reaction` only). Wait 30 seconds after triggering
-and check for the reaction on that entry's own trigger comment:
+**The 👀 ladder** (`handshake: reaction` only). Give the reaction up to 60 seconds
+to appear on that entry's own trigger comment — one call, polling in the shell:
 
 ```bash
-sleep 30
-EYES_COUNT=$(gh api repos/{owner}/{repo}/issues/comments/{TRIGGER_COMMENT_ID}/reactions \
-  --jq '[.[] | select(.content == "eyes")] | length')
+END=$(( $(date +%s) + 60 ))
+while :; do
+  EYES_COUNT=$(gh api repos/{owner}/{repo}/issues/comments/{TRIGGER_COMMENT_ID}/reactions \
+    --jq '[.[] | select(.content == "eyes")] | length')
+  { [ "${EYES_COUNT:-0}" -gt 0 ] || [ "$(date +%s)" -ge "$END" ]; } && break
+  sleep 10
+done
 ```
 
 - **Has 👀 reaction** → trigger succeeded, proceed to Step 2
-- **No 👀 reaction** → wait another 30 seconds and recheck
-- **Still no 👀 on second check** → trigger failed, re-post the same `triggerText` (max 2 retries)
+- **No 👀 after the 60 seconds** → trigger failed, re-post the same `triggerText` (max 2 retries)
 - **2 retries still fail** → if this entry is the gate, follow Fallback Logic above
   (next gate candidate, or ask / halt); if it is a non-gate reviewer, note it and
   carry on — the round is not held open by a reviewer that was never gating it
@@ -2698,10 +2736,26 @@ is Step 2b's job:
 
 **Polling cadence — from `RESOLVED.gate.poll`, never a per-reviewer branch here:**
 
-`sleep $FIRST_WAIT`, then up to `$TRIES` checks `$INTERVAL` apart. The registry
-row supplies the numbers (Codex bot 60s × 20, Gemini 180s then 120s × 2, anything
-unverified 180s then 120s × 3), so adding a reviewer never means editing this
-step.
+The registry row supplies the gate's poll budget — `FIRST_WAIT + TRIES × INTERVAL`
+seconds from its trigger (Codex bot 60s + 20 × 60s, Gemini 180s + 2 × 120s, anything
+unverified 180s + 3 × 120s) — so adding a reviewer never means editing this step.
+
+**Poll inside the shell, per [Waiting](#waiting) — never one model turn per
+check.** The checks are API calls, not model turns, so run them every 30 seconds
+and stop as soon as a priority 1–3 row above matches:
+
+```bash
+# A dispatched subagent caps each call at 150 s and re-issues it until the
+# budget is spent. The main session runs ONE background call instead, with the
+# whole budget in place of 150.
+END=$(( $(date +%s) + 150 ))
+while :; do
+  # … checks [A] [B] [C] [D], exactly as written above …
+  # … `break` when a priority 1–3 row matches …
+  [ $(( $(date +%s) + 30 )) -gt "$END" ] && break
+  sleep 30
+done
+```
 
 **Deliberately not waiting for auto reviewers.** The window closes on the gate.
 An auto reviewer still mid-review is not waited for — every channel's ceiling
@@ -2958,5 +3012,5 @@ these conditions is met:
 - Between review rounds, **don't rush to fix** — use the `receiving-code-review` framework to evaluate each suggestion first
 - If the same issue is raised for two consecutive rounds, re-evaluate before deciding to push back
 - If fix volume is large (>20 lines), that is a decision-point **flag** (see [Escalation taxonomy](#escalation-taxonomy-halt--flag--note)): attended runs surface it inline and discuss with the user before implementing; unattended runs proceed and record it in the Flags section
-- Use `sleep` for polling, not busy-wait, to avoid resource waste
+- Every wait follows [Waiting](#waiting): poll inside one shell call, never one model turn per check
 - Reviewer switches stop to ask the user (when no config), or auto-switch per config order with notification

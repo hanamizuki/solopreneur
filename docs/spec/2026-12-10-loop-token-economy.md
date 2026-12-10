@@ -1,0 +1,105 @@
+# Loop Token Economy
+
+**Affected skills:** `greenlight` (waiting, reviewer prompts). The autopilot side —
+running review in a fresh agent — is specified separately in
+`2026-12-10-autopilot-staged-dispatch.md`.
+
+## Cost model
+
+A review loop is many small model calls, and every call re-reads the whole
+context. Weighted in input-token equivalents (input ×1, cache write ×1.25, cache
+read ×0.1, output ×5), the cost of a loop is close to
+
+    calls × context size × 0.1   +   output × 5
+
+so the two levers are **how many calls** a loop makes and **how large the
+context is** when it makes them. What a call does barely matters: a call that
+only sleeps costs the same cache read as one that reviews a file.
+
+The prompt cache does not live equally long everywhere. Measured from usage
+records on Claude Code 2.1.325–2.1.328:
+
+| Where | Cache lifetime | Consequence |
+|---|---|---|
+| Main session | 1 hour | A wait of any practical length stays cached |
+| Subagent | 5 minutes | One silence longer than that re-writes the whole context at ×1.25 |
+
+## Measurements
+
+Nineteen `/greenlight` runs from production transcripts (2026-11-10 to
+2026-11-30), cut at the Skill call that starts the loop:
+
+| Quantity | Value |
+|---|---|
+| `SKILL.md` load | ~69k tokens, identical in every run |
+| Context already present when the loop starts | median 396k tokens (100k–634k) |
+| Model calls inside the loop | median 86 |
+| Share of the whole run's weighted cost | median 49% |
+| Calls that do nothing but wait (six runs inspected) | 1%–71% of the loop's cost |
+| One 17.8-minute silent wait in a subagent | 635k tokens re-written in a single call |
+| Diff pasted into two reviewer prompts (34 KB each) | ~35k output tokens |
+
+The waiting share is a subagent problem. Main-session runs sat at 1–2%, because
+the harness re-invokes a main session when a background task exits. Dispatched
+subagents improvised instead — the worst run issued `sleep 20` eighty-eight
+times against a 590k-token context.
+
+## Rules
+
+### Waiting
+
+One wake-up per wait, with the polling done inside the shell.
+
+- **Main session:** one background command that exits on the condition or at
+  the window's deadline, then end the turn. The harness re-invokes the session.
+- **Dispatched subagent:** one foreground call per cycle that exits on the
+  condition or after 150 seconds, re-issued while the window is open. Waiting
+  for a nested subagent uses the same call as a keep-alive, because a
+  subagent's report is a notification and gives a shell nothing to test.
+
+Why these shapes, each verified on the current harness:
+
+- A long bare `sleep` as its own command is rejected (`sleep 30; …` is blocked,
+  in the main session and in subagents alike). A `sleep` inside a loop is not.
+- A subagent that ends its turn while its own background work is running is
+  resumed when that work finishes — but its dispatcher first receives the
+  parked message as an interim result. A dispatcher that expects a final answer
+  can mistake it for one, so subagents block in the foreground instead.
+- A foreground command that has run for 180 seconds is moved to the background
+  by the harness, which leaves the caller holding a second wait. A 150-second
+  cycle stays under that with room for the loop's last sleep.
+- The same cycle keeps a subagent inside its five-minute cache lifetime. With a
+  context of size C, a wake-up costs 0.1 C and a cold re-write 1.25 C, so
+  staying warm is cheaper for any wait shorter than about 30 minutes.
+
+### Reviewer prompts carry the diff command
+
+Internal reviewers are given the command that produces the diff (with SHAs
+already resolved in post-commit mode) and the worktree to run it in, never the
+diff text. A reviewer reads the diff with its own tools either way; pasted
+content is additionally re-emitted by the dispatcher, as output tokens, once
+per reviewer.
+
+## Verification
+
+Wording check for the waiting rule: dispatched subagents (`sonnet`, plus two
+runs on the session model) each waited for a simulated gate response and were
+scored from their transcripts.
+
+| Text under test | Wait | Runs | Behaviour |
+|---|---|---|---|
+| Previous text | ~3 min | 3 | Three different shapes: one ended its turn mid-wait, so its dispatcher received an interim result; two blocked with a 600-second timeout |
+| Rule with a 270-second cycle | ~3 min | 5 | All five: one foreground call, no early end of turn |
+| Rule with a 270-second cycle | 6–8 min | 4 | The harness moved every first call to the background at 180 seconds, and each run then spent a second call waiting on it — the reason the cycle sits below 180 |
+| Rule with a cycle below 180 seconds | ~5 min | 3 | All three: one foreground call per cycle, re-issued in the same shape; none moved to the background, none ended its turn early |
+
+The last row ran with a 170-second cycle. The shipped value is 150, so that the
+loop's final sleep cannot carry a call past 180 seconds.
+
+## Not covered here
+
+- `SKILL.md` size (~69k tokens per load) — progressive disclosure by mode and
+  moving shell blocks into `scripts/` are follow-ups.
+- How many internal reviewers each size runs. Reviewer and fixer subagents were
+  33–48% of a whole autopilot session's cost in the two sessions measured, but
+  trimming them is a review-quality decision, not a mechanical saving.
