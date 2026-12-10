@@ -172,6 +172,11 @@ For each executable PR, run its two stages as two Agent calls:
    branch). Its Result JSON is this PR's final result — except `github_number`,
    which stays the hand-off's: the implement stage opened the PR, and a review
    result may report null or drift.
+   A review agent that dies, is refused, or returns no Result JSON still ends
+   this PR: its final result is `failed`, with the hand-off's `github_number`
+   and `worktree_path` and an `error` saying what happened and that the PR is
+   open and can be finished with `/greenlight` and `/merge-pr` — the row the
+   wave script reports.
 
 Dispatch every PR's implement agent first; each review agent starts as soon as
 its own implement agent reports, without waiting for the rest of the wave.
@@ -192,15 +197,16 @@ Agent) — process results accordingly.
 result is a failure whose `error` carries `reason_class: transient-dependency`
 (greenlight stopped because its reviewers were down, and the review agent
 copies the halt's class and payload path into `error`), the PR is not blocked
-yet. Apply every other PR's result to state.json first, and record this PR's
-`number` and `worktree`. Then wait 60 seconds — start `sleep 60` as a
-background shell command and end the turn; its completion re-invokes this
-session the way an agent's does — and dispatch this PR's Review agent again:
-Step 2b item 3, with the same review prompt and the PR's recorded `number`
-and `worktree`, at most 2 times. Only `status`,
-`review_summary` and `error` are taken from the new result; the PR number,
-the worktree path and `attempts` stay as first reported. Every other halt
-class, and a third transient halt, is handled as a plain failure below.
+yet. Set every such PR aside first — a wave can hold more than one — and record
+its `number` and `worktree`; apply the results of the wave's other PRs to
+state.json as below. Then wait 60 seconds — start `sleep 60` as a background
+shell command and end the turn; its completion re-invokes this session the
+way an agent's does — and dispatch each halted PR's Review agent again:
+Step 2b item 3, with the same review prompt and that PR's recorded `number`
+and `worktree`, at most 2 times per PR. Only `status`, `review_summary` and
+`error` are taken from the new result; the PR number, the worktree path and
+`attempts` stay as first reported. Every other halt class, and a third
+transient halt, is handled as a plain failure below.
 
 #### Workflow mode (dispatched via Step 2a)
 

@@ -182,9 +182,10 @@ resets between commands, so:
 - Every agent you dispatch — the reviewers and fix subagents `/greenlight` has
   you dispatch included — starts where you did, not in this worktree, and the
   skills' own dispatch prompts do not say otherwise. Open each of their prompts
-  with this absolute path, the same `cd` rule and the payload rule above, and
-  have it confirm `git branch --show-current` prints `{BRANCH}` before any
-  commit or push.
+  with this absolute path, the same `cd` rule and the payload rule above; have
+  it confirm `git branch --show-current` prints `{BRANCH}` before any commit or
+  push, and have it hand the same lines to every agent it dispatches in turn
+  (`/specialist-review`'s per-stack reviewers, for one).
 
 This is an autopilot run; its run directory is `{PLAN_DIR}`. The PR's spec is at
 `{SPEC_PATH}`. Read it once, before Step 5: it is the contract a review finding
@@ -229,7 +230,7 @@ capture the exact commit CI must pass for — the pushed head SHA:
 
     PUSHED_SHA=$(git rev-parse HEAD)
 
-Wait for CI pinned to that SHA, for at most 10 minutes. No result is trusted
+Wait for CI pinned to that SHA, for about 10 minutes. No result is trusted
 until it reflects `PUSHED_SHA` — a just-pushed commit whose CI has not
 registered yet must never inherit an earlier commit's green.
 
@@ -241,9 +242,11 @@ at most 4 calls per pushed SHA (the 10 minutes).
 (Every model turn re-reads your whole context, and Claude Code moves a
 foreground command to the background once it has run for 180 seconds.)
 
-    END=$(( $(date +%s) + 120 ))   # tested only after a sleep, so the call ends by about 150 s
-    until <outcome decided: head caught up, checks reported, none still pending> \
-          || [ "$(date +%s)" -ge "$END" ]; do sleep 30; done
+    END=$(( $(date +%s) + 150 ))
+    until <outcome decided: head caught up, checks reported, none still pending>; do
+      LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
+      sleep $(( LEFT < 30 ? LEFT : 30 ))
+    done
 
 - Confirm the PR head has caught up first:
   `gh pr view {PR_NUMBER} --json headRefOid --jq '.headRefOid'` must equal
