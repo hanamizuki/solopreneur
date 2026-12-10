@@ -122,7 +122,7 @@ prs:
 | Status | Description |
 |--------|-------------|
 | `pending` | Not yet started |
-| `implementing` | Subagent is working on implementation |
+| `implementing` | The PR's agents are working: implement, then review and merge |
 | `review` | PR created, under review |
 | `merged` | Successfully merged |
 | `blocked` | Failed and retries exhausted |
@@ -134,7 +134,7 @@ prs:
 |-------|-------------|
 | `number` | GitHub PR number (filled after creation) |
 | `status` | Current status |
-| `worktree` | Worktree path (has value during implementation, null after cleanup) |
+| `worktree` | Absolute path of the PR's worktree, from the implement stage's hand-off. Null until it reports; kept after the PR merges or blocks |
 | `error` | Failure reason (null on success) |
 | `retry_count` | Number of retries so far (max 2) |
 | `review_summary` | Review result summary (filled after merge) |

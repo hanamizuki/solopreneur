@@ -78,7 +78,7 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
      `/greenlight`, the CI gate and `/merge-pr` inside the implement stage's
      worktree. **No `isolation`** — a second worktree could not check out the
      PR's branch. The script never retries it: the PR is open, and
-     re-running `/greenlight` on it resumes where a dead agent stopped. (The
+     `/greenlight` can simply be run on it again. (The
      orchestrator does re-dispatch it after a transient reviewer outage —
      `orchestrator.md` Step 3.) A review agent that dies and an `agent()` call
      that throws are reported alike: `failed`, keeping the PR number and the
@@ -113,7 +113,7 @@ The orchestrator consumes each element of `results` and writes state.json
 | Workflow result field | Maps to state.json | Notes |
 |-----------------------|--------------------|-------|
 | `status == "success"` | PR status → `merged` | Merged path (the review agent ran `/merge-pr`). |
-| `status != "success"` | PR status → `blocked` | **Final** for the wave — in-script retries already happened; do NOT re-queue to `pending`. |
+| `status != "success"` | PR status → `blocked` | **Final** for the wave — in-script retries already happened; do NOT re-queue to `pending`. One exception: a `transient-dependency` review halt, which the orchestrator re-dispatches first (`orchestrator.md` Step 3). |
 | `github_number` | `number` | May be non-null even for a blocked PR (it was opened, then stuck). |
 | `worktree_path` | `worktree` | Where the PR's worktree is; null when no implement attempt reported one. A blocked PR that has one can be finished there by hand. |
 | `review_summary` | `review_summary` | Object or null. |

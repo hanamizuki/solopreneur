@@ -123,7 +123,7 @@ test('an implement stage that never returns is reported failed without a review'
 test('success without a PR number or a worktree path is blocked before review', async () => {
   for (const broken of [{ github_number: null }, { worktree_path: null }, { worktree_path: '' }]) {
     const { calls, agent } = runtime([{ ...implemented, ...broken }]);
-    const out = await script({ prs: [pr()], max_retries: 0 }, agent, parallel);
+    const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
 
     assert.equal(calls.length, 1, JSON.stringify(broken));
     assert.equal(out.results[0].status, 'blocked', JSON.stringify(broken));
@@ -150,6 +150,29 @@ test('a review agent() call that throws keeps the PR number as well', async () =
   assert.equal(out.results[0].github_number, 7);
   assert.equal(out.results[0].worktree_path, '/wt/pr1');
   assert.match(out.results[0].error, /token budget spent/);
+});
+
+test('a review that stops is passed through with its error, so a transient halt reaches the orchestrator', async () => {
+  const halted = {
+    pr_id: 'pr1', status: 'blocked', github_number: 7, review_summary: null,
+    error: 'greenlight halt; reason_class: transient-dependency; payload: docs/loops/x/halts/h.md',
+  };
+  const { agent } = runtime([implemented, halted]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.deepEqual(out.results[0], {
+    pr_id: 'pr1', status: 'blocked', github_number: 7, worktree_path: '/wt/pr1',
+    review_summary: null, error: halted.error, attempts: 1,
+  });
+});
+
+test('an implement agent() that throws still yields a full failed row', async () => {
+  const { agent } = runtime([new Error('token budget spent')]);
+  const out = await script({ prs: [pr()], max_retries: 2 }, agent, parallel);
+
+  assert.deepEqual(Object.keys(out.results[0]).sort(),
+    ['attempts', 'error', 'github_number', 'pr_id', 'review_summary', 'status', 'worktree_path']);
+  assert.equal(out.results[0].status, 'failed');
 });
 
 test('the PR number comes from the implement stage, not from the review agent', async () => {
@@ -188,8 +211,7 @@ test('the result schema the script enforces is the one the template shows the ag
   const { calls, agent } = runtime([implemented, merged]);
   await script({ prs: [pr()], max_retries: 0 }, agent, parallel);
 
-  const start = template.indexOf('{', template.indexOf('validated against RESULT_SCHEMA'));
-  const end = template.indexOf('\n\nHow you emit', start);
-  assert.ok(start > 0 && end > start, 'RESULT_SCHEMA block not found in the template');
-  assert.deepEqual(calls[1].opts.schema, JSON.parse(template.slice(start, end)));
+  const block = template.match(/validated against RESULT_SCHEMA[^{]*(\{[\s\S]*?)\n\nHow you emit/);
+  assert.ok(block, 'RESULT_SCHEMA block not found in the template');
+  assert.deepEqual(calls[1].opts.schema, JSON.parse(block[1]));
 });

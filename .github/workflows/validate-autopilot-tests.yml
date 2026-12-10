@@ -32,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         # Same pair as validate-greenlight-tests.yml: '20' is the floor the
-        # sibling suites pin, '24' the current Active LTS. The test runs the wave
+        # sibling suites pin, '24' the newer line they run. The test runs the wave
         # script itself, so a syntax the floor cannot parse fails here.
         node: ['20', '24']
     steps:

@@ -1,8 +1,10 @@
 # Autopilot Staged Dispatch
 
 **Affected skills:** `autopilot` — `references/pr-subagent-template.md`,
-`references/wave-workflow.md`, `references/orchestrator.md`, and Step 5 of
-`SKILL.md`. Codex V1 behaviour is unchanged.
+`references/wave-workflow.md`, `references/orchestrator.md`, two rows of
+`references/schemas.md`, and Step 5 of `SKILL.md`. Codex V1 keeps its single
+child; it follows the same `Review Suffix`, so that block's halt report and CI
+wait apply there too.
 
 ## Problem
 
@@ -49,12 +51,20 @@ This relies on Claude Code keeping a subagent worktree that contains new commits
 (it removes only a clean, commit-less one). On entry the review agent checks
 that the worktree is the right one and clean. Untracked files under
 `docs/loops/` do not count: a halted review leaves its payload there, and the
-retry has to get past it.
+retry has to get past it. The payload stays untracked — never committed — and
+the review agent does not count it when `/greenlight` runs its own clean-tree
+check either.
 
 **Spec.** The review prompt carries the absolute path of the spec file in the
 orchestrator's checkout rather than its content. The review agent reads it once
 before it starts: findings are judged against it, and it bounds what a fix may
 touch.
+
+**CI wait.** The review agent waits for CI inside the shell instead of spending
+one model turn per check, because every turn re-reads the whole context. One
+shell call reads the PR's checks every 30 seconds and returns once the outcome
+is decided, or after about 150 seconds; at most 4 such calls are made per
+pushed commit.
 
 **Who sequences the stages.**
 
@@ -87,7 +97,7 @@ implementation.
 | Implement reports success without a PR number or worktree path | Blocked; the review stage is not started |
 | Review agent dies, or the call that starts it throws | Failed, carrying the PR number and worktree path; the PR is open and `/greenlight` can be re-run on it |
 | Review reports blocked or failed | Passed through as the PR's result |
-| Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure |
+| Review stops on a `transient-dependency` halt (reviewers down) | The orchestrator waits and re-dispatches the review agent, at most twice, before treating it as a failure — in scheduled and run-now runs alike |
 | The Agent fallback gets a review result with no PR number | The hand-off's number is kept — the review result never overrides it |
 | A PR's review prompt is missing | The wave refuses to launch, before any agent runs |
 
@@ -102,9 +112,13 @@ review agent is ignored.
 
 ## Codex V1
 
-Unchanged. The parent still creates the worktree and spawns exactly one child,
-whose prompt is the implement steps followed by the review steps. The hand-off
-block and the review prefix belong to the two-agent dispatch and are left out.
+The orchestration is unchanged. The parent still creates the worktree and
+spawns exactly one child, whose prompt is the implement steps followed by the
+review steps. The hand-off block and the review prefix belong to the two-agent
+dispatch and are left out. The review steps are the `Review Suffix` shared with
+Claude Code, so two parts of this design reach the Codex child too: a
+greenlight halt's `reason_class` and payload path go into `error`, and the CI
+wait is polled inside the shell.
 
 ## Verification
 
@@ -125,3 +139,9 @@ block and the review prefix belong to the two-agent dispatch and are left out.
   `state.json`.
 - Shipping the wave script as a file and launching it by path, so the
   orchestrator neither reads nor re-emits it.
+- Making the transient-halt retry cheaper or wider. It is a plain re-run:
+  `/greenlight` starts from the top, internal review included. A reviewer bot
+  the halted run marked unresponsive stays out — an unattended run never
+  re-triggers a marked reviewer — so the retry recovers only a failure that
+  left no mark, such as a quota window that reopens or a local CLI gate that
+  failed.

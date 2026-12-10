@@ -351,8 +351,8 @@ the explicit worktree passes validation.
    - `{SPEC_PATH}` = the absolute path of that spec file in this checkout (review
      prompt only)
    - `{SIZE}`      = the PR's `size` (`s`/`m`/`l`) when the descriptor set one — Step 5
-     of the suffix passes it to `/greenlight` as `size={SIZE}`. When unset, drop the
-     `size={SIZE}` clause so no token is passed (greenlight then auto-classifies).
+     of the Review Suffix passes it to `/greenlight` as `size={SIZE}`. When unset, drop
+     the `size={SIZE}` clause so no token is passed (greenlight then auto-classifies).
    - `{SELECT}`    = the PR's `select` — the planned reviewer selection as a
      comma-separated recipe list. Step 5 passes it as `select={SELECT}`. When the
      descriptor set none, drop the `select={SELECT}` clause entirely.
@@ -392,9 +392,9 @@ the explicit worktree passes validation.
      its syntax check — fall back to the Agent path. Otherwise wait for the
      matching `task_notification` completion event and read the workflow result
      from its `output_file`.
-   - `results[0]` from that payload is this PR's result: the review agent's
-     schema-validated output plus an `attempts` count (in-script retries and the
-     hand-off between the two agents already handled).
+   - `results[0]` from that payload is this PR's result row (fields:
+     `references/wave-workflow.md`, "Result mapping") — in-script retries and
+     the hand-off between the two agents are already handled.
 
    **Workflow tool unavailable** (fallback): two Agent calls in sequence. Follow
    `references/orchestrator.md` Step 2b items 1–3 for this one PR — the implement
@@ -402,7 +402,11 @@ the explicit worktree passes validation.
    number always stays the hand-off's), then the review agent — skipping only
    its `state.json` writes, since run-now keeps no state.
 6. Get the result JSON: `results[0]` from the workflow (Workflow branch), or the
-   final result Step 2b arrives at (Agent branch).
+   final result Step 2b arrives at (Agent branch). In either branch, apply
+   `references/orchestrator.md` Step 3's transient-review-halt exception before
+   reporting — re-dispatch the review agent, at most twice — taking the PR
+   number and worktree path from the result row (Workflow branch) or the
+   hand-off (Agent branch), since run-now keeps no `state.json`.
 7. Print a completion report inline (see "Completion Report" below).
 
 The full lifecycle still runs, split across the two agents defined in
@@ -656,9 +660,12 @@ On block:
 
 ```text
 ❌ blocked: feat(scope): <summary>
-   reason: <error from subagent>
+   reason: <error from the result>
+   pr: #<github_number>                        (only when the result carries a number)
+   worktree: <worktree_path>                   (only when one was reported)
    spec: docs/loops/<YYYY-MM-DD>_<short-name>/pr1-<short>.md
-   recovery: fix manually and resume, or re-run /autopilot
+   recovery: an open PR is finished in that worktree (/greenlight, then /merge-pr);
+             re-run /autopilot only when no PR was opened
 ```
 
 ## Important Notes

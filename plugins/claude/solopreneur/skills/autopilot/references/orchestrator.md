@@ -125,9 +125,9 @@ task-completion event.
 The script runs the file-overlap check and dispatches every PR via `parallel()`:
 the implement agent with a per-PR retry loop (up to `max_retries` extra
 attempts), then the review agent with the hand-off filled into its prompt. It
-enforces a schema on each agent's output. The orchestrator does not manually
-wait on, hand off between, or re-dispatch individual PRs — it only awaits the
-one wave-completion event.
+enforces a schema on each agent's output. While the wave runs, the orchestrator
+does not manually wait on, hand off between, or re-dispatch individual PRs — it
+only awaits the one wave-completion event.
 
 > **Unattended approval:** launching a workflow may prompt for per-run approval.
 > Because the orchestrator runs unattended via CronCreate, either the scheduled
@@ -181,7 +181,7 @@ its own implement agent reports, without waiting for the rest of the wave.
 to the correct branch name (see pr-subagent-template.md).
 
 **Wait for all agents to complete.** Each completion re-invokes this session, so
-end the turn between them — never poll or sleep.
+end the turn between them — never poll, and never sleep in the foreground.
 
 **Step 3: Process results**
 
@@ -192,10 +192,15 @@ Agent) — process results accordingly.
 result is a failure whose `error` carries `reason_class: transient-dependency`
 (greenlight stopped because its reviewers were down, and the review agent
 copies the halt's class and payload path into `error`), the PR is not blocked
-yet. Wait 60 seconds and dispatch its Review agent again — Step 2b item 3, with
-the same review prompt and the PR's recorded `number` and `worktree` — at most
-2 times; the new result replaces the old one. Every other halt class, and a
-third transient halt, is handled as a plain failure below.
+yet. Apply every other PR's result to state.json first, and record this PR's
+`number` and `worktree`. Then wait 60 seconds — start `sleep 60` as a
+background shell command and end the turn; its completion re-invokes this
+session the way an agent's does — and dispatch this PR's Review agent again:
+Step 2b item 3, with the same review prompt and the PR's recorded `number`
+and `worktree`, at most 2 times. Only `status`,
+`review_summary` and `error` are taken from the new result; the PR number,
+the worktree path and `attempts` stay as first reported. Every other halt
+class, and a third transient halt, is handled as a plain failure below.
 
 #### Workflow mode (dispatched via Step 2a)
 
@@ -211,7 +216,8 @@ Consume the `results` array returned by the Workflow call. For each
   counts as unavailable in the completion report — do not fabricate counts, and
   do not mislabel a genuine merge as blocked.
 - **any other `status`** (`failed` / `blocked`, or a null-synthesized failure)
-  → this is FINAL for the wave — the script already retried up to `max_retries`.
+  → this is FINAL for the wave — the script already spent its implement
+  retries, and it never retries a review.
   Update state.json: status → `blocked`, `retry_count` → `max(attempts - 1, 0)`,
   fill in `error`, and fill in `number` from `github_number` (non-null when the
   PR was opened before it got stuck — don't drop it). Do NOT re-queue to
@@ -232,12 +238,14 @@ hand-off when the review stage never ran):
   - `git pull origin main --ff-only` (absorb the just-merged changes)
 
 - **Reports failure**:
-  - A PR was opened (`github_number` is non-null — every review-stage failure,
-    and an implement failure after `gh pr create`) → update state.json: status →
-    `blocked`, fill in `error` and `number`. Never re-queue it: a fresh
-    implement attempt would collide with the open PR.
-  - No PR was opened and `retry_count < 2` → update state.json: status → `pending`, retry_count += 1, return to Step 1
-  - No PR was opened and `retry_count >= 2` → update state.json: status → `blocked`, fill in `error`
+  - The implement stage ended without opening a PR — it died, or its hand-off
+    is `failed`/`blocked` with a null `github_number` — and `retry_count < 2` →
+    update state.json: status → `pending`, retry_count += 1, return to Step 1
+  - Anything else (a review-stage failure, an implement failure after
+    `gh pr create`, an incomplete `success` hand-off, or retries exhausted) →
+    update state.json: status → `blocked`, fill in `error`, and `number` when
+    there is one. Never re-queue a PR that may be open: a fresh implement
+    attempt would collide with it.
   - Blocked PRs won't be retried, but PRs that don't depend on them can continue
 
 **Return to Step 1.**
@@ -279,7 +287,7 @@ hand-off when the review stage never ran):
 | Test failure (within subagent) | subagent self-fixes up to 3 times |
 | Test failure (after retries) | blocked |
 | PR creation failure | retry once |
-| Review loop halt (greenlight returns a halt) | No separate round cap here — defer to greenlight's own per-size round bound (S 3 / M 5 / L 10). Read the halt payload's `reason_class` (greenlight references the `halts/` path in its report): `transient-dependency` → wait and re-dispatch the PR's review agent only, as Step 3's exception prescribes — its PR and worktree already exist; `invariant-violation` / `authority-boundary` → blocked. See greenlight's [Escalation taxonomy](../../greenlight/SKILL.md#escalation-taxonomy-halt--flag--note). |
+| Review loop halt (greenlight returns a halt) | No separate round cap here — defer to greenlight's own per-size round bound (S 3 / M 5 / L 10). Route by the `reason_class` the review agent put in `error` (the payload itself stays in the PR's worktree): `transient-dependency` → wait and re-dispatch the PR's review agent only, as Step 3's exception prescribes — its PR and worktree already exist; `invariant-violation` / `authority-boundary` → blocked. See greenlight's [Escalation taxonomy](../../greenlight/SKILL.md#escalation-taxonomy-halt--flag--note). |
 | CI failure | read CI log, dispatch fix subagent |
 | Merge conflict | auto rebase + force push |
 | GitHub API unavailable | wait 60s and retry, blocked after 2 attempts |

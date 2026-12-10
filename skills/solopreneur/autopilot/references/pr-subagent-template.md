@@ -161,27 +161,36 @@ re-implement it. Follow Steps 5–8 below in order.
 resets between commands, so:
 - Start every shell command with `cd "{WORKTREE_PATH}" && …` (quoted — the path
   may contain spaces), and give every file tool an absolute path under it. The
-  one path outside it you may touch is the spec below, read-only.
-- Do not create, rename, remove, or switch a worktree or branch.
+  one repository path outside it you may touch is the spec below, read-only; a
+  skill's own files, config and temp files are not covered by this rule.
+- Do not create, rename, remove, or switch a worktree or branch yourself. What
+  `/merge-pr` does on its own — deleting the merged branch, cleaning up other
+  already-merged worktrees — is expected; let it run.
 - First verify all four: `git rev-parse --show-toplevel` is exactly that path,
-  `git branch --show-current` is `{BRANCH}`, `git status --porcelain` shows
-  nothing but untracked (`??`) entries under `docs/loops/` (a halt payload an
-  earlier review attempt left there is expected), and
+  `git branch --show-current` is `{BRANCH}`,
+  `git status --porcelain --untracked-files=all` lists nothing but untracked
+  (`??`) files under `docs/loops/` (a halt payload an earlier review attempt
+  left there is expected), and
   `gh pr view {PR_NUMBER} --json state,headRefName` reports `OPEN` and
   `{BRANCH}`. A mismatch is a blocked result.
+- Such a payload is not uncommitted work: leave it untracked — never stage,
+  commit, stash or delete it — and do not count it when a skill checks that the
+  working tree is clean (`/greenlight`'s pre-flight does).
 - When a skill tells you to run something in "the current directory", or not to
   `cd`, it means this worktree: the `cd "{WORKTREE_PATH}" &&` prefix is how you
   stay in it.
-- Give every subagent you dispatch the same absolute path and the same rule.
+- Every agent you dispatch — the reviewers and fix subagents `/greenlight` has
+  you dispatch included — starts where you did, not in this worktree, and the
+  skills' own dispatch prompts do not say otherwise. Open each of their prompts
+  with this absolute path, the same `cd` rule and the payload rule above, and
+  have it confirm `git branch --show-current` prints `{BRANCH}` before any
+  commit or push.
 
 This is an autopilot run; its run directory is `{PLAN_DIR}`. The PR's spec is at
 `{SPEC_PATH}`. Read it once, before Step 5: it is the contract a review finding
 is judged against, and it defines the scope your commits must stay within.
 
-Safety rules:
-- All repository operations stay in the assigned worktree — do not cd to other repos
-- Do not git checkout other branches
-- Before every commit, run git diff --stat to confirm modified files are within expected scope
+Safety rule: before every commit, run git diff --stat to confirm modified files are within expected scope.
 ```
 
 ---
@@ -209,9 +218,10 @@ marked unresponsive since planning — degrades with a warning and never fails t
 Greenlight caps itself at its per-size max rounds (S 3 / M 5 / L 10); let it run to
 that cap rather than imposing a separate lower cap here, which would negate the size
 profile. If it stops with unresolved issues still open, report and halt. When
-greenlight halted, copy the halt payload's path and its `reason_class` into
-`error` — the Orchestrator retries a `transient-dependency` halt and blocks on
-the others.
+greenlight halted, put the literal `reason_class: <class>` (the class named in
+the halt payload) and the payload's path into `error` — the Orchestrator
+matches that literal: it retries `reason_class: transient-dependency` and
+blocks on the others.
 
 ### 6. CI Check + Merge
 After the final push (greenlight may have pushed fix commits in Step 5),
@@ -226,12 +236,13 @@ registered yet must never inherit an earlier commit's green.
 Poll inside the shell, never one model turn per check: each shell call (on
 Claude Code, set the Bash `timeout` to 170000) loops the
 two reads below every 30 seconds and returns as soon as the outcome is decided
-or 150 seconds have passed; call it again while the outcome is still pending.
+or after about 150 seconds; call it again while the outcome is still pending —
+at most 4 calls per pushed SHA (the 10 minutes).
 (Every model turn re-reads your whole context, and Claude Code moves a
 foreground command to the background once it has run for 180 seconds.)
 
-    END=$(( $(date +%s) + 150 ))
-    until <outcome decided: head caught up AND no check still pending> \
+    END=$(( $(date +%s) + 120 ))   # tested only after a sleep, so the call ends by about 150 s
+    until <outcome decided: head caught up, checks reported, none still pending> \
           || [ "$(date +%s)" -ge "$END" ]; do sleep 30; done
 
 - Confirm the PR head has caught up first:
@@ -247,7 +258,7 @@ foreground command to the background once it has run for 180 seconds.)
   re-capture `PUSHED_SHA=$(git rev-parse HEAD)` and restart this gate from the
   headRefOid check — the new commit needs its own CI and must never inherit the
   old SHA's result. If still failing → stop
-- Still pending after 10 minutes → stop; do not merge.
+- Still pending after the 4th call (about 10 minutes) → stop; do not merge.
 - A repo with **zero CI configured** is indistinguishable from "checks not
   registered yet" at this poll, so autopilot deliberately keeps treating it as
   pending and stops rather than auto-merging with no signal — an unattended run
@@ -257,8 +268,7 @@ foreground command to the background once it has run for 180 seconds.)
 ### 7. Cleanup
 - Claude Code: do not remove the worktree yourself. `/merge-pr` leaves it for a
   later cleanup pass (its own Step 0 on the next run, or the Orchestrator's
-  Phase 0); if manual cleanup is needed, inspect `git worktree list` before
-  removing anything.
+  Phase 0).
 - Codex: do not remove the worktree or local branch. The parent owns cleanup and
   performs it only after independently verifying the merge. Leave the assigned
   worktree clean and report its exact path.
@@ -320,7 +330,7 @@ How you emit the result depends on how you were dispatched:
 | Variable | Source | Example |
 |----------|--------|---------|
 | `{REPO_ROOT}` | Current git repo root | `/Users/dev/my-project` |
-| `{WORKTREE_PATH}` | Claude Code: stage 1's hand-off (`worktree_path`), filled into the `Review Prefix`. Codex: `{REPO_ROOT}/../{repo-name}-autopilot-{pr_id}`, created by the parent | `/Users/dev/my-project-pr2` |
+| `{WORKTREE_PATH}` | Claude Code: stage 1's hand-off (`worktree_path`), filled into the `Review Prefix`. Codex: `{REPO_ROOT}/../{repo-name}-autopilot-{pr_id}`, created by the parent | `/Users/dev/my-project-autopilot-pr2` |
 | `{BASE_BRANCH}` | Captured caller branch; Codex uses it as the explicit PR base | `main` |
 | `{BASE_SHA}` | Captured caller HEAD before worktree creation | `8e13c2a...` |
 | `{BRANCH}` | plan.yaml `prs[].branch` | `feature/mining-pr2` |
@@ -332,4 +342,4 @@ How you emit the result depends on how you were dispatched:
 | `{SIZE}` | plan.yaml `prs[].size` (`s`/`m`/`l`); **omit the `size=` token entirely when unset** | `m` |
 | `{SELECT}` | plan.yaml `prs[].select`; **omit the `select=` token entirely when unset** | `coderabbit,codex-bot` |
 | `{GATE}` | plan.yaml `prs[].gate`; **omit the `gate=` token entirely when unset** | `codex-bot` |
-| `{PR_NUMBER}` | Claude Code: stage 1's hand-off (`github_number`), filled into the `Review Prefix`. Codex: obtained after PR creation | `81` |
+| `{PR_NUMBER}` | Claude Code: stage 1's hand-off (`github_number`), filled into the review prompt. Codex: obtained after PR creation | `81` |
