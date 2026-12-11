@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/emilkowalski/skills
 - **Source path**: `skills/apple-design`
-- **Pinned commit**: 64eb3deb9a5fbfa041faf783e0bc3fd635872e9c
-- **Synced at**: 2026-11-19T15:09:59Z
+- **Pinned commit**: 8191efe18fc813cc77854c0b7dc10960d18130fa
+- **Synced at**: 2026-12-11T17:37:28Z
 - **License**: see `../../vendor/LICENSES/emilkowalski-skills-LICENSE` (source repo: `src/ios-dev/vendor/LICENSES/emilkowalski-skills-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
