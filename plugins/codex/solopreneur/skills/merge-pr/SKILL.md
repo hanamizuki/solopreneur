@@ -457,8 +457,12 @@ echo "Gating merge on CI for head SHA: $HEAD_SHA"
 # external check. `--paginate --slurp` pulls EVERY page of check-runs: a commit
 # with >100 checks (large monorepos do) would otherwise hide failures on later
 # pages and let the gate pass a red commit as green.
+#
+# The SHA arrives in a variable set on the call, not as a positional parameter:
+# Claude Code replaces a dollar sign followed by a digit everywhere in a skill
+# body when the skill is invoked with arguments.
 ci_verdict_for_sha() {
-  local sha="$1" cr st
+  local sha="$SHA" cr st
   # A failed API call must NEVER be mistaken for "zero checks". A rate-limit /
   # network / auth blip that returned no data would read as `none` and, after
   # the poll budget, merge a repo that actually HAS CI. Treat any fetch failure
@@ -498,7 +502,7 @@ EVER_SAW_CHECK=0
 NO_CI_SIGNAL=0
 
 while :; do
-  VERDICT=$(ci_verdict_for_sha "$HEAD_SHA")
+  VERDICT=$(SHA="$HEAD_SHA" ci_verdict_for_sha)
 
   if [ "$VERDICT" = green ]; then
     echo "CI green for $HEAD_SHA — proceeding to merge."

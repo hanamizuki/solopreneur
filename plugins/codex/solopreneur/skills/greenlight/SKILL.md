@@ -464,14 +464,19 @@ if printf '%s\n' "$FILES" | grep -qiE \
   COMPUTED_SIZE=L
 fi
 # Line budget: additions + deletions, excluding lockfiles + generated files, > ~400 → L.
-# numstat is "<add>\t<del>\t<path>", so match the PATH field ($3): its `^` anchors to
+# numstat is "<add>\t<del>\t<path>", so match the PATH field: its `^` anchors to
 # the path start. A line-level (^|/) anchor would MISS a root lockfile — its path is
 # preceded by a tab, not "/" or start-of-line, so only nested lockfiles would match.
-# ($1/$2 are "-" for binary files; awk reads "-" as 0, so binaries add nothing.)
-LINES=$(git diff --numstat "$DIFF_RANGE" | awk -F'\t' '
-  $3 ~ /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lock|bun\.lockb|deno\.lock|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|Podfile\.lock|gradle\.lockfile|packages\.lock\.json|go\.sum|Package\.resolved)$/ { next }
-  $3 ~ /\.generated\.|\.min\.(js|css)$/ { next }
-  { a+=$1; d+=$2 } END { print a+d+0 }')
+# (The two counts are "-" for binary files; awk reads "-" as 0, so binaries add nothing.)
+# The fields are named through -v, never written as a dollar sign and a digit:
+# Claude Code replaces that pair everywhere in a skill body when the skill is
+# invoked with arguments, which silently zeroed this count. For the same reason
+# no shell in this body takes a positional parameter — functions read variables
+# set on the call instead.
+LINES=$(git diff --numstat "$DIFF_RANGE" | awk -F'\t' -v ADDED=1 -v DELETED=2 -v FILE=3 '
+  $FILE ~ /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lock|bun\.lockb|deno\.lock|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|Podfile\.lock|gradle\.lockfile|packages\.lock\.json|go\.sum|Package\.resolved)$/ { next }
+  $FILE ~ /\.generated\.|\.min\.(js|css)$/ { next }
+  { a+=$ADDED; d+=$DELETED } END { print a+d+0 }')
 [ "${LINES:-0}" -gt 400 ] && COMPUTED_SIZE=L
 
 # --- S: every file inside the whitelist (AND), only when not already L. The case
@@ -504,9 +509,10 @@ still reviewed as L.
 ```bash
 # EFFECTIVE_SIZE = max(SIZE_ARG token, COMPUTED_SIZE). SIZE_ARG is the `size=` value
 # (empty when absent). Upward-only: the token can only RAISE the computed size.
-rank() { case "$1" in [sS]) echo 0;; [mM]) echo 1;; [lL]) echo 2;; *) echo -1;; esac; }
+# rank reads SIZE, set on the call (no positional parameter — see the line budget).
+rank() { case "$SIZE" in [sS]) echo 0;; [mM]) echo 1;; [lL]) echo 2;; *) echo -1;; esac; }
 EFFECTIVE_SIZE=$COMPUTED_SIZE
-if [ -n "${SIZE_ARG:-}" ] && [ "$(rank "$SIZE_ARG")" -gt "$(rank "$COMPUTED_SIZE")" ]; then
+if [ -n "${SIZE_ARG:-}" ] && [ "$(SIZE="$SIZE_ARG" rank)" -gt "$(SIZE="$COMPUTED_SIZE" rank)" ]; then
   EFFECTIVE_SIZE=$(printf '%s' "$SIZE_ARG" | tr '[:lower:]' '[:upper:]')
 fi
 case "$EFFECTIVE_SIZE" in S) SIZE_MAX_ROUNDS=3;; M) SIZE_MAX_ROUNDS=5;; L) SIZE_MAX_ROUNDS=10;; esac
@@ -1997,12 +2003,14 @@ UNRESOLVED=$(gh api graphql -f query='query($owner:String!,$repo:String!,$pr:Int
 # The newest body only — a verdict, for the quota / clean keyword checks. Bounded
 # by the GATE's OWN trigger (narrow): a verdict that predates it is about the
 # previous commit and must not close this round. The newest one stands.
-bot_latest_comment_body() {   # $1 = login, $2 = boundary comment id
+# The readers take their inputs as variables set on the call, never as
+# positional parameters: a skill body cannot carry one (see Sizing's line budget).
+bot_latest_comment_body() {   # BOT = login, AFTER = boundary comment id
   gh api repos/{owner}/{repo}/issues/{pr}/comments --paginate | \
-    jq -r --arg bot "$1" --argjson tid "$2" \
+    jq -r --arg bot "$BOT" --argjson tid "$AFTER" \
        '[.[] | select((.user.login == $bot) and .id > $tid)] | last | .body // empty'
 }
-GATE_COMMENT_BODY=$(bot_latest_comment_body "$GATE_LOGIN" "$GATE_TRIGGER_ID")
+GATE_COMMENT_BODY=$(BOT="$GATE_LOGIN" AFTER="$GATE_TRIGGER_ID" bot_latest_comment_body)
 
 # EVERY post-cursor body, for findings. A reviewer that posts a finding and then a
 # clean summary would otherwise have the finding thrown away by `last`, and the
@@ -2014,9 +2022,9 @@ GATE_COMMENT_BODY=$(bot_latest_comment_body "$GATE_LOGIN" "$GATE_TRIGGER_ID")
 # from the trigger would drop it, and the next round's cursor would then rise past
 # it permanently. Over-collecting here is safe (a duplicate finding is pushed back
 # once); under-collecting silently loses review feedback.
-bot_comment_bodies() {   # $1 = login
+bot_comment_bodies() {   # BOT = login
   gh api repos/{owner}/{repo}/issues/{pr}/comments --paginate | \
-    jq -r --arg bot "$1" --argjson c "$CUR_ISSUE" \
+    jq -r --arg bot "$BOT" --argjson c "$CUR_ISSUE" \
        '[.[] | select((.user.login == $bot) and .id > $c) | .body]
         | join("\n--- next comment ---\n")'
 }
@@ -2029,9 +2037,9 @@ bot_comment_bodies() {   # $1 = login
 # [A] sees neither, so without this a clean gate would end the loop while a
 # selected reviewer's findings sat unread. The gate's body decides quota / clean;
 # every other body is read purely for findings.
-formal_review_bodies() {   # $1 = login — every post-cursor review body, same reason
+formal_review_bodies() {   # BOT = login — every post-cursor review body, same reason
   gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate | \
-    jq -r --arg bot "$1" --argjson c "$CUR_FORMAL_REVIEW" \
+    jq -r --arg bot "$BOT" --argjson c "$CUR_FORMAL_REVIEW" \
        '[.[] | select((.user.login == $bot) and .id > $c) | .body | select(. != "")]
         | join("\n--- next review ---\n")'
 }
@@ -2046,11 +2054,11 @@ for L in $(printf '%s' "$COLLECT" | jq -r '.[]'); do
   # but a gate can just as easily report real findings in that same comment and
   # open no thread at all; excluding it here would let those findings be read as
   # "not a clean message, not a quota message" and the loop finish over them.
-  BODY=$(bot_comment_bodies "$L")
+  BODY=$(BOT="$L" bot_comment_bodies)
   [ -n "$BODY" ] && BODIED_FINDINGS="${BODIED_FINDINGS}=== ${L} (issue comment) ===
 ${BODY}
 "
-  RBODY=$(formal_review_bodies "$L")
+  RBODY=$(BOT="$L" formal_review_bodies)
   [ -n "$RBODY" ] && BODIED_FINDINGS="${BODIED_FINDINGS}=== ${L} (formal review) ===
 ${RBODY}
 "
