@@ -32,6 +32,8 @@ Use this skill when you need to run or design `asc` commands for App Store Conne
   - `asc review submissions-get --id "SUBMISSION_ID" --include items,appStoreVersionForReview`
 - Single-resource and child-list reads have their own commands, such as `asc localizations view --id "LOCALIZATION_ID"`, `asc testflight groups builds list --group-id "GROUP_ID"`, and `asc pricing availability territory-availabilities --app "APP_ID"`.
 - Use `asc api <METHOD> <PATH>` only when no native command covers the task. Its writes require `--confirm`. Do not hand-write `curl` requests with `asc auth token`.
+  - `asc api PATH` with no method sends a GET.
+  - The path, GET query parameter names and documented values, and POST or PATCH body attribute and relationship names are checked against the embedded schema. A mismatch exits 2 before any request and names the native command or the documented parameter it most likely means. Pass `--allow-unknown-path` only for a path, parameter, or attribute Apple added after the schema snapshot.
 
 ## Canonical verbs (current asc)
 - Prefer `view` over legacy `get` aliases for read-only commands in docs and automation.
@@ -54,17 +56,23 @@ Use this skill when you need to run or design `asc` commands for App Store Conne
 - Destructive operations require `--confirm`.
 - Use `--paginate` when the user wants all pages.
 - Put command-specific flags after the leaf subcommand; parent command groups reject misplaced flags.
+- Give a non-repeatable flag once. Repeating it with a different value, including once before and once after positional arguments, exits 2. Repeatable flags such as `asc api --query` add values.
 - Treat `--next` URLs as opaque continuations. Do not combine them with new filters, sorting, or page-size flags; follow the selected command's help for required selectors.
 
 ## Output formats
 - Output defaults are TTY-aware: `table` in interactive terminals, `json` when piped or non-interactive.
 - Use `--output table` or `--output markdown` only for human-readable output.
 - `--pretty` is only valid with JSON output.
+- Raw `asc api` responses print Apple's JSON envelope as minified JSON by default;
+  `--pretty` indents it, and an empty response body prints nothing.
+- Put `--error-format json` before the command when automation needs structured failures. It writes a versioned error envelope to stderr; inspect `error.hint` for recovery guidance while keeping the exit status authoritative. This is separate from `--output json`, which controls successful result data.
 - Check the exit status as well as stdout. Failed batch operations can emit partial receipts; inspect completed actions and resource IDs before retrying mutations.
 
 ## Authentication and defaults
 - Prefer keychain auth via `asc auth login`.
 - Fallback env vars: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY_PATH`, `ASC_PRIVATE_KEY`, `ASC_PRIVATE_KEY_B64`.
+- When another service signs tokens, set `ASC_BEARER_TOKEN` instead of a key. For runs longer than a token's 20-minute lifetime, set `ASC_BEARER_TOKEN_COMMAND` to a command that prints a fresh token; `asc` renews it before expiry. Never print, log, or paste the token or the command's output. Pass it from a secret store or the CI provider's masked secrets, not as an inline `export` in shell history or a workflow file.
+- Use `asc auth status --validate` to check stored credentials and any bearer token against Apple. JSON output reports the token under `bearerToken` without printing it. A key Apple refuses, for example because of a missing or expired agreement, is reported as failed and exits 1.
 - `ASC_APP_ID` can provide a default app ID.
 - App Store Server API reads (transactions, subscription status, refunds, notification history) live under `asc storekit` and use separate In-App Purchase keys registered with `asc storekit auth login`, not `asc auth` profiles.
 - When permissions are unclear, inspect exact API key role coverage with `asc web auth capabilities`.
@@ -72,9 +80,9 @@ Use this skill when you need to run or design `asc` commands for App Store Conne
   - It can resolve the current local auth by default, or inspect a specific key with `--key-id`.
 - Create an App Store Connect team API key through a cached Apple Account web session with `asc web api-keys create`.
   - An Account Holder or Admin session is required; use `asc web auth login --apple-id "user@example.com"` first when needed.
-  - The command saves the one-time P8 as `AuthKey_<KEY_ID>.p8` without printing its contents; choose an explicit private directory with `--output-dir`.
-  - Example: `asc web api-keys create --name "CI uploads" --role APP_MANAGER --output-dir "./keys" --output json`.
-- Register a JSON API key file with `asc auth login --key-json ./api-key.json`. It reads `key_id`, `issuer_id`, and `key` (PEM text, or base64 when `is_key_content_base64` is `true`); `in_house: true` selects an enterprise key. This replaces `--key-id`, `--issuer-id`, and `--private-key`. Without keychain storage, the private key is written to a `0600` file under the `keys` directory beside the config, so keep that directory private and out of source control.
+  - The command saves the one-time P8 as `AuthKey_<KEY_ID>.p8` (mode `0600`) without printing its contents. Always pass `--output-dir` with a private directory outside the repository (the default is the current directory), and never print, paste, or commit the P8.
+  - Example: `asc web api-keys create --name "CI uploads" --role APP_MANAGER --output-dir "$HOME/.asc/keys" --output json`.
+- Register a JSON API key file with `asc auth login --key-json "$HOME/.asc/api-key.json"`. It reads `key_id`, `issuer_id`, and `key` (PEM text, or base64 when `is_key_content_base64` is `true`); `in_house: true` selects an enterprise key. This replaces `--key-id`, `--issuer-id`, and `--private-key`. Without keychain storage, the private key is written to a `0600` file under the `keys` directory beside the config, so keep that directory private and out of source control. Keep the JSON file outside the repository and delete it after `asc auth login` stores the key.
 
 ## Reuse authentication before requesting another code
 - API-key authentication (`asc auth`) and Apple Account web sessions (`asc web auth`) are separate. Prefer the existing keychain API profile for supported operations; inspect `asc auth status` and command capabilities before starting a web login. A profile name is a local label, not an app-level permission boundary.
