@@ -1,5 +1,9 @@
 # wave-workflow.md: add defensive args parse to the script template
 
+**Created:** 2026-07-16
+**Completed:** 2026-07-20
+**Status:** Complete — fixed in #129, released as solopreneur 0.5.33 (2026-07-21). The guard (`typeof args === "string"`) lives in `skills/solopreneur/autopilot/references/wave-workflow.md` and is covered by the test "args delivered as a JSON string behave the same" in `skills/solopreneur/autopilot/tests/wave-workflow.test.mjs`.
+
 The Workflow tool's `args` sometimes arrives in the script as a JSON **string**
 instead of an object (harness stringifies a layer). The template at
 `skills/solopreneur/autopilot/references/wave-workflow.md:185` reads
