@@ -64,8 +64,9 @@ arguments — in fenced shell, comments and prose alike — and once a placehold
 has taken an argument it no longer appends the arguments to the body. So a body
 takes values through names only: a function reads variables set on its call, and
 awk fields are named with `-v`. `scripts/tests/test_skill_body_placeholders.py`
-loads every canonical body the way Claude Code does with arguments and fails on
-any line that comes out different.
+loads every first-party body the way Claude Code does with arguments and fails
+on any line that comes out different. Vendored bodies are left to their sync,
+which escapes the token and leaves it alone where upstream means a placeholder.
 
 Escaped-`$N` occurrences in native bodies today: `merge-pr` 10,
 `worktree-handoff` 6, `todos-cleanup` 5, `todos-babysit` 5, `greenlight` 5
