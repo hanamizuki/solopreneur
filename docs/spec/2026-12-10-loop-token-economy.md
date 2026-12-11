@@ -1,7 +1,8 @@
 # Loop Token Economy
 
-**Affected skills:** `greenlight` (waiting, reviewer prompts). The autopilot side —
-running review in a fresh agent — is a separate change with its own spec.
+**Affected skills:** `greenlight` (waiting, reviewer prompts, what the skill body
+holds). The autopilot side — running review in a fresh agent — is a separate
+change with its own spec.
 
 ## Cost model
 
@@ -169,6 +170,29 @@ post-commit case — it ends by asking what to review. A reviewer reads the diff
 with its own tools either way; pasted content is additionally re-emitted by the
 dispatcher, as output tokens, once per reviewer.
 
+### The skill body carries only what every run needs
+
+`SKILL.md` is loaded whole on every run and then re-read on every call, so its
+size is paid once per model call. Parts that only one mode or one opt-in
+reviewer uses live in `references/` and are read when a run takes that path:
+
+| File | Read when | Size |
+|---|---|---|
+| `references/uncommitted-mode.md` | `MODE=uncommitted` | 4.7 KB |
+| `references/post-commit-mode.md` | `MODE=post-commit`; in PR mode only for the `agy` recipe | 27.2 KB |
+| `references/grok-cli.md` | `grok-cli` is in `trigger[]` or the caller named it | 6.7 KB |
+
+The move is a pure relocation. The skill body keeps a short stub under each
+moved heading, so every in-file anchor still resolves, and links from a
+reference back to a shared section point at `../SKILL.md`. A PR-mode run loads
+148 KB instead of 185 KB — about 14k tokens fewer on every call. The one
+exception is a run that adds the opt-in `agy` reviewer: it reads the
+post-commit reference as well, 175 KB in all.
+
+`tests/skill-sync.test.mjs` keeps the split honest: every reference the body
+points at exists, no reference is orphaned, links between the files resolve,
+and the shell-shape guard covers the references as well as the body.
+
 ## Verification
 
 Wording check for the waiting rule: dispatched subagents (`sonnet`, plus two
@@ -219,8 +243,8 @@ after the trigger and never reacted, which is why a reply counts as receipt.
 
 ## Not covered here
 
-- `SKILL.md` size (~69k tokens per load) — progressive disclosure by mode and
-  moving shell blocks into `scripts/` are follow-ups.
+- Moving the shell blocks that remain in `SKILL.md` into `scripts/`. Code fences
+  are about a third of the body, and close to half of that is comment lines.
 - How many internal reviewers each size runs. Reviewer and fixer subagents were
   33–48% of a whole autopilot session's cost in the two sessions measured, but
   trimming them is a review-quality decision, not a mechanical saving.
