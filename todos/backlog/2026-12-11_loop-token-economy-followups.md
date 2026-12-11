@@ -1,23 +1,27 @@
 # greenlight / autopilot token work: checks owed before release, and follow-ups
 
-> **Status (2026-12-11):** not started. #209 (greenlight waiting rule), #211
-> (greenlight body split) and #210 (autopilot staged dispatch) merged after
-> review, with two end-to-end runs still owed. Do both before the next
-> `/release` that ships the `solopreneur` plugin. Verify each premise below
-> against the current text before acting; some may no longer apply.
+> **Status (2026-12-12):** the two runs owed before the release were made on
+> 2026-12-11 (below); one part of the second is still open, and the runs added
+> follow-ups 11–15. Verify each premise below against the current text before
+> acting; some may no longer apply.
 
-## Owed before the next release
+## The runs owed before the release
 
-1. **Run autopilot's staged dispatch end to end once** — a run-now on a small
-   task, in a session that skips permission prompts: the implement agent opens
-   the PR, a fresh review agent runs `/greenlight` in that worktree and merges,
-   and the orchestrator confirms the merge with GitHub. So far only the wave
-   script has run, against a mocked runtime.
-2. **Run one full-length greenlight gate wait against a bot that reviews.**
-   The one real round (2026-12-11, on #210) met a Codex bot that was out of
-   review quota, so the poll ended on its first pass. Still unexercised: a wait
-   of up to twenty minutes as one background command, Step 2c's `record`
-   write-back, and persisting an explicitly named gate.
+1. **Autopilot's staged dispatch, end to end — done.** A run-now of a small
+   docs task (`docs/loops/2026-12-11_close-args-parse-todo/`): the implement
+   agent opened #217 (8 minutes, 26 model calls), a fresh review agent ran
+   `/greenlight`, the CI gate and `/merge-pr` in that worktree (27 minutes, 31
+   model calls), and the orchestrator confirmed `MERGED` with GitHub. The
+   review agent ran the *installed* greenlight and merge-pr, not this
+   repository's text: the Skill tool loads the installed plugin.
+2. **A greenlight gate wait from a main session — done in part**, following
+   this repository's text. The poll ran as one background command with the
+   watchdog and woke the session in each case: a reply already there (first
+   pass), a reply arriving mid-wait (eighth pass), and no verdict for the whole
+   seven-minute budget (14 passes, the last one after the deadline). Still
+   unexercised: a gate that answers with a real review — the Codex bot was out
+   of review quota and CodeRabbit skips bot-authored PRs — and with it Step
+   2c's `record` write-back and persisting an explicitly named gate.
 
 ## Follow-ups
 
@@ -45,3 +49,22 @@
    notice may not be delivered.
 10. Phase 1's reviewer count and model per size were left alone. Measure what
     each reviewer's findings were worth before changing either.
+11. A gate that answers "Review skipped" (CodeRabbit on a bot-authored PR) has
+    answered, so Step 2b reads the round as responded and, with no findings,
+    clean — though nothing was reviewed.
+12. The Workflow harness relays the request that started the run to every agent
+    as the only user voice. Launched from an unrelated request, the review agent
+    spent six minutes establishing from the session's transcript that the merge
+    was authorised before it went on. Say in the run-now text what a dispatched
+    agent may rely on.
+13. `/merge-pr` run inside the PR's worktree: `gh pr merge --delete-branch`
+    reports a failure after it has merged (it cannot switch the checkout back
+    to `main`), and Step 0's `git worktree remove --force` loop was refused by
+    Claude Code's own command check. The worktree and both branches were left
+    for the orchestrator to remove.
+14. `ios-dev:ios-patterns` is published to Codex and carries an escaped
+    placeholder (a Swift regex example). Codex does not consume the backslash,
+    so the example probably reads wrong there — verify, then rewrite it
+    without the token.
+15. No test runs the sizing cascade or the feedback readers. The rewrite that
+    took positional parameters out of them was checked by a one-off harness.
