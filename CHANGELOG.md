@@ -8,6 +8,42 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2026-12-12 — cheaper review loops
+
+### solopreneur 0.6.5 → 0.6.6
+
+`/greenlight` and `/autopilot` spend fewer tokens on the same review. A review
+loop re-reads everything it has loaded on every model call, so this release
+trims what it loads and how often it wakes up.
+
+`/greenlight` now waits for a reviewer inside one shell command instead of one
+model turn per check. On Claude Code your session starts a single background
+wait and is woken when the reviewer answers; a dispatched agent, and any Codex
+session, blocks in 150-second cycles. Each reviewer keeps the time it had
+before, a reply is noticed within 30 seconds, one that lands in the last
+seconds of the window is read instead of timed out, and a bot that answers
+with a quota notice is no longer re-triggered. The skill text a PR run loads
+is 18% smaller (182 KB → 149 KB): the uncommitted and post-commit flows and
+the Grok reviewer's recipe are read only by the runs that use them. Internal
+reviewers get the diff command instead of a pasted copy of the diff.
+(#209, #211)
+
+`/autopilot` runs review, CI and merge in a fresh agent that works in the
+implement agent's worktree, so the review loop no longer carries the
+implementation's history. A PR is recorded as merged only once GitHub confirms
+it, and a failed attempt is re-queued only after checking that it left no PR
+or branch behind. The review agent reaches the worktree with a `cd` in front
+of each command, so run autopilot in a session that does not stop to ask
+about such commands. (#210)
+
+Fixed: invoking `/greenlight` or `/merge-pr` with two or more arguments —
+`/greenlight codex cli`, or autopilot's own `unattended size=m` — let Claude
+Code replace shell in the skill text with those arguments. PR sizing then
+ignored the line count and the `size=` token, the gate's quota or all-clear
+comment went unread, and findings a reviewer posted only as a comment or a
+review body were dropped; `/merge-pr` waited out its CI gate and refused to
+merge. (#218)
+
 ## 2026-11-20 — sign-offs on Codex
 
 ### solopreneur 0.6.4 → 0.6.5
