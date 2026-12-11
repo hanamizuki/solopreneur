@@ -123,6 +123,9 @@ The 10-30 minute estimate is intentional. The user should know that "run now" bl
 
 #### New: single-PR + run now (inline dispatch)
 
+> Superseded in part: a PR is now dispatched as two agents (implement, then
+> review in a fresh context). See `2026-12-10-autopilot-staged-dispatch.md`.
+
 ```text
 1. Read references/pr-subagent-template.md (unchanged template).
 2. Read pr1-<short>.md (the spec just written).
