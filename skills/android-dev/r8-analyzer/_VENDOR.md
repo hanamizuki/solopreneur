@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/android/skills
 - **Source path**: `performance/r8-analyzer`
-- **Pinned commit**: c72942584fff970dac86ced78b367fce0c441e52
-- **Synced at**: 2026-11-19T11:52:57Z
+- **Pinned commit**: 3b5552aefa4cdf0fe5996a002ff4dea7f0e14fe9
+- **Synced at**: 2026-12-11T17:37:27Z
 - **License**: see `../../vendor/LICENSES/android-skills-LICENSE.txt` (source repo: `src/android-dev/vendor/LICENSES/android-skills-LICENSE.txt`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
