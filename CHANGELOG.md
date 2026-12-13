@@ -8,6 +8,15 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2026-12-14 — sign-offs image galleries
+
+### solopreneur 0.6.7 → 0.6.8
+
+Open any screenshot in a `/sign-offs` review item to browse that item's images.
+Pick a thumbnail or use the left and right arrow keys to switch. Close the
+gallery to return to the same spot with your notes and choices intact.
+(#220)
+
 ## 2026-12-13 — sign-offs image lightbox
 
 ### solopreneur 0.6.6 → 0.6.7
