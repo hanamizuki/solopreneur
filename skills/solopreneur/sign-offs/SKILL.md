@@ -111,7 +111,9 @@ the publisher adds the header, buttons, reply builder and styles:
   ` — ` inside a label: it starts the note in the reply).
 - Images live inside `$W` and use relative paths. Wrap a thumbnail in an
   `<a href>` pointing to the full image so it opens in the page's lightbox.
-  The close button returns the reader to the review with their input intact.
+  Multiple linked thumbnails in the same item share a gallery. The reader
+  starts on the clicked image and moves through the item with thumbnails or
+  the left and right arrow keys. Closing it keeps their input intact.
   Shrink screenshots first (macOS:
   `sips -Z 1600 -s format jpeg -s formatOptions 80 in.png --out "$W/shots/1-ios.jpg"`).
 - `.shots` (an image grid) and plain tables are already styled; a `<style>`
