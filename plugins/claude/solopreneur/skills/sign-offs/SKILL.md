@@ -109,8 +109,10 @@ the publisher adds the header, buttons, reply builder and styles:
   page, and without spaces (they lead each reply line). Default choices are approve / revise /
   reject; `data-choices="A|B|C"` sets a single-choice list of your own (no
   ` — ` inside a label: it starts the note in the reply).
-- Images live inside `$W`, referenced by relative paths and wrapped in
-  `<a href>` so they open full size. Shrink screenshots first (macOS:
+- Images live inside `$W` and use relative paths. Wrap a thumbnail in an
+  `<a href>` pointing to the full image so it opens in the page's lightbox.
+  The close button returns the reader to the review with their input intact.
+  Shrink screenshots first (macOS:
   `sips -Z 1600 -s format jpeg -s formatOptions 80 in.png --out "$W/shots/1-ios.jpg"`).
 - `.shots` (an image grid) and plain tables are already styled; a `<style>`
   element in the content works for anything else.
