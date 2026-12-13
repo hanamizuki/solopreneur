@@ -16,6 +16,7 @@
   come from meta.json over http(s), or from meta.js under file:// (browsers
   refuse fetch() on file:// pages, but still load a classic <script src>).
 -->
+<style>{{viewerStyle}}</style>
 <style>
 :root{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#d2d2d7;--card:#f5f5f7;--accent:#0a66ff;--bad:#cf222e}
 @media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#f2f2f2;--muted:#a1a1a6;--line:#3a3a3c;--card:#1c1c1e;--accent:#4c8dff;--bad:#f85149}}
@@ -37,6 +38,12 @@ img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);di
 #so-image-preview form{text-align:right;margin-bottom:8px}
 #so-image-preview button{width:44px;height:44px;font:inherit;font-size:24px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);cursor:pointer}
 #so-image-preview img{max-height:calc(100vh - 86px);max-height:calc(100dvh - 86px);object-fit:contain}
+.so-gallery img{border:0;border-radius:0}
+/* Keep controls visible when a host disallows the viewer's embedded icon images. */
+.so-gallery .viewer-prev::before,.so-gallery .viewer-next::before,.so-gallery .viewer-close::before{background:none;color:#fff;font:24px/20px sans-serif;text-align:center}
+.so-gallery .viewer-prev::before{content:'‹'}
+.so-gallery .viewer-next::before{content:'›'}
+.so-gallery .viewer-close::before{content:'×'}
 table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
 th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 .so-ctl{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
@@ -55,6 +62,13 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
 .so-outwrap{max-width:760px;margin:0 auto}
 </style>
 <script src="meta.js"></script>
+<script>
+/*
+{{viewerLicense}}
+*/
+{{viewerScript}}
+var SignoffViewer = window.Viewer.noConflict();
+</script>
 </head>
 <body>
 <main>
@@ -94,19 +108,67 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
 
   var imagePreview = document.getElementById('so-image-preview');
   var previewImage = imagePreview.querySelector('img');
+  var imageLink = 'a[href]:not([target]):not([download])';
+
+  function linkedThumbnail(link) {
+    if (!link) return null;
+    // Decode ASCII extensions even if the rest of the filename has malformed escapes.
+    var path = link.pathname.replace(/%[0-7][0-9a-f]/gi, decodeURIComponent);
+    return /\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i.test(path) ? link.querySelector('img') : null;
+  }
+
+  function showGallery(links, selected) {
+    // Detached images keep Viewer.js from intercepting clicks on the review page.
+    var images = document.createElement('div');
+    links.forEach(function (link) {
+      var thumbnail = link.querySelector('img');
+      var image = document.createElement('img');
+      image.src = thumbnail.currentSrc || thumbnail.src || link.href;
+      image.alt = thumbnail.alt;
+      image.setAttribute('data-original', link.href);
+      images.appendChild(image);
+    });
+    var gallery = new SignoffViewer(images, {
+      className: 'so-gallery', url: 'data-original', title: false, toolbar: false,
+      navigation: true, loop: false, transition: false,
+      // Viewer.js can preload past the ends of a non-looping gallery.
+      preload: false,
+      shown: function () {
+        var dialog = document.querySelector('.so-gallery[role="dialog"]');
+        dialog.removeAttribute('aria-labelledby');
+        dialog.setAttribute('aria-label', S.imagePreviewLabel);
+        dialog.querySelector('.viewer-close').setAttribute('aria-label', S.closeImagePreview);
+        dialog.querySelector('.viewer-prev').setAttribute('aria-label', S.previousImage);
+        dialog.querySelector('.viewer-next').setAttribute('aria-label', S.nextImage);
+      },
+      hidden: function () {
+        gallery.destroy();
+        selected.focus({ preventScroll: true });
+      }
+    });
+    gallery.view(links.indexOf(selected));
+  }
+
   document.querySelector('main').addEventListener('click', function (event) {
     if (!imagePreview.showModal || event.defaultPrevented || event.button ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    var link = event.target.closest('a[href]:not([target]):not([download])');
-    var thumbnail = link && link.querySelector('img');
+    var link = event.target.closest(imageLink);
+    var thumbnail = linkedThumbnail(link);
     if (!thumbnail) return;
-    // Decode ASCII extensions even if the rest of the filename has malformed escapes.
-    var path = link.pathname.replace(/%[0-7][0-9a-f]/gi, decodeURIComponent);
-    if (!/\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i.test(path)) return;
     event.preventDefault();
+    link.focus({ preventScroll: true });
+    var item = link.closest('section[data-item]');
+    if (item && typeof SignoffViewer === 'function') {
+      var links = Array.prototype.filter.call(item.querySelectorAll(imageLink), function (candidate) {
+        return candidate.closest('section[data-item]') === item && linkedThumbnail(candidate);
+      });
+      if (links.length > 1) {
+        showGallery(links, link);
+        return;
+      }
+    }
     previewImage.alt = thumbnail.alt;
     previewImage.src = link.href;
-    link.focus({ preventScroll: true });
     imagePreview.showModal();
   });
 

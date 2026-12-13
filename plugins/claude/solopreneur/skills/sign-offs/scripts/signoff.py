@@ -73,7 +73,7 @@ HOST_RE = re.compile(r"^[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*\Z")
 REMOTE_LOADER = 'import sys;b=sys.stdin.buffer;exec(compile(b.read(int(b.readline())),"sign-offs-server","exec"))'
 
 WARN_IMAGE = 1536 * 1024
-UI_HEADROOM = 64 * 1024  # the wrapped UI adds about 15 KB to index.html; the store counts the staged page
+UI_HEADROOM = 128 * 1024  # the wrapped UI includes the viewer assets; the store counts the staged page
 JUNK = {".DS_Store", "Thumbs.db"}
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic")
 REF_FILES = (".html", ".htm", ".css")
@@ -671,6 +671,12 @@ def wrap_page(content, lang, title, strings, content_id):
         template = f.read()
     values = {"content": content.decode("utf-8"), "strings": server.script_json(strings), "lang": lang,
               "title": html.escape(title), "contentId": content_id}
+    # Inline these assets so the wrapped page works over file:// and without a CDN.
+    viewer_dir = os.path.join(os.path.dirname(PAGE_TEMPLATE), "viewerjs")
+    for token, filename in (("viewerStyle", "viewer.min.css"), ("viewerScript", "viewer.min.js"),
+                            ("viewerLicense", "LICENSE")):
+        with open(os.path.join(viewer_dir, filename), encoding="utf-8") as f:
+            values[token] = f.read()
     return TOKEN_RE.sub(lambda m: values[m.group(1)] if m.group(1) in values else html.escape(strings[m.group(1)]),
                         template).encode("utf-8")
 

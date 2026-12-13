@@ -349,6 +349,14 @@ class PageChecks(Base):
 
 
 class PageBuilding(Base):
+    def test_the_embedded_viewer_and_license_fit_the_ui_headroom(self):
+        page = signoff.wrap_page(b"", "en", "Gallery", EN, "gallery")
+        viewer = SKILL / "assets" / "viewerjs"
+        for name in ("viewer.min.js", "viewer.min.css", "LICENSE"):
+            with self.subTest(name=name):
+                self.assertIn((viewer / name).read_bytes(), page)
+        self.assertLess(len(page), signoff.UI_HEADROOM)
+
     def test_the_wrapper_fills_every_token_in_both_languages(self):
         for lang in signoff.LANGS:
             with self.subTest(lang):
