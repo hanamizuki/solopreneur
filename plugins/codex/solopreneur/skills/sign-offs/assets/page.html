@@ -99,7 +99,7 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     var link = event.target.closest('a[href]:not([target]):not([download])');
     var thumbnail = link && link.querySelector('img');
-    if (!thumbnail || !/\.(avif|gif|heic|ico|jpe?g|png|svg|webp)$/i.test(link.pathname)) return;
+    if (!thumbnail || !/\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i.test(link.pathname)) return;
     event.preventDefault();
     previewImage.alt = thumbnail.alt;
     previewImage.src = link.href;
