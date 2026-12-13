@@ -120,11 +120,12 @@ var SignoffViewer = window.Viewer.noConflict();
   function showGallery(links, selected) {
     // Detached images keep Viewer.js from intercepting clicks on the review page.
     var images = document.createElement('div');
-    links.forEach(function (link) {
+    links.forEach(function (link, index) {
       var thumbnail = link.querySelector('img');
       var image = document.createElement('img');
       image.src = thumbnail.currentSrc || thumbnail.src || link.href;
-      image.alt = thumbnail.alt;
+      // Viewer.js guesses a filename from the URL when alt is empty.
+      image.alt = thumbnail.alt || fmt(S.numberedImage, { number: index + 1 });
       image.setAttribute('data-original', link.href);
       images.appendChild(image);
     });
