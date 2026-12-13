@@ -8,6 +8,14 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2026-12-13 — sign-offs image lightbox
+
+### solopreneur 0.6.6 → 0.6.7
+
+On new `/sign-offs` pages, click a screenshot to open it in a lightbox.
+Close it with × or Escape to keep your notes, choices, and place on the page.
+(#219)
+
 ## 2026-12-12 — cheaper review loops
 
 ### solopreneur 0.6.5 → 0.6.6
