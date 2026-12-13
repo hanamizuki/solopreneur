@@ -31,6 +31,12 @@ p{margin:0 0 8px}
 img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);display:block}
 .shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:8px 0}
 .shots figure{margin:0}.shots figcaption{font-size:13px;color:var(--muted);margin-top:4px}
+#so-image-preview{max-width:calc(100% - 16px);max-height:calc(100% - 16px);padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg)}
+#so-image-preview:not([open]){display:none}
+#so-image-preview::backdrop{background:rgba(0,0,0,.75)}
+#so-image-preview form{text-align:right;margin-bottom:8px}
+#so-image-preview button{width:44px;height:44px;font:inherit;font-size:24px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);cursor:pointer}
+#so-image-preview img{max-height:calc(100vh - 86px);max-height:calc(100dvh - 86px);object-fit:contain}
 table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
 th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 .so-ctl{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
@@ -62,6 +68,11 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
 </section>
 </main>
 
+<dialog id="so-image-preview" aria-label="{{imagePreviewLabel}}">
+  <form method="dialog"><button type="submit" aria-label="{{closeImagePreview}}" autofocus>×</button></form>
+  <img alt="">
+</dialog>
+
 <div class="so-foot">
   <div class="row"><span id="so-progress"></span><button id="so-gen" type="button">{{generate}}</button></div>
   <p id="so-hint" role="status"></p>
@@ -80,6 +91,21 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
   var gen = document.getElementById('so-gen');
   var items = Array.prototype.slice.call(document.querySelectorAll('section[data-item]'));
   var meta = null, key = null, state = fresh();
+
+  var imagePreview = document.getElementById('so-image-preview');
+  var previewImage = imagePreview.querySelector('img');
+  document.querySelector('main').addEventListener('click', function (event) {
+    if (!imagePreview.showModal || event.defaultPrevented || event.button ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    var link = event.target.closest('a[href]:not([target]):not([download])');
+    var thumbnail = link && link.querySelector('img');
+    if (!thumbnail || !/\.(avif|gif|heic|ico|jpe?g|png|svg|webp)$/i.test(link.pathname)) return;
+    event.preventDefault();
+    previewImage.alt = thumbnail.alt;
+    previewImage.src = link.href;
+    link.focus({ preventScroll: true });
+    imagePreview.showModal();
+  });
 
   var seen = Object.create(null), dups = [];
   items.forEach(function (s) {
