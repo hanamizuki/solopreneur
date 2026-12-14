@@ -207,10 +207,10 @@ Overall: …
 - Line 1: page id and revision. When it is not the latest revision, tell the
   reader they reviewed an older version and send the current link.
 - Each item starts with its id, choice, and ` — note` when there is one. An
-  item with only a note says `no choice`. The note field opens at one row and
-  can be expanded. In the reply, lines indented by two spaces continue the
-  preceding item's note. Remove the two-space prefix to recover the text,
-  including blank lines and any additional indentation.
+  item with only a note says `no choice`. The note field starts at one row and
+  grows with line breaks up to five visible rows. In the reply, lines indented
+  by two spaces continue the preceding item's note. Remove the two-space prefix
+  to recover the text, including blank lines and any additional indentation.
 - `Revisions:` is a JSON object keyed by item id with the complete revised
   text for each edited item. Read the JSON string value to preserve newlines
   and an intentional empty replacement. Use the accompanying choice, if any,

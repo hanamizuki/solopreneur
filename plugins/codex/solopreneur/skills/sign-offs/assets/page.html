@@ -47,11 +47,10 @@ img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);di
 table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
 th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 .so-ctl{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.so-ctl button,.so-note-row button{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer}
+.so-ctl button{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer}
 .so-ctl button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .so-note,#so-overall,#so-out,[data-copy-source],.so-copy-diff{width:100%;font:inherit;font-size:16px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
-.so-note-row{display:flex;align-items:flex-start;gap:8px;margin-top:8px}
-.so-note{min-width:0;resize:none}
+.so-note{display:block;margin-top:8px;resize:none;overflow-y:auto}
 .so-copy{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 .so-copy>*{min-width:0}
 .so-copy textarea,.so-copy-diff{display:block;margin:4px 0 0;min-height:14em}
@@ -404,24 +403,12 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
         });
         ctl.appendChild(b); return b;
       });
-      var noteRow = document.createElement('div');
-      noteRow.className = 'so-note-row';
       var note = document.createElement('textarea');
-      note.className = 'so-note'; note.id = 'so-note-' + k; note.rows = 1;
+      note.className = 'so-note';
       note.placeholder = S.notePlaceholder;
       note.setAttribute('aria-label', fmt(S.noteLabel, { id: k }));
-      note.addEventListener('input', function () { entry(k).n = note.value; save(); });
-      var toggleNote = document.createElement('button');
-      toggleNote.type = 'button'; toggleNote.textContent = S.expandNote;
-      toggleNote.setAttribute('aria-controls', note.id);
-      toggleNote.setAttribute('aria-expanded', 'false');
-      toggleNote.addEventListener('click', function () {
-        var expand = note.rows === 1;
-        note.rows = expand ? 5 : 1;
-        toggleNote.textContent = expand ? S.collapseNote : S.expandNote;
-        toggleNote.setAttribute('aria-expanded', String(expand));
-      });
-      noteRow.append(note, toggleNote);
+      function fitNote() { note.rows = note.value.split('\n', 5).length; }
+      note.addEventListener('input', function () { fitNote(); entry(k).n = note.value; save(); });
       var editor = copyEditors.get(k);
       if (editor) {
         var layout = document.createElement('div');
@@ -458,8 +445,9 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
           b.setAttribute('aria-pressed', on ? 'true' : 'false');  // the choice, for screen readers too
         });
         note.value = st.n || '';
+        fitNote();
       }
-      s.append(ctl, noteRow); paint();
+      s.append(ctl, note); paint();
     });
     overall.value = state.overall;
     overall.addEventListener('input', function () { state.overall = overall.value; save(); });
@@ -475,7 +463,8 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
       var editor = copyEditors.get(k);
       if (editor && typeof st.copy === 'string' && st.copy !== editor.defaultValue) drafts[k] = st.copy;
       // Indent continuation lines so a note cannot look like another decision or reply field.
-      var note = (st.n || '').replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n').trim().replace(/\n/g, '\n  ');
+      var note = (st.n || '').replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n');
+      note = note.trim() ? note.replace(/\n/g, '\n  ') : '';
       if (!st.c) { pending.push(k); if (note) lines.push(k + ' ' + S.notChosen + ' — ' + note); return; }
       lines.push(k + ' ' + st.c + (note ? ' — ' + note : ''));
     });

@@ -388,16 +388,17 @@ const S = { notChosen: "no choice", pending: "Pending: ", listSep: ", ", overall
 const items = ["1", "2", "3"].map(id => ({ getAttribute: () => id }));
 const copyEditors = new Map();
 const state = { items: {
-  1: { c: "Revise", n: "First line\r\n\r\nPending: still part of the note\u2028  More detail" },
+  1: { c: "Revise", n: "  First line\r\n\r\nPending: still part of the note\u2028  More detail\n" },
   2: { n: "Note only\nSecond line" },
   3: { c: "Approve", n: "One line" },
 }, overall: "Done" };
 assert.equal(compose(), [
   "sign-off review-abc r2",
-  "1 Revise — First line",
+  "1 Revise —   First line",
   "  ",
   "  Pending: still part of the note",
   "    More detail",
+  "  ",
   "2 no choice — Note only",
   "  Second line",
   "3 Approve — One line",
