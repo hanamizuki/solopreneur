@@ -56,12 +56,17 @@ for (const engine of [chromium, webkit]) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
       assert.deepEqual(errors, []);
 
-      const named = (await readFile(templatePath, "utf8")).replaceAll('"--paper"', '"paper"');
+      const template = await readFile(templatePath, "utf8");
+      const sourceName = '[data-theme="light"] --paper';
+      const named = template.replaceAll('"--paper"', JSON.stringify(sourceName)).replace(
+        '"label": "Paper"',
+        '"label": "Paper \\u003c/script>", "property": "--paper"',
+      );
       const namedPath = join(folder, "named-colors.html");
       await writeFile(namedPath, named);
       await page.goto(pathToFileURL(namedPath).href);
       assert.equal(await css.isVisible(), false);
-      await paper.fill("#123456");
+      await page.getByLabel("Paper </script>", { exact: true }).fill("#123456");
       assert.equal(await color("--paper"), "#123456");
       assert.deepEqual(errors, []);
     } finally {
