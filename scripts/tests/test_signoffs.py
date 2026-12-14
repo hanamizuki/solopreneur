@@ -18,6 +18,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -319,9 +320,11 @@ class PageChecks(Base):
         cases = [("en", '<section data-item="Overall:"></section>', '"Overall:"'),
                  ("en", '<section data-item="pending:1"></section>', '"pending:1"'),
                  ("en", '<section data-item="Sign-Off"></section>', '"Sign-Off"'),
+                 ("en", '<section data-item="revisions:1"></section>', '"revisions:1"'),
                  ("en", '<section data-item="1" data-choices="Approve|No  choice"></section>', '"No choice"'),
                  ("zh-Hant", '<section data-item="整體："></section>', '"整體："'),
                  ("zh-Hant", '<section data-item="未批：1"></section>', '"未批：1"'),
+                 ("zh-Hant", '<section data-item="修訂文案："></section>', '"修訂文案："'),
                  ("zh-Hant", '<section data-item="1" data-choices="通過|未選"></section>', '"未選"')]
         for lang, page, needle in cases:
             with self.subTest(page):
@@ -351,11 +354,28 @@ class PageChecks(Base):
 class PageBuilding(Base):
     def test_the_embedded_viewer_and_license_fit_the_ui_headroom(self):
         page = signoff.wrap_page(b"", "en", "Gallery", EN, "gallery")
-        viewer = SKILL / "assets" / "viewerjs"
-        for name in ("viewer.min.js", "viewer.min.css", "LICENSE"):
+        viewer = SKILL / "assets" / "photoswipe"
+        for name in ("photoswipe.umd.min.js", "photoswipe.css", "LICENSE"):
             with self.subTest(name=name):
                 self.assertIn((viewer / name).read_text(encoding="utf-8").encode("utf-8"), page)
         self.assertLess(len(page), signoff.UI_HEADROOM)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to exercise the browser diff")
+    def test_copy_diff_keeps_the_unchanged_suffix_after_a_single_char_edit(self):
+        page = Path(signoff.PAGE_TEMPLATE).read_text(encoding="utf-8")
+        start = page.index("  var segmenter")
+        diff = page[start:page.index("  function build()", start)]
+        assertions = """
+const assert = require("node:assert/strict");
+const document = { createElement: tag => ({ tag }) };
+const panel = { children: [], replaceChildren() { this.children = []; },
+                append(child) { this.children.push(child); } };
+paintDiff(panel, "「今天」仍然完整", "「天」仍然完整");
+assert.deepEqual(panel.children, ["「", { tag: "del", textContent: "今" }, "天」仍然完整"]);
+paintDiff(panel, "「天」仍然完整", "「今天」仍然完整");
+assert.deepEqual(panel.children, ["「", { tag: "ins", textContent: "今" }, "天」仍然完整"]);
+"""
+        subprocess.run(["node", "-"], input=diff + assertions, encoding="utf-8", check=True)
 
     def test_the_wrapper_fills_every_token_in_both_languages(self):
         for lang in signoff.LANGS:
