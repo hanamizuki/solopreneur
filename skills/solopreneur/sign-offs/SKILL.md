@@ -144,6 +144,8 @@ Put one direct-child `<textarea data-copy-source>` in each item that needs a
 diff and fill it with the exact wording under review. Put separate copies or
 languages in separate items if they need independent review. Escape `&` and
 `<` as HTML entities and keep the original line breaks inside the field.
+If the copy starts with a newline, add one extra newline after the opening
+tag because the browser skips the first one.
 
 ```html
 <section data-item="welcome">

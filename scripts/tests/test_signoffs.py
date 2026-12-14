@@ -375,7 +375,7 @@ assert.deepEqual(panel.children, ["「", { tag: "del", textContent: "今" }, "�
 paintDiff(panel, "「天」仍然完整", "「今天」仍然完整");
 assert.deepEqual(panel.children, ["「", { tag: "ins", textContent: "今" }, "天」仍然完整"]);
 """
-        subprocess.run(["node", "-"], input=diff + assertions, text=True, check=True)
+        subprocess.run(["node", "-"], input=diff + assertions, encoding="utf-8", check=True)
 
     def test_the_wrapper_fills_every_token_in_both_languages(self):
         for lang in signoff.LANGS:

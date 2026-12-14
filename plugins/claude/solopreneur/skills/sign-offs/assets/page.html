@@ -39,9 +39,9 @@ img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);di
 #so-image-preview form{text-align:right;margin-bottom:8px}
 #so-image-preview button{width:44px;height:44px;font:inherit;font-size:24px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);cursor:pointer}
 #so-image-preview img{max-height:calc(100vh - 86px);max-height:calc(100dvh - 86px);object-fit:contain;touch-action:pinch-zoom}
-.pswp img{border:0;border-radius:0}
-.pswp__so-thumbnails{position:absolute;z-index:10;inset:auto 0 max(10px,env(safe-area-inset-bottom));display:flex;justify-content:center;gap:8px;pointer-events:none}
-.pswp__so-thumbnails button{width:44px;height:52px;padding:2px;border:2px solid #999;border-radius:6px;background:#111;cursor:pointer;pointer-events:auto}
+.pswp img{border:0;border-radius:0;object-fit:contain}
+.pswp__so-thumbnails{position:absolute;z-index:10;inset:auto 0 max(10px,env(safe-area-inset-bottom));display:flex;gap:8px;width:max-content;max-width:100%;margin:auto;padding:2px 4px;overflow-x:auto;touch-action:pan-x}
+.pswp__so-thumbnails button{flex:none;width:44px;height:52px;padding:2px;border:2px solid #999;border-radius:6px;background:#111;cursor:pointer;pointer-events:auto}
 .pswp__so-thumbnails button[aria-pressed=true]{border-color:#fff}
 .pswp__so-thumbnails img{width:100%;height:100%;object-fit:cover}
 table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
@@ -165,8 +165,11 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     if (thumbnailSrc !== link.href || !thumbnail.naturalWidth) {
       full = new Image();
       full.src = link.href;
-      // Keep a broken image in the gallery so PhotoSwipe can show its error and users can keep browsing.
-      await full.decode().catch(function () {});
+      // shortcut: wait briefly for dimensions, then let PhotoSwipe load or report slow and broken images.
+      var timer;
+      await Promise.race([full.decode().catch(function () {}),
+        new Promise(function (resolve) { timer = setTimeout(resolve, 250); })]);
+      clearTimeout(timer);
     }
     return { src: link.href, width: full.naturalWidth || thumbnail.naturalWidth || 640,
       height: full.naturalHeight || thumbnail.naturalHeight || 480, msrc: thumbnailSrc,
@@ -190,6 +193,14 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     });
     gallery.on('verticalDrag', function (event) {
       if (event.panY < gallery.currSlide.bounds.center.y) event.preventDefault();
+    });
+    gallery.on('loadComplete', function (event) {
+      var slide = event.slide, image = event.content.element;
+      if (event.isError || !image.naturalWidth ||
+          (slide.data.width === image.naturalWidth && slide.data.height === image.naturalHeight)) return;
+      slide.data.width = image.naturalWidth;
+      slide.data.height = image.naturalHeight;
+      queueMicrotask(function () { if (gallery.isOpen && !gallery.isDestroying) gallery.refreshSlideContent(slide.index); });
     });
     gallery.on('destroy', function () { selected.focus({ preventScroll: true }); });
     gallery.on('uiRegister', function () {
@@ -220,6 +231,11 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     gallery.init();
   }
 
+  function cancelPendingGallery() {
+    if (pendingGallery) pendingGallery.link.removeAttribute('aria-busy');
+    pendingGallery = null;
+  }
+
   document.querySelector('main').addEventListener('click', function (event) {
     if (!imagePreview.showModal || event.defaultPrevented || event.button ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -235,29 +251,26 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
       });
       if (links.length > 1) {
         if (pendingGallery && pendingGallery.link === link) return;
+        cancelPendingGallery();
         var request = { link: link };
         pendingGallery = request;
         link.setAttribute('aria-busy', 'true');
         Promise.all(links.map(gallerySlide)).then(function (slides) {
-          if (pendingGallery !== request) {
-            if (!pendingGallery || pendingGallery.link !== link) link.removeAttribute('aria-busy');
-            return;
-          }
-          link.removeAttribute('aria-busy');
-          pendingGallery = null;
+          if (pendingGallery !== request) return;
+          cancelPendingGallery();
           if (document.activeElement === link) showGallery(slides, links.indexOf(link), link);
         });
         return;
       }
     }
-    pendingGallery = null;
+    cancelPendingGallery();
     previewImage.alt = thumbnail.alt;
     previewImage.src = link.href;
     imagePreview.showModal();
   });
 
   document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') pendingGallery = null;
+    if (event.key === 'Escape') cancelPendingGallery();
   });
 
   var copyEditors = new Map();
@@ -267,7 +280,11 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     if (seen[k] && dups.indexOf(k) < 0) dups.push(k);
     seen[k] = true;
     var editor = s.querySelector(':scope > textarea[data-copy-source]');
-    if (editor) { editor.readOnly = true; copyEditors.set(k, editor); }
+    if (editor) {
+      editor.defaultValue = editor.defaultValue.replace(/\r\n?/g, '\n');
+      editor.readOnly = true;
+      copyEditors.set(k, editor);
+    }
   });
 
   function fmt(text, vars) {
@@ -446,7 +463,8 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
       if (!st.c) { pending.push(k); if (note) lines.push(k + ' ' + S.notChosen + ' — ' + note); return; }
       lines.push(k + ' ' + st.c + (note ? ' — ' + note : ''));
     });
-    if (Object.keys(drafts).length) lines.push(S.copyEdits + JSON.stringify(drafts));
+    if (Object.keys(drafts).length) lines.push(S.copyEdits + JSON.stringify(drafts)
+      .replace(/[\u0085\u2028\u2029]/g, function (c) { return '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'); }));
     if (pending.length) lines.push(S.pending + pending.join(S.listSep));
     var ov = state.overall.trim();
     if (ov) lines.push(S.overall + ov);
