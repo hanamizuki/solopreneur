@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/android/skills
 - **Source path**: `jetpack-compose/migration/migrate-xml-views-to-jetpack-compose`
-- **Pinned commit**: c72942584fff970dac86ced78b367fce0c441e52
-- **Synced at**: 2026-11-19T11:52:57Z
+- **Pinned commit**: be1f7881aa19e20341208930ef7527eaca102d83
+- **Synced at**: 2026-12-14T16:59:14Z
 - **License**: see `../../vendor/LICENSES/android-skills-LICENSE.txt` (source repo: `src/android-dev/vendor/LICENSES/android-skills-LICENSE.txt`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
