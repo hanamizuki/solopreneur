@@ -31,26 +31,34 @@ section h2{font-size:17px;line-height:1.4;margin:0 0 8px}
 p{margin:0 0 8px}
 img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);display:block}
 .shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:8px 0}
+.shots a[aria-busy=true]{cursor:progress}
 .shots figure{margin:0}.shots figcaption{font-size:13px;color:var(--muted);margin-top:4px}
 #so-image-preview{max-width:calc(100% - 16px);max-height:calc(100% - 16px);padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg)}
 #so-image-preview:not([open]){display:none}
-#so-image-preview::backdrop{background:rgba(0,0,0,.75)}
+#so-image-preview::backdrop{background:rgba(0,0,0,.92)}
 #so-image-preview form{text-align:right;margin-bottom:8px}
 #so-image-preview button{width:44px;height:44px;font:inherit;font-size:24px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);cursor:pointer}
-#so-image-preview img{max-height:calc(100vh - 86px);max-height:calc(100dvh - 86px);object-fit:contain}
-.so-gallery img{border:0;border-radius:0}
-/* Keep controls visible when a host disallows the viewer's embedded icon images. */
-.so-gallery .viewer-prev::before,.so-gallery .viewer-next::before,.so-gallery .viewer-close::before{background:none;color:#fff;font:24px/20px sans-serif;text-align:center}
-.so-gallery .viewer-prev::before{content:'‹'}
-.so-gallery .viewer-next::before{content:'›'}
-.so-gallery .viewer-close::before{content:'×'}
+#so-image-preview img{max-height:calc(100vh - 86px);max-height:calc(100dvh - 86px);object-fit:contain;touch-action:pinch-zoom}
+.pswp img{border:0;border-radius:0}
+.pswp__so-thumbnails{position:absolute;z-index:10;inset:auto 0 max(10px,env(safe-area-inset-bottom));display:flex;justify-content:center;gap:8px;pointer-events:none}
+.pswp__so-thumbnails button{width:44px;height:52px;padding:2px;border:2px solid #999;border-radius:6px;background:#111;cursor:pointer;pointer-events:auto}
+.pswp__so-thumbnails button[aria-pressed=true]{border-color:#fff}
+.pswp__so-thumbnails img{width:100%;height:100%;object-fit:cover}
 table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
 th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 .so-ctl{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .so-ctl button{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer}
 .so-ctl button.on{background:var(--accent);border-color:var(--accent);color:#fff}
-.so-note,#so-overall,#so-out{width:100%;font:inherit;font-size:16px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+.so-note,#so-overall,#so-out,[data-copy-source],.so-copy-diff{width:100%;font:inherit;font-size:16px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 .so-note{margin-top:8px}
+.so-copy{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.so-copy>*{min-width:0}
+.so-copy textarea,.so-copy-diff{display:block;margin:4px 0 0;min-height:14em}
+.so-copy textarea{resize:vertical}
+.so-copy-diff{white-space:pre-wrap;overflow-wrap:anywhere}
+.so-copy-diff del{background:rgba(215,45,60,.22);text-decoration:line-through}
+.so-copy-diff ins{background:rgba(35,150,86,.25);text-decoration:underline}
+@media (max-width:560px){.so-copy{grid-template-columns:1fr}.so-copy textarea,.so-copy-diff{min-height:0}}
 #so-out{margin-top:8px;font:14px/1.5 ui-monospace,Menlo,monospace;min-height:6em;max-height:35vh}
 .so-foot{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
 .so-foot .row{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:12px}
@@ -67,7 +75,7 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
 {{viewerLicense}}
 */
 {{viewerScript}}
-var SignoffViewer = window.Viewer.noConflict();
+var SignoffPhotoSwipe = window.PhotoSwipe;
 </script>
 </head>
 <body>
@@ -105,6 +113,7 @@ var SignoffViewer = window.Viewer.noConflict();
   var gen = document.getElementById('so-gen');
   var items = Array.prototype.slice.call(document.querySelectorAll('section[data-item]'));
   var meta = null, key = null, state = fresh();
+  var pendingGallery = null;
 
   var imagePreview = document.getElementById('so-image-preview');
   var previewImage = imagePreview.querySelector('img');
@@ -117,37 +126,98 @@ var SignoffViewer = window.Viewer.noConflict();
     return /\.(avif|bmp|gif|heic|ico|jpe?g|png|svg|webp)$/i.test(path) ? link.querySelector('img') : null;
   }
 
-  function showGallery(links, selected) {
-    // Detached images keep Viewer.js from intercepting clicks on the review page.
-    var images = document.createElement('div');
-    links.forEach(function (link, index) {
-      var thumbnail = link.querySelector('img');
-      var image = document.createElement('img');
-      image.src = thumbnail.currentSrc || thumbnail.src || link.href;
-      // Viewer.js guesses a filename from the URL when alt is empty.
-      image.alt = thumbnail.alt || fmt(S.numberedImage, { number: index + 1 });
-      image.setAttribute('data-original', link.href);
-      images.appendChild(image);
-    });
-    var gallery = new SignoffViewer(images, {
-      className: 'so-gallery', url: 'data-original', title: false, toolbar: false,
-      navigation: true, loop: false, transition: false,
-      // Viewer.js can preload past the ends of a non-looping gallery.
-      preload: false,
-      shown: function () {
-        var dialog = document.querySelector('.so-gallery[role="dialog"]');
-        dialog.removeAttribute('aria-labelledby');
-        dialog.setAttribute('aria-label', S.imagePreviewLabel);
-        dialog.querySelector('.viewer-close').setAttribute('aria-label', S.closeImagePreview);
-        dialog.querySelector('.viewer-prev').setAttribute('aria-label', S.previousImage);
-        dialog.querySelector('.viewer-next').setAttribute('aria-label', S.nextImage);
-      },
-      hidden: function () {
-        gallery.destroy();
-        selected.focus({ preventScroll: true });
+  function trackTouchSwipe(surface, canStart, finish) {
+    var start = null;
+    surface.addEventListener('touchstart', function (event) {
+      start = event.touches.length === 1 && canStart(event) ? event.touches[0] : null;
+    }, { passive: true });
+    surface.addEventListener('touchcancel', function () { start = null; });
+    surface.addEventListener('touchend', function (event) {
+      var end = event.changedTouches[0];
+      if (start && !event.touches.length && end.identifier === start.identifier) {
+        finish(end.clientX - start.clientX, end.clientY - start.clientY);
+      }
+      start = null;
+    }, { passive: true });
+  }
+
+  function onBackdrop(event) {
+    var rect = imagePreview.getBoundingClientRect();
+    return event.target === imagePreview && (event.clientX < rect.left || event.clientX >= rect.right ||
+        event.clientY < rect.top || event.clientY >= rect.bottom);
+  }
+
+  var pressedBackdrop = false;
+  imagePreview.addEventListener('pointerdown', function (event) { pressedBackdrop = onBackdrop(event); });
+  imagePreview.addEventListener('click', function (event) {
+    if (pressedBackdrop && onBackdrop(event)) imagePreview.close();
+    pressedBackdrop = false;
+  });
+  function swipedDown(dx, dy) { return dy >= 64 && dy > 1.3 * Math.abs(dx); }
+  trackTouchSwipe(previewImage, function () { return true; }, function (dx, dy) {
+    if (swipedDown(dx, dy)) imagePreview.close();
+  });
+
+  async function gallerySlide(link, index) {
+    var thumbnail = linkedThumbnail(link);
+    var thumbnailSrc = thumbnail.currentSrc || thumbnail.src;
+    var full = thumbnail;
+    if (thumbnailSrc !== link.href || !thumbnail.naturalWidth) {
+      full = new Image();
+      full.src = link.href;
+      // Keep a broken image in the gallery so PhotoSwipe can show its error and users can keep browsing.
+      await full.decode().catch(function () {});
+    }
+    return { src: link.href, width: full.naturalWidth || thumbnail.naturalWidth || 640,
+      height: full.naturalHeight || thumbnail.naturalHeight || 480, msrc: thumbnailSrc,
+      alt: thumbnail.alt || fmt(S.numberedImage, { number: index + 1 }) };
+  }
+
+  function showGallery(slides, index, selected) {
+    var gallery = new SignoffPhotoSwipe({
+      dataSource: slides, index: index,
+      bgOpacity: 0.92, spacing: 0.04, loop: false, allowPanToNext: false, pinchToClose: false,
+      showHideAnimationType: 'fade', showAnimationDuration: 180, hideAnimationDuration: 180,
+      closeTitle: S.closeImagePreview, arrowPrevTitle: S.previousImage, arrowNextTitle: S.nextImage, zoomTitle: S.zoomImage, errorMsg: S.imageLoadError,
+      padding: { top: 46, bottom: 76, left: 12, right: 12 },
+      tapAction: function (point, event) {
+        if (!event.target.closest('.pswp__img')) this.close();
       }
     });
-    gallery.view(links.indexOf(selected));
+    gallery.on('afterInit', function () {
+      gallery.element.setAttribute('aria-label', S.imagePreviewLabel);
+      gallery.element.setAttribute('aria-modal', 'true');
+    });
+    gallery.on('verticalDrag', function (event) {
+      if (event.panY < gallery.currSlide.bounds.center.y) event.preventDefault();
+    });
+    gallery.on('destroy', function () { selected.focus({ preventScroll: true }); });
+    gallery.on('uiRegister', function () {
+      gallery.ui.registerElement({
+        name: 'so-thumbnails', appendTo: 'root',
+        onInit: function (strip) {
+          var buttons = slides.map(function (slide, index) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.setAttribute('aria-label', slide.alt);
+            var image = document.createElement('img');
+            image.src = slide.msrc;
+            image.alt = '';
+            button.appendChild(image);
+            button.addEventListener('click', function () { gallery.goTo(index); });
+            strip.appendChild(button);
+            return button;
+          });
+          function updateThumbnails() {
+            buttons.forEach(function (button, index) {
+              button.setAttribute('aria-pressed', String(index === gallery.currIndex));
+            });
+          }
+          gallery.on('change', updateThumbnails);
+        }
+      });
+    });
+    gallery.init();
   }
 
   document.querySelector('main').addEventListener('click', function (event) {
@@ -159,25 +229,45 @@ var SignoffViewer = window.Viewer.noConflict();
     event.preventDefault();
     link.focus({ preventScroll: true });
     var item = link.closest('section[data-item]');
-    if (item && typeof SignoffViewer === 'function') {
+    if (item && typeof SignoffPhotoSwipe === 'function') {
       var links = Array.prototype.filter.call(item.querySelectorAll(imageLink), function (candidate) {
         return candidate.closest('section[data-item]') === item && linkedThumbnail(candidate);
       });
       if (links.length > 1) {
-        showGallery(links, link);
+        if (pendingGallery && pendingGallery.link === link) return;
+        var request = { link: link };
+        pendingGallery = request;
+        link.setAttribute('aria-busy', 'true');
+        Promise.all(links.map(gallerySlide)).then(function (slides) {
+          if (pendingGallery !== request) {
+            if (!pendingGallery || pendingGallery.link !== link) link.removeAttribute('aria-busy');
+            return;
+          }
+          link.removeAttribute('aria-busy');
+          pendingGallery = null;
+          if (document.activeElement === link) showGallery(slides, links.indexOf(link), link);
+        });
         return;
       }
     }
+    pendingGallery = null;
     previewImage.alt = thumbnail.alt;
     previewImage.src = link.href;
     imagePreview.showModal();
   });
 
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') pendingGallery = null;
+  });
+
+  var copyEditors = new Map();
   var seen = Object.create(null), dups = [];
   items.forEach(function (s) {
     var k = s.getAttribute('data-item').trim();
     if (seen[k] && dups.indexOf(k) < 0) dups.push(k);
     seen[k] = true;
+    var editor = s.querySelector(':scope > textarea[data-copy-source]');
+    if (editor) { editor.readOnly = true; copyEditors.set(k, editor); }
   });
 
   function fmt(text, vars) {
@@ -224,6 +314,64 @@ var SignoffViewer = window.Viewer.noConflict();
     progress.textContent = items.length ? fmt(S.progress, { done: done, total: items.length }) : '';
   }
 
+  var segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
+  function graphemes(text) {
+    return segmenter ? Array.from(segmenter.segment(text), function (part) { return part.segment; }) : Array.from(text);
+  }
+
+  function paintDiff(panel, original, revised) {
+    panel.replaceChildren();
+    if (original === revised) { panel.textContent = original; return; }
+    var before = graphemes(original), after = graphemes(revised), prefix = 0, suffix = 0;
+    while (prefix < Math.min(before.length, after.length) && before[prefix] === after[prefix]) prefix++;
+    while (suffix < Math.min(before.length, after.length) - prefix &&
+        before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++;
+    var a = before.slice(prefix, before.length - suffix);
+    var b = after.slice(prefix, after.length - suffix);
+    panel.append(before.slice(0, prefix).join(''));
+
+    var operation = '', run = [];
+    function flush() {
+      if (!run.length) return;
+      if (operation) {
+        var el = document.createElement(operation);
+        el.textContent = run.join('');
+        panel.append(el);
+      } else panel.append(run.join(''));
+      run = [];
+    }
+    function append(next, text) {
+      if (next !== operation) flush();
+      operation = next;
+      run.push(text);
+    }
+
+    var columns = b.length + 1;
+    // shortcut: group a very large changed block as one replacement, upgrade if long documents become common.
+    if (a.length && b.length && (a.length + 1) * columns <= 250000) {
+      var lengths = new Uint16Array((a.length + 1) * columns);
+      for (var i = a.length - 1; i >= 0; i--) {
+        for (var j = b.length - 1; j >= 0; j--) {
+          var cell = i * columns + j;
+          lengths[cell] = a[i] === b[j] ? 1 + lengths[cell + columns + 1] :
+            Math.max(lengths[cell + columns], lengths[cell + 1]);
+        }
+      }
+      var x = 0, y = 0;
+      while (x < a.length || y < b.length) {
+        if (x < a.length && y < b.length && a[x] === b[y]) { append('', a[x++]); y++; }
+        else if (x < a.length && (y === b.length ||
+            lengths[(x + 1) * columns + y] >= lengths[x * columns + y + 1])) append('del', a[x++]);
+        else append('ins', b[y++]);
+      }
+    } else {
+      if (a.length) append('del', a.join(''));
+      if (b.length) append('ins', b.join(''));
+    }
+    flush();
+    if (suffix) panel.append(before.slice(-suffix).join(''));
+  }
+
   function build() {
     items.forEach(function (s) {
       var k = s.getAttribute('data-item').trim();
@@ -242,6 +390,34 @@ var SignoffViewer = window.Viewer.noConflict();
       note.className = 'so-note'; note.type = 'text'; note.placeholder = S.notePlaceholder;
       note.setAttribute('aria-label', fmt(S.noteLabel, { id: k }));
       note.addEventListener('input', function () { entry(k).n = note.value; save(); });
+      var editor = copyEditors.get(k);
+      if (editor) {
+        var layout = document.createElement('div');
+        layout.className = 'so-copy';
+        var label = document.createElement('label');
+        label.textContent = S.copyLabel;
+        var comparison = document.createElement('div');
+        comparison.textContent = S.diffLabel;
+        var diff = document.createElement('pre');
+        diff.className = 'so-copy-diff';
+        diff.setAttribute('role', 'region');
+        diff.setAttribute('aria-label', S.diffLabel);
+        editor.before(layout);
+        label.append(editor);
+        comparison.append(diff);
+        layout.append(label, comparison);
+        editor.readOnly = false;
+        var saved = state.items[k];
+        if (saved && typeof saved.copy === 'string') editor.value = saved.copy;
+        paintDiff(diff, editor.defaultValue, editor.value);
+        editor.addEventListener('input', function () {
+          var st = entry(k);
+          if (editor.value === editor.defaultValue) delete st.copy;
+          else st.copy = editor.value;
+          paintDiff(diff, editor.defaultValue, editor.value);
+          save();
+        });
+      }
       function paint() {
         var st = state.items[k] || {};
         buttons.forEach(function (b) {
@@ -260,14 +436,17 @@ var SignoffViewer = window.Viewer.noConflict();
 
   function compose() {
     var lines = ['sign-off ' + meta.id + ' r' + meta.revision];
-    var pending = [];
+    var pending = [], drafts = Object.create(null);
     items.forEach(function (s) {
       var k = s.getAttribute('data-item').trim();
       var st = state.items[k] || {};
+      var editor = copyEditors.get(k);
+      if (editor && typeof st.copy === 'string' && st.copy !== editor.defaultValue) drafts[k] = st.copy;
       var note = oneLine(st.n);
       if (!st.c) { pending.push(k); if (note) lines.push(k + ' ' + S.notChosen + ' — ' + note); return; }
       lines.push(k + ' ' + st.c + (note ? ' — ' + note : ''));
     });
+    if (Object.keys(drafts).length) lines.push(S.copyEdits + JSON.stringify(drafts));
     if (pending.length) lines.push(S.pending + pending.join(S.listSep));
     var ov = state.overall.trim();
     if (ov) lines.push(S.overall + ov);

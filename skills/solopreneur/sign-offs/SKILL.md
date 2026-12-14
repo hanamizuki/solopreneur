@@ -1,6 +1,6 @@
 ---
 name: sign-offs
-description: Publish a temporary review page when a decision needs the reader to look at screenshots, compare designs, or rule on several items one by one. Each item gets approve / revise / reject (or custom) buttons and a note, and the page builds one structured reply the reader pastes back. Pages expire after 7 days by default. Publishes to a local folder until configured, to a folder an existing web server serves, or to the bundled server behind Tailscale Serve or any reverse proxy. Use for e2e test results, screenshot comparisons, copy or design sign-off, and batches of trade-offs. A choice that fits in plain text needs no page, and documents meant to last belong in preview.
+description: Publish a temporary review page when a decision needs the reader to look at screenshots, compare designs, or rule on several items one by one. Each item gets approve / revise / reject (or custom) buttons and a note, copy review items can offer inline editing with a live diff, and the page builds one structured reply the reader pastes back. Pages expire after 7 days by default. Publishes to a local folder until configured, to a folder an existing web server serves, or to the bundled server behind Tailscale Serve or any reverse proxy. Use for e2e test results, screenshot comparisons, copy or design sign-off, and batches of trade-offs. A choice that fits in plain text needs no page, and documents meant to last belong in preview.
 ---
 
 # sign-offs
@@ -14,6 +14,8 @@ to you.
 | Situation | Use |
 |---|---|
 | The reader must see screenshots, compare screens, or rule item by item | **this skill** |
+| The reader may want to supply the exact final wording of existing copy | **this skill**, with an editable diff |
+| The reader only needs to approve, choose between fixed alternatives, or leave feedback | Standard item choices and a note |
 | Two to four options that plain text explains | ask in the conversation, no page |
 | A proposal, plan or document meant to last | `preview` |
 
@@ -112,8 +114,11 @@ the publisher adds the header, buttons, reply builder and styles:
 - Images live inside `$W` and use relative paths. Wrap a thumbnail in an
   `<a href>` pointing to the full image so it opens in the page's lightbox.
   Multiple linked thumbnails in the same item share a gallery. The reader
-  starts on the clicked image and moves through the item with thumbnails or
-  the left and right arrow keys. Closing it keeps their input intact.
+  starts on the clicked image and moves through the item with thumbnails,
+  the left and right arrow keys, or a horizontal swipe at the fitted size.
+  The adjacent image slides in as the reader drags. A downward swipe at the
+  fitted size, a tap outside the image, the close button or Escape dismisses
+  the preview and keeps the reader’s input intact.
   Shrink screenshots first (macOS:
   `sips -Z 1600 -s format jpeg -s formatOptions 80 in.png --out "$W/shots/1-ios.jpg"`).
 - `.shots` (an image grid) and plain tables are already styled; a `<style>`
@@ -127,6 +132,32 @@ the publisher adds the header, buttons, reply builder and styles:
   It must also stop building replies once `expiresAt` (in the same metadata) has
   passed: on `local` and `static` nothing else enforces expiry.
 
+## Review editable copy
+
+Use an editable diff when there is already a draft and the reader may want to
+supply final wording directly, for example an app prompt, announcement or
+caption. Use the normal choices and note for approval, comments, and choosing
+between fixed variants. Include screenshots alongside the editor when the
+reader also needs to see where the wording appears.
+
+Put one direct-child `<textarea data-copy-source>` in each item that needs a
+diff and fill it with the exact wording under review. Put separate copies or
+languages in separate items if they need independent review. Escape `&` and
+`<` as HTML entities and keep the original line breaks inside the field.
+
+```html
+<section data-item="welcome">
+  <h2>Welcome announcement</h2>
+  <textarea data-copy-source rows="5">Welcome back.
+Your records are ready to view.</textarea>
+</section>
+```
+
+The editor and live changes sit side by side on wide screens and stack on
+phones. The page saves edits with the other review input. The reply includes
+the full revised copy with its line breaks. Editing alone records a wording
+suggestion, and the reviewer can still choose a decision for the item.
+
 ## Publish
 
 ```bash
@@ -138,7 +169,7 @@ The dry run only checks: missing files, `file://`, root-absolute and folder
 links (name the file: `details/index.html`, not `details/`), links leaving the
 folder or a `<base href>` moving them, symlinks, pipes and other special files, dot files, the 30 MB cap,
 heavy images, duplicate item ids or ids with spaces, ids that read as the
-reply's own lines (`sign-off`, or starting with `Pending:` or `Overall:`) and
+reply's own lines (`sign-off`, or starting with `Pending:`, `Overall:` or `Revisions:`) and
 choices named `no choice` (these words follow `lang`), `data-item` outside a
 `<section>`, and the title length (120 characters). The slug is lowercase letters, digits and
 hyphens, at most 12 characters; the page id adds a random suffix (`e2e-sync-k3f`).
@@ -165,6 +196,7 @@ sign-off e2e-sync-k3f r2
 2 Revise — rename the button to "Reconnect"
 A2 Fold into existing
 4 no choice — only left a note
+Revisions: {"2":"Welcome back.\nYour records are ready to view."}
 Pending: 4, 5
 Overall: …
 ```
@@ -173,9 +205,13 @@ Overall: …
   reader they reviewed an older version and send the current link.
 - One line per decided item: id, choice, then ` — note` when there is one. An
   item with only a note says `no choice`.
+- `Revisions:` is a JSON object keyed by item id with the complete revised
+  text for each edited item. Read the JSON string value to preserve newlines
+  and an intentional empty replacement. Use the accompanying choice, if any,
+  to determine whether the revision was approved or proposed.
 - `Pending:` lists undecided ids; everything after `Overall:` is the overall
   comment and may span lines.
-- With `"lang": "zh-Hant"` the keywords are `未選`, `未批：` and `整體：`, and ids
+- With `"lang": "zh-Hant"` the keywords are `未選`, `修訂文案：`, `未批：` and `整體：`, and ids
   are joined with `、`. The reader may also just answer in their own words.
 
 ## Update or remove

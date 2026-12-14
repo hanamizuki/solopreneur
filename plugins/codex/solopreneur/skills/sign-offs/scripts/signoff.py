@@ -632,11 +632,12 @@ def check_content(index, raw, strings):
         raise PublishError("item ids cannot contain spaces: %s" % ", ".join(json.dumps(i, ensure_ascii=False) for i in spaced),
                            "use short ids such as 1, 2, A3")
     # The reply's own lines start with these: an item "Overall:" would answer "Overall: Approve".
-    pending, overall = strings["pending"].strip(), strings["overall"].strip()
-    marked = [i for i in ids if i.lower() == "sign-off" or i.lower().startswith((pending.lower(), overall.lower()))]
+    markers = tuple(strings[key].strip() for key in ("pending", "overall", "copyEdits"))
+    prefixes = tuple(marker.lower() for marker in markers)
+    marked = [i for i in ids if i.lower() == "sign-off" or i.lower().startswith(prefixes)]
     if marked:
-        raise PublishError("item ids cannot be sign-off or start with %s or %s, which begin the reply's own lines: %s"
-                           % (pending, overall, ", ".join(json.dumps(i, ensure_ascii=False) for i in marked)),
+        raise PublishError("item ids cannot be sign-off or start with %s, which begin the reply's own lines: %s"
+                           % (", ".join(markers), ", ".join(json.dumps(i, ensure_ascii=False) for i in marked)),
                            "use short ids such as 1, 2, A3")
     dups = sorted({i for i in ids if ids.count(i) > 1})
     if dups:
@@ -672,8 +673,8 @@ def wrap_page(content, lang, title, strings, content_id):
     values = {"content": content.decode("utf-8"), "strings": server.script_json(strings), "lang": lang,
               "title": html.escape(title), "contentId": content_id}
     # Inline these assets so the wrapped page works over file:// and without a CDN.
-    viewer_dir = os.path.join(os.path.dirname(PAGE_TEMPLATE), "viewerjs")
-    for token, filename in (("viewerStyle", "viewer.min.css"), ("viewerScript", "viewer.min.js"),
+    viewer_dir = os.path.join(os.path.dirname(PAGE_TEMPLATE), "photoswipe")
+    for token, filename in (("viewerStyle", "photoswipe.css"), ("viewerScript", "photoswipe.umd.min.js"),
                             ("viewerLicense", "LICENSE")):
         with open(os.path.join(viewer_dir, filename), encoding="utf-8") as f:
             values[token] = f.read()

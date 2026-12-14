@@ -11,7 +11,7 @@
     "replyToLine": "When done: {replyTo}",
     "defaultReplyTo": "Paste it back where this link came from",
     "duplicateIds": "This page repeats item ids: {ids}. Replies would be ambiguous — ask the agent to fix the page.",
-    "storageBlocked": "This browser won't save your progress (private browsing?). Reloading will clear your choices.",
+    "storageBlocked": "This browser won’t save your progress. Reloading will clear your edits and choices.",
     "progress": "{done}/{total} reviewed",
     "notePlaceholder": "Note (optional)",
     "noteLabel": "Note for {id}",
@@ -43,7 +43,12 @@
     "expiredBody": "{title} (revision {revision}) expired on {when}. To see it again, ask the agent that published it to publish it again.",
     "expiredLink": "See other pages waiting for review",
     "indexRow": "Revision {revision} · updated {updated} · expires {expires}",
-    "sep": " · "
+    "sep": " · ",
+    "copyLabel": "Copy",
+    "diffLabel": "Changes",
+    "copyEdits": "Revisions: ",
+    "zoomImage": "Toggle image zoom",
+    "imageLoadError": "This image could not be loaded."
   },
   "zh-Hant": {
     "choices": [
@@ -57,7 +62,7 @@
     "replyToLine": "批完：{replyTo}",
     "defaultReplyTo": "貼回傳這個連結給你的地方",
     "duplicateIds": "頁面有重複的項目代號：{ids}，回覆會分不清，請 agent 修正。",
-    "storageBlocked": "瀏覽器不讓存進度（可能是私密瀏覽），重新整理會清掉已選的項目",
+    "storageBlocked": "瀏覽器無法儲存進度，重新整理會清掉改稿和選擇。",
     "progress": "已批 {done}／{total}",
     "notePlaceholder": "備註（選填）",
     "noteLabel": "{id} 的備註",
@@ -89,6 +94,11 @@
     "expiredBody": "{title}（第 {revision} 版）在 {when} 到期。要再看，請發這張頁的 agent 重新發布。",
     "expiredLink": "看其他待批閱的頁面",
     "indexRow": "第 {revision} 版・{updated} 更新・{expires} 到期",
-    "sep": "・"
+    "sep": "・",
+    "copyLabel": "文案",
+    "diffLabel": "修改差異",
+    "copyEdits": "修訂文案：",
+    "zoomImage": "切換圖片縮放",
+    "imageLoadError": "無法載入這張圖片。"
   }
 }
