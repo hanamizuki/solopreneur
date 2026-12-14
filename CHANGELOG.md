@@ -8,6 +8,13 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2026-12-14 — Auto-growing sign-off notes
+
+### solopreneur 0.6.9 → 0.6.10
+
+On new `/sign-offs` pages, item notes start at one line and grow as you add line breaks, up to five visible lines. Longer notes scroll within the field. Copied replies preserve paragraphs, blank lines, and indentation.
+(#222)
+
 ## 2026-12-14 — Editable copy reviews and swipe-to-browse galleries
 
 ### solopreneur 0.6.8 → 0.6.9
