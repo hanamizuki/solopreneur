@@ -8,6 +8,13 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2026-12-14 — Editable copy reviews and swipe-to-browse galleries
+
+### solopreneur 0.6.8 → 0.6.9
+
+On new `/sign-offs` pages, reviewers can edit draft copy in place and see additions and deletions as they type. The copied reply includes the full revised wording. In screenshot galleries, the next image slides into view as you drag. Pinch to zoom, or swipe down to close when the image fits the screen.
+(#221)
+
 ## 2026-12-14 — sign-offs image galleries
 
 ### solopreneur 0.6.7 → 0.6.8
