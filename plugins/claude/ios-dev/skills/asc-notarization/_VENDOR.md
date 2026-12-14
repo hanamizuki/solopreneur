@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/rorkai/app-store-connect-cli-skills
 - **Source path**: `skills/asc-notarization`
-- **Pinned commit**: 6d1c3c55fe4590fcbc3e3115de18c5721a73c23b
-- **Synced at**: 2026-11-19T15:09:57Z
+- **Pinned commit**: c4dde4ddd467f5d7361c7d712089905f4b27fac8
+- **Synced at**: 2026-12-14T16:59:03Z
 - **License**: see `../../vendor/LICENSES/app-store-connect-cli-skills-LICENSE` (source repo: `src/ios-dev/vendor/LICENSES/app-store-connect-cli-skills-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
