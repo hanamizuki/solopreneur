@@ -53,6 +53,7 @@
       "android-dev:testing",
       "android-dev:viewmodel",
       "android-dev:xml-to-compose-migration",
+      "designer:palette",
       "designer:taste-skill",
       "ios-dev:apple-design",
       "ios-dev:asc-app-create-ui",
@@ -445,6 +446,28 @@
         "codex-app": []
       },
       "optionalEnhancements": []
+    },
+    "designer:palette": {
+      "support": {
+        "claude-code": "full",
+        "codex-exec": "full",
+        "codex-tui": "full",
+        "codex-app": "full"
+      },
+      "publication": {
+        "codex": "include"
+      },
+      "sharedContract": "skills/designer/palette/SKILL.md",
+      "platformResources": [
+        "skills/designer/palette/SKILL.md",
+        "skills/designer/palette/assets/palette.html"
+      ],
+      "acceptance": {
+        "claude-code": ["docs/spec/2026-12-14-palette.md#claude-code", "scripts/tests/test-palette-browser.cjs"],
+        "codex-exec": ["docs/spec/2026-12-14-palette.md#codex-exec", "scripts/tests/test-palette-browser.cjs"],
+        "codex-tui": ["docs/spec/2026-12-14-palette.md#codex-tui", "scripts/tests/test-palette-browser.cjs"],
+        "codex-app": ["docs/spec/2026-12-14-palette.md#codex-app", "scripts/tests/test-palette-browser.cjs"]
+      }
     },
     "ios-dev:ios-patterns": {
       "support": {

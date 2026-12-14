@@ -65,6 +65,7 @@ jq -e '
   [.plugins[] | {name, path: .source.path}]
   == [
        {name: "solopreneur",  path: "./plugins/codex/solopreneur"},
+       {name: "designer",     path: "./plugins/codex/designer"},
        {name: "ios-dev",      path: "./plugins/codex/ios-dev"},
        {name: "android-dev",  path: "./plugins/codex/android-dev"},
        {name: "ai-engineer",  path: "./plugins/codex/ai-engineer"},
@@ -79,7 +80,7 @@ generated_skills="$(
 [[ "$generated_skills" == $'autopilot\nfilter-canary\ngreenlight\nhandoff\nmerge-pr\nperspective\nplan-review\npost-mortem\npreview\nsign-offs\nspecialist-review' ]]
 [[ -f "$FIXTURE_ROOT/plugins/codex/solopreneur/skills/autopilot/SKILL.md" ]]
 
-# The four specialist plugins publish a knowledge subset, so each generated tree
+# The specialist plugins publish a subset, so each generated tree
 # must hold exactly its include set — an over-broad filter would ship the
 # release-automation families (asc-*, gplay-*) that were never accepted.
 assert_codex_skills() {
@@ -93,6 +94,7 @@ assert_codex_skills() {
     exit 1
   fi
 }
+assert_codex_skills designer "palette "
 assert_codex_skills ios-dev "ios-patterns "
 assert_codex_skills ai-engineer "senior-prompt-engineer "
 assert_codex_skills neo4j-dev "neo4j-cypher "
