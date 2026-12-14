@@ -8,6 +8,13 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2026-12-15 — Palette color explorer
+
+### designer 0.1.12 → 0.1.13
+
+Palette lets you try colors on your own interfaces, brand materials, slides, and artwork in an offline preview. Edit colors live, compare with the original, check contrast, and download a JSON or CSS draft. Available in Claude Code and Codex.
+(#223)
+
 ## 2026-12-14 — Auto-growing sign-off notes
 
 ### solopreneur 0.6.9 → 0.6.10
