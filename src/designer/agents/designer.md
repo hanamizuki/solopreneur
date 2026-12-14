@@ -21,6 +21,9 @@ skip it and proceed with remaining skills plus built-in knowledge.
 
 Always available — ships with this plugin. Invoke with `designer:<name>`.
 
+- `designer:palette` — Try and compare colors on a local sample of the user's
+  interface, brand, slide, or artwork and export the draft palette.
+
 Vendored from third-party sources (see `vendor/manifest.json` for
 upstream URLs and pinned commits; `scripts/sync-vendored.sh` re-pulls):
 

@@ -16,7 +16,7 @@
     {
       "name": "designer",
       "source": "./plugins/claude/designer",
-      "description": "UI/UX design expertise. Ships the designer agent and 2 vendored third-party design skills (impeccable + taste-skill).",
+      "description": "Design tools for interfaces, branding, and visual work, including the Palette color explorer.",
       "license": "MIT"
     },
     {

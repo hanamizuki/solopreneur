@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Palette</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #efefeb;
+      color: #22251e;
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr);
+      gap: 1rem;
+      max-width: 96rem;
+      margin: auto;
+      padding: clamp(.75rem, 2.5vw, 2rem);
+      align-items: start;
+    }
+    .panel, #palette-preview {
+      background: #fff;
+      border: 1px solid #d9dcd3;
+      border-radius: .875rem;
+    }
+    .panel {
+      position: sticky;
+      top: 1rem;
+      max-height: calc(100dvh - 2rem);
+      overflow: auto;
+      padding: 1.25rem;
+    }
+    .panel h1 { margin: 0 0 1rem; font-size: 1.625rem; letter-spacing: -.05em; }
+    .controls { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+    .panel button, .panel select, .panel input { font: inherit; }
+    .panel button, .panel select, .color-value {
+      min-height: 2.5rem;
+      padding: .375rem .625rem;
+      background: #fff;
+      border: 1px solid #82867c;
+      border-radius: .375rem;
+      color: #22251e;
+    }
+    .panel button { cursor: pointer; }
+    .panel button:hover:not(:disabled) { background: #f0f2ec; color: #22251e; }
+    .panel button:disabled { cursor: default; opacity: .6; }
+    .panel button[aria-pressed="true"], .panel .download {
+      background: #22251e;
+      border-color: #22251e;
+      color: #fff;
+    }
+    .panel :focus-visible, #palette-preview:focus-visible { outline: 2px solid #264c9a; outline-offset: 2px; }
+    .panel [hidden] { display: none; }
+    .preset { display: grid; gap: .375rem; }
+    .colors { margin: 0; padding: 0; border: 0; min-width: 0; }
+    .colors legend { padding: 0 0 .375rem; font-weight: 600; }
+    .color-row {
+      display: grid;
+      grid-template-columns: 2.5rem minmax(0, 1fr);
+      align-items: end;
+      gap: .625rem;
+      margin-bottom: .625rem;
+    }
+    .color-field { display: grid; min-width: 0; gap: .1875rem; font-size: .875rem; }
+    .panel .color-value { width: 100%; font-family: ui-monospace, monospace; }
+    .color-value[aria-invalid="true"] { border-color: #aa1231; }
+    .swatch, .picker {
+      display: block;
+      width: 2.5rem;
+      height: 2.5rem;
+      border: 1px solid #82867c;
+      border-radius: .375rem;
+    }
+    .picker { margin: 0; padding: .125rem; background: #fff; cursor: pointer; }
+    .checks { margin: 1rem 0 0; padding: 1rem 0 0; border-top: 1px solid #d9dcd3; }
+    .checks h2 { margin: 0; font-size: 1rem; }
+    .checks ul { margin: .375rem 0 0; padding-left: 1.25rem; font-size: .875rem; }
+    .checks [data-fails] { color: #aa1231; }
+    .error { margin: .375rem 0 0; color: #aa1231; font-size: .875rem; }
+    @media (max-width: 46rem) {
+      html { scroll-padding-top: 46svh; }
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .panel { position: static; max-height: none; }
+      #palette-preview {
+        position: sticky;
+        top: .5rem;
+        z-index: 1;
+        grid-row: 1;
+        max-height: 42svh;
+        overflow: auto;
+      }
+      #palette-preview .sample { min-height: 0; }
+    }
+    /* Sample styles */
+    #palette-preview .sample {
+      min-height: 28rem;
+      display: grid;
+      align-content: center;
+      gap: 2rem;
+      padding: clamp(1.5rem, 9vw, 7rem);
+      border-radius: inherit;
+      background: var(--paper);
+      color: var(--ink);
+    }
+    #palette-preview .sample h2 {
+      margin: 0;
+      font: 500 clamp(2.5rem, 7vw, 6rem)/1 Georgia, serif;
+      letter-spacing: -.06em;
+    }
+    #palette-preview .sample p { margin: .5rem 0 0; font-size: 1.125rem; }
+    #palette-preview .sample-mark {
+      width: min(100%, 15rem);
+      aspect-ratio: 2;
+      display: grid;
+      place-items: center;
+      border-radius: .5rem;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font: 500 clamp(1rem, 4vw, 1.5rem)/1 Georgia, serif;
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+  <main class="workspace">
+    <section class="panel" aria-labelledby="palette-title">
+      <h1 id="palette-title">Palette</h1>
+      <label class="preset" id="preset-control" hidden>Starting palette
+        <select id="preset"></select>
+      </label>
+      <div class="controls">
+        <button type="button" id="compare" aria-pressed="false">View original</button>
+        <button type="button" id="reset">Reset draft</button>
+      </div>
+      <fieldset class="colors" id="colors" disabled>
+        <legend>Colors</legend>
+      </fieldset>
+      <p class="error" role="status" id="color-error" hidden>Enter a concrete CSS color.</p>
+      <div class="controls">
+        <button type="button" class="download" id="download-json" disabled>Download JSON</button>
+        <button type="button" id="download-css" disabled hidden>Download CSS</button>
+      </div>
+      <section class="checks" id="checks" aria-labelledby="contrast-title" hidden>
+        <h2 id="contrast-title">Contrast</h2>
+        <ul></ul>
+      </section>
+      <p class="error" role="alert" id="setup-error" hidden>The palette data could not be loaded.</p>
+    </section>
+    <section id="palette-preview" aria-label="Palette preview" tabindex="0">
+      <!-- Sample markup -->
+      <article class="sample">
+        <div>
+          <h2>Fieldwork</h2>
+          <p>Visual identity for a garden studio</p>
+        </div>
+        <div class="sample-mark">Fieldwork</div>
+      </article>
+    </section>
+  </main>
+  <script type="application/json" id="palette-data">
+    {
+      "colors": [
+        { "name": "--paper", "label": "Paper", "value": "#F4F0E8" },
+        { "name": "--ink", "label": "Text", "value": "#2D3529" },
+        { "name": "--accent", "label": "Accent", "value": "#604F38" },
+        { "name": "--accent-ink", "label": "Text on accent", "value": "#FFF8ED" }
+      ],
+      "presets": [
+        { "label": "Blue print", "colors": { "--paper": "#E9EFF4", "--accent": "#264767" } }
+      ],
+      "checks": [
+        { "label": "Text on paper", "foreground": "--ink", "background": "--paper", "minimum": 4.5 },
+        { "label": "Text on accent", "foreground": "--accent-ink", "background": "--accent", "minimum": 4.5 }
+      ]
+    }
+  </script>
+  <script>
+    function startPalette() {
+      const byId = id => document.getElementById(id);
+      const { colors, presets = [], checks = [] } = JSON.parse(byId("palette-data").textContent);
+      const preview = byId("palette-preview");
+      const validProperty = name => /^--[\p{L}\p{N}_-]+$/u.test(name);
+      const property = color => color.property || (color.name.startsWith("--") ? color.name : "--" + color.name);
+      const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const isColor = value => typeof value === "string" && !value.includes("/*") && CSS.supports("color", value) &&
+        !/\b(?:var|env|attr|light-dark|contrast-color|currentcolor|inherit|initial|revert(?:-layer)?|unset)\b/i.test(value);
+      if (!colors.length || colors.some(color => !validProperty(property(color)) || !isColor(color.value)) ||
+          new Set(colors.map(color => color.name)).size !== colors.length ||
+          new Set(colors.map(property)).size !== colors.length) {
+        throw new Error("Invalid palette colors");
+      }
+      const original = new Map(colors.map(({ name, value }) => [name, value]));
+      const startingPalettes = [original, ...presets.map(preset => {
+        const entries = Object.entries(preset.colors);
+        if (entries.some(([name, value]) => !original.has(name) || !isColor(value))) {
+          throw new Error("Invalid preset colors");
+        }
+        return new Map([...original, ...entries]);
+      })];
+      const drafts = startingPalettes.map(palette => new Map(palette));
+      const select = byId("preset");
+      const compare = byId("compare");
+      const fields = byId("colors");
+      const jsonButton = byId("download-json");
+      const cssButton = byId("download-css");
+      const draft = () => drafts[Number(select.value)];
+      let viewingOriginal = false;
+      select.add(new Option("Original", "0"));
+      presets.forEach(({ label }, index) => select.add(new Option(label, String(index + 1))));
+      byId("preset-control").hidden = presets.length === 0;
+      cssButton.hidden = !colors.every(({ name }) => validProperty(name));
+
+      function rgba(value) {
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = "#000000";
+        pixel.fillStyle = value;
+        pixel.fillRect(0, 0, 1, 1);
+        return pixel.getImageData(0, 0, 1, 1).data;
+      }
+
+      function luminance(rgb) {
+        const linear = rgb.map(channel => channel <= .04045
+          ? channel / 12.92
+          : ((channel + .055) / 1.055) ** 2.4);
+        return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+      }
+
+      const contrast = byId("checks");
+      const results = checks.map(check => {
+        if (!original.has(check.foreground) || !original.has(check.background) ||
+            !Number.isFinite(check.minimum) || check.minimum < 1 || check.minimum > 21) {
+          throw new Error("Invalid contrast check");
+        }
+        const item = document.createElement("li");
+        contrast.querySelector("ul").append(item);
+        return { check, item };
+      });
+      contrast.hidden = results.length === 0;
+
+      function draw() {
+        const palette = viewingOriginal ? original : draft();
+        for (const color of colors) preview.style.setProperty(property(color), palette.get(color.name));
+        for (const { check, item } of results) {
+          const foreground = rgba(palette.get(check.foreground));
+          const background = rgba(palette.get(check.background));
+          const alpha = foreground[3] / 255;
+          const blended = [0, 1, 2].map(i => (foreground[i] * alpha + background[i] * (1 - alpha)) / 255);
+          const first = luminance(blended);
+          const second = luminance(Array.from(background.slice(0, 3), channel => channel / 255));
+          const ratio = (Math.max(first, second) + .05) / (Math.min(first, second) + .05);
+          item.toggleAttribute("data-fails", background[3] === 255 && ratio < check.minimum);
+          item.textContent = check.label + " · " + (background[3] < 255
+            ? "Check on the actual background"
+            : ratio.toFixed(2) + ":1 · " + (ratio < check.minimum ? "Below " : "Meets ") + check.minimum + ":1");
+        }
+      }
+
+      const rows = colors.map(({ name, label = name }) => {
+        const row = document.createElement("div");
+        row.className = "color-row";
+        const swatch = document.createElement("span");
+        swatch.className = "swatch";
+        swatch.setAttribute("aria-hidden", "true");
+        const picker = document.createElement("input");
+        picker.type = "color";
+        picker.className = "picker";
+        picker.setAttribute("aria-label", "Pick color for " + label);
+        const field = document.createElement("label");
+        field.className = "color-field";
+        field.textContent = label;
+        const input = document.createElement("input");
+        input.className = "color-value";
+        input.spellcheck = false;
+        input.autocomplete = "off";
+        field.append(input);
+        const visual = document.createElement("div");
+        visual.append(swatch, picker);
+        row.append(visual, field);
+        fields.append(row);
+
+        function updateSwatch(value) {
+          const [red, green, blue, alpha] = rgba(value);
+          picker.hidden = alpha < 255;
+          swatch.hidden = alpha === 255;
+          if (alpha === 255) {
+            picker.value = "#" + [red, green, blue].map(channel => channel.toString(16).padStart(2, "0")).join("");
+          }
+          swatch.style.backgroundColor = value;
+        }
+
+        function edit() {
+          const value = input.value.trim();
+          const valid = isColor(value);
+          input.setAttribute("aria-invalid", String(!valid));
+          if (valid) input.removeAttribute("aria-describedby");
+          else input.setAttribute("aria-describedby", "color-error");
+          updateValidity();
+          if (!valid) return;
+          draft().set(name, value);
+          updateSwatch(value);
+          draw();
+        }
+        input.addEventListener("input", edit);
+        picker.addEventListener("input", () => {
+          input.value = picker.value;
+          edit();
+        });
+        return palette => {
+          input.value = palette.get(name);
+          input.removeAttribute("aria-invalid");
+          input.removeAttribute("aria-describedby");
+          updateSwatch(input.value);
+        };
+      });
+
+      function updateValidity() {
+        const invalid = Boolean(fields.querySelector('[aria-invalid="true"]'));
+        byId("color-error").hidden = !invalid;
+        jsonButton.disabled = invalid;
+        cssButton.disabled = invalid;
+      }
+
+      function refresh() {
+        fields.disabled = viewingOriginal;
+        byId("reset").disabled = viewingOriginal;
+        compare.setAttribute("aria-pressed", String(viewingOriginal));
+        rows.forEach(update => update(viewingOriginal ? original : draft()));
+        updateValidity();
+        draw();
+      }
+
+      compare.addEventListener("click", () => {
+        viewingOriginal = !viewingOriginal;
+        refresh();
+      });
+      select.addEventListener("change", () => {
+        viewingOriginal = false;
+        refresh();
+      });
+      byId("reset").addEventListener("click", () => {
+        const index = Number(select.value);
+        drafts[index] = new Map(startingPalettes[index]);
+        refresh();
+      });
+
+      function download(content, filename, type) {
+        const url = URL.createObjectURL(new Blob([content], { type }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      jsonButton.addEventListener("click", () => {
+        const values = colors.map(({ name }) => ({ name, original: original.get(name), value: draft().get(name) }));
+        download(JSON.stringify(values, null, 2) + "\n", "palette.json", "application/json");
+      });
+      cssButton.addEventListener("click", () => {
+        const declarations = colors.map(({ name }) => "  " + name + ": " + draft().get(name) + ";");
+        download(":root {\n" + declarations.join("\n") + "\n}\n", "palette.css", "text/css");
+      });
+      refresh();
+    }
+
+    try {
+      startPalette();
+    } catch (error) {
+      document.getElementById("setup-error").hidden = false;
+      console.error(error);
+    }
+  </script>
+</body>
+</html>

@@ -23,8 +23,8 @@ codex plugin add solopreneur@solopreneur
 
 Claude Code can also install the role plugins (`marketer`, `designer`,
 `ios-dev`, `android-dev`, `ai-engineer`, `neo4j-dev`). Codex ships the verified
-core subset plus the four specialist plugins' knowledge skills — no agents, no
-`marketer` / `designer`. See the [full install guide](#install).
+core and specialist subsets, including the designer plugin's Palette skill.
+See the [full install guide](#install).
 
 ## What's in the box
 
@@ -32,7 +32,7 @@ core subset plus the four specialist plugins' knowledge skills — no agents, no
 |---|---|
 | [`solopreneur`](#solopreneur-core) | 18 in-house skills (16 product workflows + merge and Codex-agent plumbing) |
 | [`marketer`](#marketer) | `marketer` agent + 7 in-house skills (6 marketing workflows + agent router) |
-| [`designer`](#designer) | `designer` agent + 2 vendored design skills (`impeccable` + `taste-skill`) |
+| [`designer`](#designer) | `palette`, the `designer` agent, and 2 vendored design skills (`impeccable` + `taste-skill`) |
 | [`ios-dev`](#ios-dev) | `ios-dev` agent + `ios-patterns` + `ios-app-templates` (reference apps) + 24 vendored skills (`apple-design` + `asc-*` + `iphone-apps`) |
 | [`android-dev`](#android-dev) | `android-dev` agent + `android-patterns` + 35 vendored skills (Compose + `gplay-*` + Android official) |
 | [`ai-engineer`](#ai-engineer) | `ai-engineer` agent + `ai-app-templates` + 1 vendored skill (`senior-prompt-engineer`) |
@@ -65,7 +65,7 @@ Codex V1 is intentionally a smaller, fail-closed surface:
 | `$solopreneur:post-mortem` | Same git archaeology and report. In `codex exec`, put the bug description in the prompt; the run stops at the printed report. |
 | `$solopreneur:preview` | Local delivery only — the `file://` Library and the single-file ephemeral mode. An explicit Vercel, online, cross-device, or external-sharing request fails closed before any file, config, network, or deployment action. |
 | `$solopreneur:sign-offs` | Same review pages and reply. `local` publishes inside a `workspace-write` sandbox, which a trusted project gets in the TUI; `codex exec` starts read-only, so pass `--sandbox workspace-write`. `static` and `server` write outside the workspace and read back over the network, and `local` writes outside it when its root lies there (from a linked worktree, pages go to the main working tree), so the TUI and App ask for one approval per publish, and `codex exec` needs that access at launch (`--add-dir`, plus network access for `static` and `server`, or `--dangerously-bypass-approvals-and-sandbox`). A blocked publish never hands out a link. |
-| `$solopreneur:specialist-review` | Same stack detection and review. No specialist agents exist on Codex yet, so every stack drops to a generic reviewer — reading that stack's knowledge skills when its plugin is installed (`marketer` and `designer` publish none), or reviewing inline when no subagent can be spawned. Every path names its degradation in a banner. |
+| `$solopreneur:specialist-review` | Same stack detection and review. No specialist agents exist on Codex yet, so every stack drops to a generic reviewer — reading that stack's published review skills when available, or reviewing inline when no subagent can be spawned. Every path names its degradation in a banner. |
 
 The skill descriptions below document the full Claude Code surface. Use the
 contracts above when running these skills on Codex.
@@ -179,11 +179,12 @@ in-house skills: 6 domain workflows and one agent router.
 
 ### `designer`
 
-The `designer` agent for UI/UX work that spans web, iOS, and Android. Ships
-2 vendored design skills.
+Palette ships on Claude Code and Codex. The Claude Code package also includes
+the `designer` agent for web, iOS, and Android and two vendored design skills.
 
 #### Bundled skills
 
+- [**`palette`**](./skills/designer/palette/SKILL.md): explore and compare colors on a preview of the user's interface, brand, slide, or artwork, then download the draft as JSON or CSS.
 - [**`impeccable`**](./skills/designer/impeccable/SKILL.md): vendored from [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (4.10). Designs, critiques, audits, polishes and animates frontends: websites, dashboards, app UI, native iOS / Android screens, and `DESIGN.md` design systems. Runs a prebuilt engine binary that it downloads on first use from the upstream GitHub releases into `~/.impeccable/bin/`, checked against SHA-256 sums pinned in this plugin.
 - [**`taste-skill`**](./skills/designer/taste-skill/SKILL.md): vendored from [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) (tasteskill 2.5). Builds or redesigns company and product websites, as static HTML/CSS or inside an existing React / Next.js / Vue / Svelte / Astro project, from a bundled kit of photographs, UI fragments, icons and motion. A checker and a finish gate render the page in headless Chrome; the gate also runs as a Stop hook (a no-op unless a build is armed). Needs Node 22+ and Chrome, Edge or Chromium.
 
@@ -412,6 +413,12 @@ something to read:
 
 ```bash
 codex plugin add android-dev@solopreneur   # or ios-dev / ai-engineer / neo4j-dev
+```
+
+Install Palette with the Codex designer package:
+
+```bash
+codex plugin add designer@solopreneur
 ```
 
 To refresh the marketplace and installed plugin later, then start a new session:
