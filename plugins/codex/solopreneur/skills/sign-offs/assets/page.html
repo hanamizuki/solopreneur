@@ -50,7 +50,7 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
 .so-ctl button{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer}
 .so-ctl button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .so-note,#so-overall,#so-out,[data-copy-source],.so-copy-diff{width:100%;font:inherit;font-size:16px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
-.so-note{margin-top:8px}
+.so-note{display:block;margin-top:8px;resize:none;overflow-y:auto}
 .so-copy{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 .so-copy>*{min-width:0}
 .so-copy textarea,.so-copy-diff{display:block;margin:4px 0 0;min-height:14em}
@@ -403,10 +403,12 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
         });
         ctl.appendChild(b); return b;
       });
-      var note = document.createElement('input');
-      note.className = 'so-note'; note.type = 'text'; note.placeholder = S.notePlaceholder;
+      var note = document.createElement('textarea');
+      note.className = 'so-note';
+      note.placeholder = S.notePlaceholder;
       note.setAttribute('aria-label', fmt(S.noteLabel, { id: k }));
-      note.addEventListener('input', function () { entry(k).n = note.value; save(); });
+      function fitNote() { note.rows = note.value.split('\n', 5).length; }
+      note.addEventListener('input', function () { fitNote(); entry(k).n = note.value; save(); });
       var editor = copyEditors.get(k);
       if (editor) {
         var layout = document.createElement('div');
@@ -443,8 +445,9 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
           b.setAttribute('aria-pressed', on ? 'true' : 'false');  // the choice, for screen readers too
         });
         note.value = st.n || '';
+        fitNote();
       }
-      s.appendChild(ctl); s.appendChild(note); paint();
+      s.append(ctl, note); paint();
     });
     overall.value = state.overall;
     overall.addEventListener('input', function () { state.overall = overall.value; save(); });
@@ -459,7 +462,9 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
       var st = state.items[k] || {};
       var editor = copyEditors.get(k);
       if (editor && typeof st.copy === 'string' && st.copy !== editor.defaultValue) drafts[k] = st.copy;
-      var note = oneLine(st.n);
+      // Indent continuation lines so a note cannot look like another decision or reply field.
+      var note = (st.n || '').replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n');
+      note = note.trim() ? note.replace(/\n/g, '\n  ') : '';
       if (!st.c) { pending.push(k); if (note) lines.push(k + ' ' + S.notChosen + ' — ' + note); return; }
       lines.push(k + ' ' + st.c + (note ? ' — ' + note : ''));
     });

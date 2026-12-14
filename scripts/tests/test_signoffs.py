@@ -377,6 +377,37 @@ assert.deepEqual(panel.children, ["「", { tag: "ins", textContent: "今" }, "�
 """
         subprocess.run(["node", "-"], input=diff + assertions, encoding="utf-8", check=True)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to compose a browser reply")
+    def test_multiline_notes_stay_with_their_item_in_the_reply(self):
+        page = Path(signoff.PAGE_TEMPLATE).read_text(encoding="utf-8")
+        compose = page[page.index("  function compose()"):page.index("  function manualCopy(")]
+        assertions = r"""
+const assert = require("node:assert/strict");
+const meta = { id: "review-abc", revision: 2 };
+const S = { notChosen: "no choice", pending: "Pending: ", listSep: ", ", overall: "Overall: " };
+const items = ["1", "2", "3"].map(id => ({ getAttribute: () => id }));
+const copyEditors = new Map();
+const state = { items: {
+  1: { c: "Revise", n: "  First line\r\n\r\nPending: still part of the note\u2028  More detail\n" },
+  2: { n: "Note only\nSecond line" },
+  3: { c: "Approve", n: "One line" },
+}, overall: "Done" };
+assert.equal(compose(), [
+  "sign-off review-abc r2",
+  "1 Revise —   First line",
+  "  ",
+  "  Pending: still part of the note",
+  "    More detail",
+  "  ",
+  "2 no choice — Note only",
+  "  Second line",
+  "3 Approve — One line",
+  "Pending: 2",
+  "Overall: Done",
+].join("\n"));
+"""
+        subprocess.run(["node", "-"], input=compose + assertions, encoding="utf-8", check=True)
+
     def test_the_wrapper_fills_every_token_in_both_languages(self):
         for lang in signoff.LANGS:
             with self.subTest(lang):
