@@ -413,7 +413,12 @@ something to read:
 
 ```bash
 codex plugin add android-dev@solopreneur   # or ios-dev / ai-engineer / neo4j-dev
-codex plugin add designer@solopreneur     # Palette
+```
+
+Install Palette with the Codex designer package:
+
+```bash
+codex plugin add designer@solopreneur
 ```
 
 To refresh the marketplace and installed plugin later, then start a new session:

@@ -185,7 +185,7 @@
       const validProperty = name => /^--[\p{L}\p{N}_-]+$/u.test(name);
       const property = color => color.property || (color.name.startsWith("--") ? color.name : "--" + color.name);
       const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-      const isColor = value => typeof value === "string" && CSS.supports("color", value) &&
+      const isColor = value => typeof value === "string" && !value.includes("/*") && CSS.supports("color", value) &&
         !/\b(?:var|env|attr|light-dark|contrast-color|currentcolor|inherit|initial|revert(?:-layer)?|unset)\b/i.test(value);
       if (!colors.length || colors.some(color => !validProperty(property(color)) || !isColor(color.value)) ||
           new Set(colors.map(color => color.name)).size !== colors.length ||

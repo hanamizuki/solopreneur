@@ -37,6 +37,10 @@ for (const engine of [chromium, webkit]) {
       assert.equal(await text.getAttribute("aria-invalid"), "true");
       assert.equal(await json.isDisabled(), true);
       assert.equal(await color("--ink"), "rgba(255, 255, 255, .5)");
+      await text.fill("red /*");
+      assert.equal(await text.getAttribute("aria-invalid"), "true");
+      assert.equal(await css.isDisabled(), true);
+      assert.equal(await color("--ink"), "rgba(255, 255, 255, .5)");
       await text.fill("#000000");
       assert.match(await page.locator("#checks li").first().innerText(), /21\.00:1.*Meets/);
       await compare.focus();
