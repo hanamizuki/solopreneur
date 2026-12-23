@@ -122,7 +122,7 @@ class TasteSkillPhotoTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.site = Path(temporary.name)
 
-    def fetch(self, response: str) -> subprocess.CompletedProcess[str]:
+    def fetch(self, response: str, *options: str) -> subprocess.CompletedProcess[str]:
         # Stands in for the network: prints each address and answers with `response`.
         network = "data:text/javascript," + quote(
             f"globalThis.fetch = async (url) => {{ console.error(url); return {response}; }};"
@@ -130,7 +130,7 @@ class TasteSkillPhotoTests(unittest.TestCase):
         return subprocess.run(
             ["node", "--import", network, "scripts/photos.mjs",
              "fetch", ", ".join(p["id"] for p in self.photos),
-             "--out", str(self.site), "--no-recent"],
+             "--out", str(self.site), "--no-recent", *options],
             cwd=TASTE_SKILL,
             capture_output=True,
             text=True,
@@ -147,14 +147,15 @@ class TasteSkillPhotoTests(unittest.TestCase):
         sources = json.loads(DESIGNER_MANIFEST.read_text(encoding="utf-8"))["sources"]
         commit = next(s["rev"] for s in sources if s["name"] == "taste-skill")
         for photo in self.photos:
-            for file in photo["files"]:
-                self.assertIn(
-                    f"https://cdn.jsdelivr.net/gh/Leonxlnx/taste-skill@{commit}"
-                    f"/skills/taste-skill/assets/photos/{file['file']}",
-                    result.stderr,
-                )
-            name = f"photo-{photo['id']}-{photo['files'][0]['w']}.webp"
-            self.assertEqual(self.saved()[name], "RIFF0000WEBP")
+            small, *larger = photo["files"]
+            self.assertIn(
+                f"https://cdn.jsdelivr.net/gh/Leonxlnx/taste-skill@{commit}"
+                f"/skills/taste-skill/assets/photos/{small['file']}",
+                result.stderr,
+            )
+            for unused in larger:
+                self.assertNotIn(unused["file"], result.stderr)
+            self.assertEqual(self.saved()[f"photo-{photo['id']}-{small['w']}.webp"], "RIFF0000WEBP")
         # Neither shipped nor left behind: an installed skill may be read-only.
         self.assertFalse((TASTE_SKILL / "assets" / "photos" / "img").exists())
 
@@ -168,7 +169,9 @@ class TasteSkillPhotoTests(unittest.TestCase):
         smallest = json.dumps([p["files"][0]["file"] for p in self.photos])
         result = self.fetch(
             f"{smallest}.some((file) => url.endsWith(file))"
-            " ? new Response('RIFF0000WEBP') : new Response('', { status: 503 })"
+            " ? new Response('RIFF0000WEBP') : new Response('', { status: 503 })",
+            "--big",
+            self.photos[0]["id"],
         )
 
         self.assertNotEqual(result.returncode, 0)
