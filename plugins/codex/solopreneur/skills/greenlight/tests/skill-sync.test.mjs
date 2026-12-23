@@ -143,3 +143,19 @@ test('links between the skill body and its references resolve', () => {
   }
   assert.deepEqual(broken, []);
 });
+
+test('the part a compaction keeps carries the loop and the way back to the rest', () => {
+  // After a compaction Claude Code re-attaches only the start of an invoked skill:
+  // 5,000 tokens per its documentation, measured as 20,000 characters. The rest of
+  // this body — every step of the external review loop — is gone from the context.
+  // Half of that allowance leaves room for text denser than four characters a token.
+  const body = md.replace(/^---\n[\s\S]*?\n---\n/, '');
+  const kept = body.slice(0, 10_000);
+  for (const needed of [
+    '[... skill content truncated',              // the marker the re-read rule is keyed to
+    '(#main-loop)',                              // where the re-read starts
+    'LOOP (max SIZE_MAX_ROUNDS rounds',          // first line of the loop …
+    'clean    → closing sweep, end the loop',    // … and its last
+  ]) assert.ok(kept.includes(needed), `not in the first 10,000 characters: ${JSON.stringify(needed)}`);
+  assert.equal(md.split('LOOP (max SIZE_MAX_ROUNDS rounds').length, 2, 'the loop skeleton has a second copy, which will drift');
+});
