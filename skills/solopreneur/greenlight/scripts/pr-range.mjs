@@ -5,15 +5,12 @@
  *
  * Requires Node.js >= 20, git, and an authenticated `gh`. Only `node:` built-ins.
  *
- * Usage:  pr-range.mjs <pr-number> [<last baseSha>]
- *           (from the PR's worktree, everything pushed)
- *   stdout: {"baseRef","baseSha","headSha"}, and "grew" when a last one was given
+ * Usage:  pr-range.mjs <pr-number>       (from the PR's worktree, everything pushed)
+ *   stdout: {"baseRef","baseSha","headSha"}
  *           `baseSha` is where HEAD left the branch the PR targets. It is an
  *           ancestor of HEAD, so `git diff <baseSha> HEAD`, `<baseSha>..HEAD`,
  *           `<baseSha>...HEAD` and `codex review --base <baseSha>` are all the
  *           same patch: there is no wrong way to write the range.
- *           `grew` is true when the PR now shows changes that the range from the
- *           last `baseSha` did not have.
  *   Any failure: exit 1, stdout empty, `HALT: <why> (reason_class: <class>)` on
  *           stderr.
  *
@@ -54,10 +51,8 @@ function github(refusal, ...args) {
   return JSON.parse(answer.out);
 }
 
-const [pr, last, ...extra] = process.argv.slice(2);
-if (!/^[1-9]\d*$/.test(pr ?? '') || !/^[0-9a-f]{7,40}$/.test(last ?? '0000000') || extra.length > 0) {
-  halt('usage: pr-range.mjs <pr-number> [<last baseSha>]');
-}
+const [pr, ...extra] = process.argv.slice(2);
+if (!/^[1-9]\d*$/.test(pr ?? '') || extra.length > 0) halt('usage: pr-range.mjs <pr-number>');
 
 // The two branches as they are now, not the `baseRefOid` and `headRefOid` that
 // `gh pr view` offers. Those are the PR's own record: it takes in a push with a
@@ -94,9 +89,4 @@ const { status, err } = run('git', 'diff-tree', '--quiet', baseSha, headSha);
 if (status === 0) halt(`PR #${pr} changes nothing compared with ${baseRef}`);
 if (status !== 1) halt(`cannot diff ${baseSha} against HEAD: ${err}`);
 
-// A start that moved forward only takes changes out of the diff: the branch took in
-// newer commits of its target. From any other start — the PR was retargeted, or
-// its target was reset — the diff has changes in it that nobody has looked at.
-const grew = last && run('git', 'merge-base', '--is-ancestor', last, baseSha).status !== 0;
-
-process.stdout.write(`${JSON.stringify({ baseRef, baseSha, headSha, grew })}\n`);
+process.stdout.write(`${JSON.stringify({ baseRef, baseSha, headSha })}\n`);

@@ -1815,12 +1815,13 @@ CUR_FORMAL_REVIEW=$(gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate 
   | jq '[.[].id] | max // 0')
 ```
 
-**Then resolve the range again**, every round, from the PR's worktree and with the
-`<BASE_SHA>` used so far, which the `baseSha` it prints replaces:
-`node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER> <BASE_SHA>`. On a
-non-zero exit, halt with the `reason_class` it prints. `"grew":true` means the PR was
-retargeted, or its target reset, and shows changes this run has not seen: start over
-as a new run would, from the size in [PR mode parsing](#pr-mode-parsing-modepr-only) on.
+**Then resolve the range again**, every round, from the PR's worktree:
+`node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>`. On a non-zero exit,
+halt with the `reason_class` it prints. A `baseSha` other than the `<BASE_SHA>` used so
+far means the PR shows a different diff: it was retargeted, its target was reset, or the
+branch took in newer commits of it. Start over with the new one as a new run would, from
+the size in [PR mode parsing](#pr-mode-parsing-modepr-only) on, with the current size as
+its `size=`; the rounds already run still count.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:
@@ -2431,8 +2432,8 @@ push by itself, and its threads are picked up by the next round's Step 2 poll.
 
 After each Step 3 fix-and-push, **must return to Step 1 for another round** until one of
 these conditions is met. Before taking exit 1 or 2, run Step 1's range command once more,
-with the same halt: `"grew":true` means the verdict does not cover what the PR shows now,
-and the run starts over as described there instead of ending.
+with the same halt: with another `baseSha` the verdict is about a diff the PR no longer
+shows, and the run starts over as described there instead of ending.
 
 ### 1. No new suggestions (clean pass)
 - The round classified as **`clean`** in [Step 2b](#step-2b-classify-the-round):

@@ -169,12 +169,13 @@ In PR mode the range starts where the PR's branch left the branch it targets.
 GitHub is asked for that commit, so it does not depend on what a local branch is
 up to date with or what a remote is called. Sizing, internal reviewers and local
 CLI reviewers all use it. It is resolved again every round and once more before a
-verdict is accepted, because the target branch moves and a PR can be retargeted
-while the loop runs. As long as the start only moves forward, the diff can only lose
-changes and the run goes on from the new start. Otherwise — the PR was retargeted to
-an earlier branch, or its target was reset — the PR shows changes nobody has
-reviewed: the run starts over, internal review included, and never ends on a verdict
-about the smaller diff.
+verdict is accepted, because a PR can be retargeted while the loop runs, its target
+can be reset, and its branch can take in newer commits of the target. Each of those
+moves the start, and any other start is a different diff — a later one can bring
+changes in as well as take them out. So the run starts over, internal review
+included, and never ends on a verdict about the old diff. The size can only go up
+and the rounds already run still count, so starting over cannot stretch a run past
+its cap.
 
 A range that cannot be established stops the run. It is never replaced by a branch
 name, which can be stale, missing or simply the wrong branch without any error. A

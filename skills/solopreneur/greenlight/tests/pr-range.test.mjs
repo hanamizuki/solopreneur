@@ -163,38 +163,32 @@ test('the remote does not have to be called origin', () => {
   assert.deepEqual(changed(w.work, out.baseSha, 'HEAD'), ['mine.txt']);
 });
 
-test('a base that changes mid-loop is picked up, and says whether the diff grew', () => {
+test('a base that changes while the loop runs is picked up by the next call', () => {
+  // The loop starts over when `baseSha` is another one, so every way the diff can
+  // become a different one has to show in that field.
   const w = world();
   feature(w, 'v2/next');
   const first = resolved(range(w, 'v2/next'));
-  assert.ok(!('grew' in first), 'nothing to compare with yet');
-  const again = (base, { baseSha }) => resolved(range(w, base, { args: ['7', baseSha] }));
-  assert.equal(again('v2/next', first).grew, false);
+  assert.equal(resolved(range(w, 'v2/next')).baseSha, first.baseSha, 'nothing changed');
 
-  // Retargeted to an earlier branch, whose missing commits are now part of the PR.
-  const earlier = again('main', first);
-  assert.equal(earlier.baseRef, 'main');
-  assert.equal(earlier.grew, true);
-  // And back: the new range is inside the one that was reviewed.
-  const later = again('v2/next', earlier);
-  assert.equal(later.baseSha, first.baseSha);
-  assert.equal(later.grew, false);
+  const retargeted = resolved(range(w, 'main'));
+  assert.equal(retargeted.baseRef, 'main');
+  assert.notEqual(retargeted.baseSha, first.baseSha);
 
-  // Same branch name, but it was reset.
-  git(w.hub, 'branch', '-qf', 'v2/next', 'main');
-  assert.equal(again('v2/next', first).grew, true);
+  git(w.hub, 'branch', '-qf', 'v2/next', 'main');   // same name, but it was reset
+  assert.equal(resolved(range(w, 'v2/next')).baseSha, retargeted.baseSha);
 });
 
-test('taking in newer commits of the target does not make the diff grow', () => {
+test('newer commits of the target do not count once the branch has taken them in', () => {
   const w = world();
   feature(w, 'main');
   const first = resolved(range(w, 'main'));
   commit(w.hub, 'others.txt');
+  assert.equal(resolved(range(w, 'main')).baseSha, first.baseSha, 'the target moving on changes nothing');
   git(w.work, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main');
   git(w.work, 'push', '-q', 'origin', 'feature');
-  const merged = resolved(range(w, 'main', { args: ['7', first.baseSha] }));
+  const merged = resolved(range(w, 'main'));
   assert.notEqual(merged.baseSha, first.baseSha);
-  assert.equal(merged.grew, false);
   assert.deepEqual(changed(w.work, merged.baseSha, 'HEAD'), ['mine.txt']);
 });
 
@@ -253,9 +247,9 @@ test('one failed call is asked again; a GitHub that stays down halts as retryabl
   assertHalts(range(w, 'main', { outage: 9 }), /PR #7.*HTTP 502/, 'transient-dependency');
 });
 
-test('anything but a PR number and a commit halts', () => {
+test('anything but one PR number halts', () => {
   const w = world();
-  for (const args of [[], ['main'], ['0'], ['7', 'main'], ['7', '1234567', '8']]) {
+  for (const args of [[], ['main'], ['0'], ['7', '8']]) {
     assertHalts(range(w, 'main', { args }), /usage/);
   }
 });
