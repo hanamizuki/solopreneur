@@ -84,32 +84,31 @@ function feature({ work, remote }, from) {
 
 /**
  * Run the script in `work` with a `gh` that knows one PR: number 7, `feature`
- * into `base`. A branch `hub` does not have answers null, and a pair it cannot
- * compare answers 404, both as GitHub does. `outage` is how many calls get a bad
- * gateway first.
+ * into `base`. A branch `hub` does not have answers `baseRef: null`, and a pair it
+ * cannot compare answers 404, both as GitHub does. The first `outage` calls get a
+ * bad gateway, the first `lag` still see the PR as it was before the last push.
  */
-function range({ hub, work }, base, { args = ['7'], outage = 0 } = {}) {
-  const ref = (branch) => {
-    const oid = spawnSync('git', ['rev-parse', '-q', '--verify', `refs/heads/${branch}`],
-      { cwd: hub, env: ENV, encoding: 'utf8' }).stdout.trim();
-    return oid ? { target: { oid } } : null;
-  };
-  const pullRequest = {
-    baseRefName: base, baseRef: ref(base), headRefName: 'feature', headRef: ref('feature'),
-  };
+function range({ hub, work }, base, { args = ['7'], outage = 0, lag = 0 } = {}) {
+  const tip = (branch) => spawnSync('git', ['rev-parse', '-q', '--verify', `refs/heads/${branch}`],
+    { cwd: hub, env: ENV, encoding: 'utf8' }).stdout.trim();
+  const target = tip(base);
+  const answer = (headRefOid) => JSON.stringify({ data: { repository: { pullRequest: {
+    headRefOid, baseRefName: base, baseRef: target ? { target: { oid: target } } : null,
+  } } } });
   const bin = tmp();
+  fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\n', { mode: 0o755 });   // no real waiting
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 args="$*"
-echo x >> '${bin}/calls'
-[ "$(wc -l < '${bin}/calls')" -le ${outage} ] && { echo 'gh: Bad Gateway (HTTP 502)' >&2; exit 1; }
+echo x >> '${bin}/calls'; n=$(wc -l < '${bin}/calls')
+[ "$n" -le ${outage} ] && { echo 'gh: Bad Gateway (HTTP 502)' >&2; exit 1; }
 case "$args" in
-  *graphql*pr=7*) echo '${JSON.stringify({ data: { repository: { pullRequest } } })}';;
+  *graphql*pr=7*) if [ "$n" -le ${lag} ]; then echo '${answer('0'.repeat(40))}'; else echo '${answer(tip('feature'))}'; fi;;
   *compare/*)
     pair="\${args#*compare/}"; pair="\${pair%%\\?*}"
     sha=$(git -C '${hub}' merge-base "\${pair%...*}" "\${pair#*...}" 2>/dev/null) \\
       || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
     echo "{\\"merge_base_commit\\":{\\"sha\\":\\"$sha\\"}}";;
-  *) echo "unexpected call: $args" >&2; exit 1;;
+  *) echo 'gh: Could not resolve to a PullRequest with the number of 8.' >&2; exit 1;;
 esac
 `, { mode: 0o755 });
   const r = spawnSync(process.execPath, [SCRIPT, ...args], {
@@ -192,12 +191,17 @@ test('newer commits of the target do not count once the branch has taken them in
   assert.deepEqual(changed(w.work, merged.baseSha, 'HEAD'), ['mine.txt']);
 });
 
-test('a target or source branch that was deleted halts', () => {
+test('a target branch that was deleted halts', () => {
   const w = world();
   feature(w, 'main');
   assertHalts(range(w, 'gone'), /targets gone, which GitHub no longer has/);
-  git(w.hub, 'branch', '-qD', 'feature');
-  assertHalts(range(w, 'main'), /comes from feature, which GitHub no longer has/);
+});
+
+test('a push the PR does not show yet is waited for', () => {
+  // Going on at once would have a reviewer on GitHub read the commit before it.
+  const w = world();
+  feature(w, 'main');
+  assert.equal(resolved(range(w, 'main', { lag: 3 })).headSha, git(w.work, 'rev-parse', 'HEAD'));
 });
 
 test('a HEAD that is not the PR\'s halts, though it has a readable range of its own', () => {
@@ -247,8 +251,9 @@ test('one failed call is asked again; a GitHub that stays down halts as retryabl
   assertHalts(range(w, 'main', { outage: 9 }), /PR #7.*HTTP 502/, 'transient-dependency');
 });
 
-test('anything but one PR number halts', () => {
+test('anything but one PR number halts, and so does a PR that does not exist', () => {
   const w = world();
+  assertHalts(range(w, 'main', { args: ['8'] }), /PR #8.*Could not resolve/);
   for (const args of [[], ['main'], ['0'], ['7', '8']]) {
     assertHalts(range(w, 'main', { args }), /usage/);
   }

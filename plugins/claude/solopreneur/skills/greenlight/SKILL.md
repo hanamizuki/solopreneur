@@ -864,9 +864,9 @@ If `MODE=post-commit`, skip PR-mode pre-flight Step 2 below; do Argument Parsing
    If config exists, read `fallback_order` from the `greenlight` key.
    If absent (`NO_CONFIG`), use default: codex-bot as starting reviewer, ask user on failure.
 
-5. Resolve what the PR is compared against (`SOLO_SKILL_DIR` as in item 4):
+5. Resolve what the PR is compared against:
    ```bash
-   node "$SOLO_SKILL_DIR/scripts/pr-range.mjs" <PR_NUMBER>
+   node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>
    ```
    It prints `{"baseRef","baseSha","headSha"}`. **`baseSha` is `<BASE_SHA>` from here
    on**: sizing and every reviewer diff from it, never from a branch name (local `main`
@@ -1638,7 +1638,9 @@ Keep an in-run `EXHAUSTED_GATES` list (recipe ids) and advance like this:
    `--fallback-order` hoping for a different answer: that puts `resolve` in its
    unconfigured branch, where it is free to pick the very gate just exhausted.
 6. **Exclude the exhausted reviewers from `--select` on that re-resolve**, listing
-   the remaining selected recipe ids explicitly. `EXHAUSTED_GATES` is a loop-side
+   the remaining selected recipe ids explicitly — except after a stand-in, where rule
+   3 keeps `select=` as it was: with none remaining it would be empty, and an empty
+   `--select` runs everyone. `EXHAUSTED_GATES` is a loop-side
    list that `resolve` knows nothing about, so an exhausted reviewer stays in
    `selected` and `trigger` posts to it again — every successor attempt would
    re-trigger a reviewer that just answered "rate limited". This matters most for

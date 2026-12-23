@@ -40,9 +40,10 @@ function run(command, ...args) {
 }
 
 function github(refusal, ...args) {
-  // A 404 is an answer, and asking again does not change it. Anything else may
-  // pass, and one bad gateway must not end a run that is rounds deep.
-  const missing = ({ err }) => err.includes('HTTP 404');
+  // "There is no such thing" (REST, then GraphQL) is an answer, and asking again
+  // does not change it. Anything else may pass, and one bad gateway must not end a
+  // run that is rounds deep.
+  const missing = ({ err }) => /HTTP 404|Could not resolve to a/.test(err);
   let answer = run('gh', 'api', ...args);
   if (answer.status !== 0 && !missing(answer)) answer = run('gh', 'api', ...args);
   if (answer.status !== 0) {
@@ -54,28 +55,31 @@ function github(refusal, ...args) {
 const [pr, ...extra] = process.argv.slice(2);
 if (!/^[1-9]\d*$/.test(pr ?? '') || extra.length > 0) halt('usage: pr-range.mjs <pr-number>');
 
-// The two branches as they are now, not the `baseRefOid` and `headRefOid` that
-// `gh pr view` offers. Those are the PR's own record: it takes in a push with a
-// delay, and keeps the target at the commit it was on back then. Measured on two
+// `baseRef.target`, not the `baseRefOid` that `gh pr view` offers: that one stays
+// at the commit the branch was on when the PR was last pushed. Measured on two
 // open PRs into one branch: different `baseRefOid`s, both behind the branch.
-const { baseRefName: baseRef, baseRef: target, headRefName, headRef: source } = github(
+const ask = () => github(
   `GitHub did not say what PR #${pr} targets`,
   'graphql', '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', `pr=${pr}`, '-f',
   `query=query($owner:String!,$repo:String!,$pr:Int!){ repository(owner:$owner,name:$repo){
-    pullRequest(number:$pr){
-      baseRefName baseRef{ target{ oid } } headRefName headRef{ target{ oid } }
-    } } }`,
+    pullRequest(number:$pr){ headRefOid baseRefName baseRef{ target{ oid } } } } }`,
 ).data.repository.pullRequest;
-if (!target) halt(`PR #${pr} targets ${baseRef}, which GitHub no longer has`);
-if (!source) halt(`PR #${pr} comes from ${headRefName}, which GitHub no longer has`);
 
-// Any other commit has a readable range too, but about changes the reviewers on
-// GitHub do not see.
+// Any other commit than the PR's has a readable range too, but about changes the
+// reviewers on GitHub do not see. A push reaches the PR with a delay (measured: under
+// a second), so HEAD gets a few seconds before it counts as the wrong one.
 const headSha = run('git', 'rev-parse', 'HEAD').out;
-if (headSha !== source.target.oid) {
-  halt(`HEAD is ${headSha.slice(0, 10)}, but PR #${pr} is at ${source.target.oid.slice(0, 10)}; `
+let view = ask();
+for (let tries = 5; view.headRefOid !== headSha && tries > 0; tries -= 1) {
+  run('sleep', '2');
+  view = ask();
+}
+const { headRefOid, baseRefName: baseRef, baseRef: target } = view;
+if (headRefOid !== headSha) {
+  halt(`HEAD is ${headSha.slice(0, 10)}, but PR #${pr} is at ${headRefOid.slice(0, 10)}; `
     + 'push or pull first, or run this in the PR\'s worktree');
 }
+if (!target) halt(`PR #${pr} targets ${baseRef}, which GitHub no longer has`);
 
 // Page 2 has no file list (only page 1 does), so GitHub need not build the diff.
 const { merge_base_commit: { sha: baseSha } } = github(
