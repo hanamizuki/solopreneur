@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -122,18 +123,23 @@ class TasteSkillPhotoTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.site = Path(temporary.name)
 
-    def fetch(self, response: str, *options: str) -> subprocess.CompletedProcess[str]:
+    def run_script(self, response: str, *command: str) -> subprocess.CompletedProcess[str]:
         # Stands in for the network: prints each address and answers with `response`.
         network = "data:text/javascript," + quote(
             f"globalThis.fetch = async (url) => {{ console.error(url); return {response}; }};"
         )
         return subprocess.run(
-            ["node", "--import", network, "scripts/photos.mjs",
-             "fetch", ", ".join(p["id"] for p in self.photos),
-             "--out", str(self.site), "--no-recent", *options],
+            ["node", "--import", network, *command],
             cwd=TASTE_SKILL,
             capture_output=True,
             text=True,
+        )
+
+    def fetch(self, response: str, *options: str) -> subprocess.CompletedProcess[str]:
+        ids = ", ".join(p["id"] for p in self.photos)
+        return self.run_script(
+            response, "scripts/photos.mjs", "fetch", ids,
+            "--out", str(self.site), "--no-recent", *options,
         )
 
     def saved(self) -> dict[str, str]:
@@ -158,6 +164,36 @@ class TasteSkillPhotoTests(unittest.TestCase):
             self.assertEqual(self.saved()[f"photo-{photo['id']}-{small['w']}.webp"], "RIFF0000WEBP")
         # Neither shipped nor left behind: an installed skill may be read-only.
         self.assertFalse((TASTE_SKILL / "assets" / "photos" / "img").exists())
+
+    def test_ground_demos_come_with_the_photographs_they_show(self) -> None:
+        result = self.run_script(
+            "new Response('RIFF0000WEBP')",
+            "scripts/ground.mjs", "demo", "all", "--out", str(self.site),
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        pages = [page.read_text(encoding="utf-8") for page in self.site.glob("*.html")]
+        shown = set(re.findall(r'src="([^"]+\.webp)"', "".join(pages)))
+        self.assertTrue(shown)
+        for name in shown:
+            self.assertTrue((self.site / name).is_file(), name)
+
+    def test_a_ground_demo_reports_a_photograph_it_could_not_get(self) -> None:
+        result = self.run_script(
+            "new Response('', { status: 503 })",
+            "scripts/ground.mjs", "demo", "paper", "--out", str(self.site),
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_a_ground_whose_snippet_names_no_photograph_works_offline(self) -> None:
+        result = self.run_script(
+            "Promise.reject(new TypeError('offline'))",
+            "scripts/ground.mjs", "make", "paper", "--out", str(self.site),
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.site / "snippet.html").is_file())
 
     def test_fetch_refuses_a_reply_that_is_no_photograph(self) -> None:
         result = self.fetch("new Response('<html>Try again later</html>')")

@@ -30,20 +30,41 @@ index 00000000..7be2a109
 +  }));
 +  return dir;
 +}
+diff --git a/scripts/ground.mjs b/scripts/ground.mjs
+index 1f9f7d6a..e197f666 100644
+--- a/scripts/ground.mjs
++++ b/scripts/ground.mjs
+@@ -222 +222,3 @@ function writeKit(dir, pal) {
+-function photoFor(id, o, dir) {
++// this vendored copy ships without the photographs' files: the example ones that a page or snippet names are downloaded
++import { downloadPhotos } from './lib/photo-files.mjs';
++async function photoFor(id, o, dir) {
+@@ -224 +226,4 @@ function photoFor(id, o, dir) {
+-  if (compOf(id, o) === 'photo-beside') { const f = path.join(SKILL, 'assets', 'photos', 'img', path.basename(o.side || SIDE[id] || 'm61754292-1200.webp')); if (fs.existsSync(f)) copyFile(f, path.join(dir, path.basename(f))); }
++  const examples = [cmd === 'demo' && compOf(id, o) === 'photo-beside' && !o.side && (SIDE[id] || 'm61754292-1200.webp'), g.needs === 'photo' && !o.src && PHOTO[id]].filter(Boolean);
++  const photos = examples.length ? await downloadPhotos(examples.map((f) => 'img/' + f)) : path.join(SKILL, 'assets', 'photos');
++  if (process.exitCode) process.exit(); // a download failed and has said so
++  if (compOf(id, o) === 'photo-beside') { const f = path.join(photos, 'img', path.basename(o.side || SIDE[id] || 'm61754292-1200.webp')); if (fs.existsSync(f)) copyFile(f, path.join(dir, path.basename(f))); }
+@@ -226 +231 @@ function photoFor(id, o, dir) {
+-  const src = o.src && o.src !== true ? path.resolve(o.src) : path.join(SKILL, 'assets', 'photos', 'img', PHOTO[id]);
++  const src = o.src && o.src !== true ? path.resolve(o.src) : path.join(photos, 'img', PHOTO[id]);
+@@ -241 +246 @@ if (cmd === 'make' || cmd === 'demo') {
+-    photoFor(g, o, path.resolve(out));
++    await photoFor(g, o, path.resolve(out));
 diff --git a/scripts/photos.mjs b/scripts/photos.mjs
-index f9795a7f..399c8251 100644
+index f470876a..f60c586a 100644
 --- a/scripts/photos.mjs
 +++ b/scripts/photos.mjs
-@@ -58 +58 @@
+@@ -74 +74 @@
 -  fetch copies a library file (assets/photos/img: WebP, always a 1200, some also 1600, 1800, 2144 or 2400) or downloads
 +  fetch downloads a library photograph's own file (WebP, always a 1200, some also 1600, 1800, 2144 or 2400) or
-@@ -587 +587 @@ function pick() {
+@@ -728 +728 @@ function pick() {
 -  if (ps.some((p) => p.files)) notes.push('these are library frames with files on disk: photos.mjs fetch copies them (no download) and prints data-source="library-057" on each <img>');
 +  if (ps.some((p) => p.files)) notes.push('these are library frames: photos.mjs fetch downloads their files (it needs the network) and prints data-source="library-057" on each <img>');
-@@ -771 +771 @@ function list() {
+@@ -1037 +1037 @@ function list() {
 -      p.quality < 7 ? `rated ${p.quality}, never dealt` : '', p.people === 'figure' ? 'a figure in it, never dealt' : '', T.only && !T.only.includes(p.subject) ? 'not dealt to this trade' : '', p.needsSetting ? 'only with a --setting that names its terrain' : '', p.mono ? 'b/w' : '', p.night ? 'night' : '', p.warm ? 'warm coast' : '', p.shows ? `shows a ${p.shows} (--shop)` : '', p.where ? 'where: ' + p.where.join(', ') : '', p.moodOnly ? 'mood only: never the client\'s premises or product' : '', p.craft ? 'craft: ' + p.craft : '', PD(p) ? 'Public Domain Mark' : '', p.files ? 'files on disk' : '', p.why ? p.why : '', p.people && p.people !== 'figure' ? 'people: ' + p.people : ''].filter(Boolean).join(', ');
 +      p.quality < 7 ? `rated ${p.quality}, never dealt` : '', p.people === 'figure' ? 'a figure in it, never dealt' : '', T.only && !T.only.includes(p.subject) ? 'not dealt to this trade' : '', p.needsSetting ? 'only with a --setting that names its terrain' : '', p.mono ? 'b/w' : '', p.night ? 'night' : '', p.warm ? 'warm coast' : '', p.shows ? `shows a ${p.shows} (--shop)` : '', p.where ? 'where: ' + p.where.join(', ') : '', p.moodOnly ? 'mood only: never the client\'s premises or product' : '', p.craft ? 'craft: ' + p.craft : '', PD(p) ? 'Public Domain Mark' : '', p.files ? 'library files' : '', p.why ? p.why : '', p.people && p.people !== 'figure' ? 'people: ' + p.people : ''].filter(Boolean).join(', ');
-@@ -836 +836,8 @@ function sizesFor(p, hero) {
+@@ -1151 +1151,8 @@ function heroMarks(out, p) {
 -const LIB_DIR = path.join(HERE, '..', 'assets', 'photos');
 +// this vendored copy ships without the photographs' files: fetch downloads the ones it is asked for, in the sizes
 +// fetchCmd uses (every size of the hero, else the 1200, and the largest with --big)
