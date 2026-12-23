@@ -640,6 +640,7 @@
       "sharedContract": "skills/solopreneur/greenlight/SKILL.md",
       "platformResources": [
         "src/solopreneur/shared/config.sh",
+        "skills/solopreneur/greenlight/scripts/pr-range.mjs",
         "skills/solopreneur/greenlight/scripts/reviewer-registry.mjs",
         "skills/solopreneur/greenlight/scripts/reviewer-state.mjs"
       ],

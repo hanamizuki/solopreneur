@@ -163,7 +163,18 @@ Why these shapes, each verified on the current harness:
 Internal reviewers are given the command that produces the diff and the
 worktree to run it in, never the diff text. Both ends of the range are resolved
 to SHAs once, before dispatch, so every reviewer reads the same patch whenever
-it runs. The prompt tells the reviewer to review that command's output instead
+it runs.
+
+In PR mode the range starts where the PR's branch left the branch it targets, at
+the commit GitHub has that branch on at that moment. Sizing, internal reviewers
+and local CLI reviewers all use that one commit. It is resolved again every round
+and once more before a verdict is accepted, because the target branch moves and a
+PR can be retargeted while the loop runs; a different starting commit means a
+different diff, so the run is sized again and never ends on the old verdict. A
+range that cannot be established stops the run. It is never replaced by a branch
+name, which can be stale, missing or simply the wrong branch without any error.
+
+The prompt tells the reviewer to review that command's output instead
 of detecting the scope itself: `specialist-review`'s own detection would pick
 the PR's diff on GitHub in PR mode, and on a clean `main` with no PR — the
 post-commit case — it ends by asking what to review. A reviewer reads the diff

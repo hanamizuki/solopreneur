@@ -325,7 +325,8 @@ login ↔ recipe 的關聯有兩條路，都不猜：
 | detection 失敗 | 沿用「enhancement, never a gate」：改用 config 快取；快取也沒有則走現有預設流程 |
 | config 快取過期（bot 已移除） | 觸發逾時 → 就地標 `triggerable: false` 寫回 config，下次不再叫 |
 | `triggerable: false` 誤標 | attended 重選該 reviewer 即清除（寫回 `triggerable: true`）；被標的 login 一旦出現新活動也自動平反（流程第 9 步）。unattended 不主動平反 |
-| `select=` / `gate=` 指到不可用的對象 | **警告後視同未指定**，不中止——這兩個值可能來自幾天前寫的 autopilot descriptor，期間 reviewer 可能已被標掉；stale token 不該讓 unattended run 空手而歸 |
+| `gate=` 指到不可用的對象 | **警告後視同未指定**，不中止——這個值可能來自幾天前寫的 autopilot descriptor，期間 reviewer 可能已被標掉；stale token 不該讓 unattended run 空手而歸 |
+| `select=` 指到的對象全都不可用 | **警告後只換一位替補**（沒指定時會當 gate 的那一位），不中止，理由同上；但叫的人數絕不多於指定的。沒有夠格的替補就誰都不叫，走「沒有 gate」的路。只有一部分不可用時，用剩下的跑，不補人 |
 | config 檔毀損或無法讀取 | **中止，不寫入**。只有「檔案不存在」可以視為空設定；解析失敗或權限錯誤一律當致命錯誤——若把兩者都當成空設定，接著寫檔就會把使用者整個 `solopreneur.json` 換成只剩剛寫的那一筆 |
 | config 快取裡有無效 recipe | 降級為未識別（只收 finding、不觸發）並回報是哪個 id 過期，不要因為一個過期字串就整個 run 崩掉 |
 | unattended 且 config 無選擇紀錄 | 不問也不 halt：gate = `fallback_order` 第一個可用者，auto bot 的 finding 照收，降級跑完 |
@@ -381,8 +382,8 @@ autopilot 的互動規劃階段可以把使用者交代的 reviewer 選擇寫進
    （`observed[login].recipe`）優先於 registry 對應
 5. **`timeout` 不等於 `clean`** — gate 沉默的那一輪不得回報 clean；gate 的
    👍-only reaction 算回應（clean 資格）
-6. **stale `select=` / `gate=` 降級** — 指到不存在的對象時警告並視同未指定，
-   exit 0，而非空手失敗
+6. **stale `select=` / `gate=` 降級** — 指到不存在的對象時警告、exit 0，而非空手
+   失敗；`select=` 降級後觸發的 reviewer 不多於指定的人數
 
 實跑驗證（需要真 PR）：
 

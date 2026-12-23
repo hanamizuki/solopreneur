@@ -87,6 +87,18 @@ test('no loop depends on the shell splitting an unquoted expansion', () => {
     'use `while IFS= read -r x; do … done <<< "$list"` instead of `for x in $list`');
 });
 
+test('no instruction compares a PR with a hard-coded main', () => {
+  // A PR is compared with the branch it targets, as GitHub has it now — which is
+  // what scripts/pr-range.mjs works out. Local `main` is neither: measured
+  // 2026-12-24, it was far enough behind to size a one-file PR on 7,575 files, and
+  // most PRs in that repository do not target `main` at all.
+  const offenders = instructionFiles.flatMap(([name, text]) => text.split('\n')
+    .map((line, i) => [`${name}:${i + 1}`, line])
+    .filter(([, line]) => /\bmain\.{2,3}HEAD\b|--base main\b|merge-base (?:HEAD )?main\b/.test(line))
+    .map(([at]) => at));
+  assert.deepEqual(offenders, [], 'use the baseSha that scripts/pr-range.mjs prints');
+});
+
 test('every references/ file an instruction file points at exists, and none is orphaned', () => {
   const onDisk = instructionFiles.map(([name]) => name).filter((name) => name !== 'SKILL.md');
   // Not preceded by a path segment: `../autopilot/references/x.md` is another skill's file.

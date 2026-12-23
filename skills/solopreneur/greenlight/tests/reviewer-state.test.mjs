@@ -652,12 +652,55 @@ test('resolve degrades a stale --gate to the fallback ladder with a warning', ()
   assert.ok(out.warnings.some((w) => w.includes('bugbot')), 'names the stale gate');
 });
 
-test('resolve degrades a stale --select to the full set with a warning', () => {
-  const { code, stdout } = resolve(['--select', 'greptile'], { stdin: BOTS([CODEX]) });
+test('a --select nobody here matches runs ONE stand-in, never the full set', () => {
+  // The caller asked for one reviewer. The run still gets a review — a stale
+  // autopilot descriptor must not end in an empty round — but from one reviewer,
+  // not from the three that happen to act here.
+  const { code, stdout } = resolve(['--select', 'greptile', '--cli-available', 'codex-cli'],
+    { stdin: BOTS([RABBIT, CODEX]) });
   assert.equal(code, 0);
   const out = JSON.parse(stdout);
-  assert.deepEqual(out.collect, [CODEX], 'falls back to everything available');
-  assert.ok(out.warnings.some((w) => w.includes('greptile')));
+  assert.deepEqual(out.trigger.map((t) => t.recipe), ['codex-bot'], 'the first fallback_order entry');
+  assert.deepEqual(out.collect, [CODEX], 'and only its findings are collected');
+  assert.equal(out.gate.recipe, 'codex-bot');
+  assert.equal(out.available.length, 3, 'the others are still reported, just not run');
+  const said = out.warnings.filter((w) => w.includes('greptile'));
+  assert.equal(said.length, 1);
+  assert.match(said[0], /codex-bot/, 'the warning names who runs instead');
+});
+
+test('a marked reviewer named by --select is replaced by one, too', () => {
+  // The descriptor case itself: the reviewer was fine when the plan was written.
+  const dir = tmpConfigDir(CFG({ observed: { [GEMINI]: { triggerable: false } } }));
+  const { stdout } = resolve(['--select', 'gemini', '--cli-available', 'codex-cli'],
+    { stdin: BOTS([RABBIT, CODEX]), configDir: dir });
+  assert.deepEqual(JSON.parse(stdout).trigger.map((t) => t.recipe), ['codex-bot']);
+});
+
+test('an available --gate is the stand-in when --select matches nobody', () => {
+  // The caller named this one outright, which beats the configured ladder.
+  const { stdout } = resolve(['--select', 'greptile', '--gate', 'coderabbit'],
+    { stdin: BOTS([RABBIT, CODEX]) });
+  const out = JSON.parse(stdout);
+  assert.deepEqual(out.trigger.map((t) => t.recipe), ['coderabbit']);
+  assert.equal(out.gate.recipe, 'coderabbit');
+});
+
+test('no eligible stand-in runs nobody and leaves the decision to the caller', () => {
+  // fallback_order authorizes who may close a round, and nobody on it is here.
+  // The run halts (or asks, when attended); it must not trigger the two reviewers
+  // that were neither selected nor authorized on the way there.
+  const { code, stdout } = run([
+    'resolve', '--repo-key', KEY, '--fallback-order', 'bugbot', '--select', 'grok-cli',
+  ], { stdin: BOTS([RABBIT, CODEX]) });
+  assert.equal(code, 0);
+  const out = JSON.parse(stdout);
+  assert.equal(out.gate, null);
+  assert.deepEqual(out.trigger, []);
+  assert.deepEqual(out.collect, []);
+  assert.equal(out.needsPrompt, true);
+  assert.equal(out.gateBlock, 'unavailable');
+  assert.ok(out.warnings.some((w) => w.includes('grok-cli')));
 });
 
 test('resolve leaves the gate unset when a configured ladder is exhausted', () => {
@@ -795,9 +838,11 @@ test('a seeded gate stays inside an explicit selection', () => {
 test('resolve warns when only PART of a selection is available', () => {
   // The silent-coverage-loss case: one live reviewer plus one that was never
   // here reads exactly like a fully honoured selection without this.
-  const { stdout } = resolve(['--select', 'coderabbit,gemini'], { stdin: BOTS([RABBIT]) });
+  const { stdout } = resolve(['--select', 'coderabbit,gemini'], { stdin: BOTS([RABBIT, CODEX]) });
   const out = JSON.parse(stdout);
   assert.deepEqual(out.collect, [RABBIT]);
+  assert.deepEqual(out.trigger.map((t) => t.recipe), ['coderabbit'],
+    'the missing one is not replaced by a reviewer nobody named');
   assert.ok(out.warnings.some((w) => w.includes('gemini')), 'names the reviewer not running');
 });
 
@@ -1127,6 +1172,18 @@ test('an unidentified reviewer keeps the halt retryable', () => {
   assert.equal(out.gate, null);
   assert.equal(out.needsPrompt, true);
   assert.equal(out.available[0].recipe, null, 'unidentified: family cannot be known');
+  assert.equal(out.gateBlock, 'unavailable');
+});
+
+test('a mistyped --select does not hide an unidentified reviewer from the halt reason', () => {
+  // Same host and same bot as above; the selection names nothing that exists.
+  // With no stand-in the round runs nobody, but the halt still has to be judged on
+  // who is KNOWN here: the unidentified bot can be bound to an independent recipe.
+  const { stdout } = run(['resolve', '--repo-key', KEY, '--fallback-order', '', '--select', 'typo'],
+    { stdin: BOTS([{ login: 'brand-new[bot]' }]), env: CODEX_HOST });
+  const out = JSON.parse(stdout);
+  assert.equal(out.gate, null);
+  assert.deepEqual(out.collect, []);
   assert.equal(out.gateBlock, 'unavailable');
 });
 

@@ -73,8 +73,8 @@ verified live against `hanamizuki/solopreneur`.
   last time", not "the PR through `H` is clean". Either require gate recipes to
   use their full-review trigger, or record review scope per recipe.
 
-## Open
+## The base side
 
-Should the base OID be frozen alongside the head? A base branch that advances,
-or a PR whose base is re-pointed, changes the effective diff without changing
-`H`. Cheap to add; unclear whether it earns its keep at V1.
+Done separately: `scripts/pr-range.mjs` resolves where the PR's diff starts from
+its real target branch, every round and again before a verdict is accepted, so a
+base that is re-pointed restarts the round. What is left here is the head.
