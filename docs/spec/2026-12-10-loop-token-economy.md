@@ -193,6 +193,37 @@ post-commit reference as well, 175 KB in all.
 points at exists, no reference is orphaned, links between the files resolve,
 and the shell-shape guard covers the references as well as the body.
 
+### The loop comes first, because a compaction keeps only the start
+
+After a compaction Claude Code puts back the start of each invoked skill and drops
+the rest. Its documentation says 5,000 tokens. Measured on 2.1.357, the amount
+follows the auto-compact window: 20,000 characters with a window of 100k or 200k
+tokens, 60,000 with 700k. The loop's steps begin past character 100,000, out of
+reach of either amount. The run's arguments go as well, because they are appended
+after the last line.
+
+A run rarely goes back for them unprompted. The copy arrives introduced as
+context whose skill must not be re-executed, and the summary usually names the
+next step, so the run carries on from the summary. Of 45 production compactions
+after which a run went on handling external reviews, five were followed by a read
+of the skill file, one of them before anything else was done.
+
+The body therefore opens with the round-by-round skeleton and one rule: read the
+steps back before the run's next action.
+
+- The rule is keyed to the marker the harness leaves at the cut. A run can see
+  that marker; it would have to infer a compaction.
+- It says that reading is not re-running, because the introduction forbids the
+  latter.
+- It says that one shell result cannot carry the section, because runs that
+  printed it from the shell got a shortened copy.
+- The steps themselves stay in one place, under Main Loop.
+
+A shorter body would not replace the rule: what a run reads from a reference file
+leaves the context in the same compaction. `tests/skill-sync.test.mjs` keeps the
+rule and the skeleton inside the first 10,000 characters, half of the smaller
+amount measured, and allows one copy of the skeleton.
+
 ## Verification
 
 Wording check for the waiting rule: dispatched subagents (`sonnet`, plus two
@@ -240,6 +271,31 @@ completion notice and the poll's both arrived inside the turn, after the next
 tool call. The body sweep ran once, in its own call, and returned the gate's
 notice. In that run the bot answered with its quota notice thirteen seconds
 after the trigger and never reacted, which is why a reply counts as receipt.
+
+Wording check for the re-read rule: for each of three models (`claude-opus-5-5`,
+`claude-opus-5-6`, `claude-fable-5-2`), one run on the previous text was stopped in
+round 2, right after it had read the gate's finding, and compacted. That state was
+then replayed with either text put back in place of the skill, everything else
+equal. A run counts as reading first when it opened the skill's steps before it
+dispatched the fix, changed a file or posted anything.
+
+| Text under test | Kept after the compaction | Read the steps first |
+|---|---|---|
+| Previous text | 20,000 characters | 1 of 15 |
+| Previous text, summary naming the skill's directory | 20,000 characters | 0 of 6 |
+| Previous text | 60,000 characters | 2 of 6 |
+| Rule without the reading hint, same three conditions | both | 27 of 27; in 8 the shell cut the output |
+| Shipped rule | both | 14 of 14; the shell cut none |
+
+One more replay of the shipped rule was stopped early by the test harness and is
+not counted.
+
+Three complete runs of the shipped text, one per model, were compacted
+automatically in the middle of the loop, one of them twice. After every compaction
+the run read the section back before it changed or posted anything, and all three
+ended clean in round 3, as the simulated gate was scripted to. Not exercised: a
+compaction inside Phase 1 or 2, one in a post-commit or uncommitted run, and any
+on Codex.
 
 ## Not covered here
 

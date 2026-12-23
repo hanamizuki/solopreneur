@@ -37,6 +37,57 @@ Automated review loop. Three modes:
   parallel; merge findings; fix as new commits on top (no amend, no new PR). Skips
   PR-bound bots.
 
+### The loop
+
+**After every compaction, read the steps back before the run's next action.** A
+compaction keeps only the start of this file: when this text ends in a
+`[... skill content truncated` marker, the steps are below the cut and no longer
+in your context. A summary that names the next step does not replace them. Read
+`SKILL.md` in this skill's base directory, with the Read tool or in pieces — it is
+longer than one shell result can carry:
+
+- once the external loop has started, from [Main Loop](#main-loop) to the end;
+- before that, the section the run is in, and each later one as the run reaches it;
+- in a post-commit or uncommitted run, that mode's file in `references/`.
+
+Reading is not re-running: stay in the round you are in, with the arguments the
+summary records.
+
+PR mode's external review loop, round by round:
+
+```
+# ── Initialization (after pre-flight, before entering loop) ──
+# Argument Parsing: external_only, SELECTED_RECIPES, GATE_RECIPE and
+# EFFECTIVE_SIZE are set. SIZE_MAX_ROUNDS = 3 / 5 / 10 for S / M / L (see Sizing).
+# The detection block has produced RESOLVED (trigger / collect / gate).
+
+round = 0
+LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
+  round += 1
+  1. Cursor ceilings must already be recorded, taken BEFORE anything pushed. The
+     push wakes the auto reviewers, so a ceiling captured after it sits above
+     their response and that feedback is lost for good. Note that the fix
+     subagent pushes at the END of the previous round, so:
+       round 1      → capture here, at loop start
+       later rounds → captured in Step 3 of the previous round, immediately
+                      before the fix subagent was dispatched
+  2. (The previous round's fix push has already happened by this point.)
+  3. Trigger every entry in RESOLVED.trigger, in parallel (Step 1).
+  4. Open the wait window from RESOLVED.gate; collect from RESOLVED.collect (Step 2).
+  5. Classify the round into exactly one terminal state (Step 2b) — BEFORE fixing
+     anything.
+  6. Write observations back (Step 2c).
+  7. Act on the state:
+     findings → Step 3, then back to 1
+     quota    → advance past the exhausted gate (Fallback Logic: add it to
+                EXHAUSTED_GATES, re-resolve with --gate <next>), back to 3
+                (not a new round). NEVER re-resolve unchanged — the same gate
+                comes back and the retry spins forever.
+     timeout  → record triggerable:false, then advance the same way;
+                no candidate left → halt
+     clean    → closing sweep, end the loop
+```
+
 ### Host support
 
 On **Claude Code** this skill is fully supported: every mode, every phase.
@@ -1697,38 +1748,8 @@ UNRESOLVED=$(gh api graphql -f query='query($owner:String!,$repo:String!,$pr:Int
 
 ### Main Loop
 
-```
-# ── Initialization (after pre-flight, before entering loop) ──
-# Argument parsing (see above): external_only, SELECTED_RECIPES, GATE_RECIPE and
-# EFFECTIVE_SIZE are set. SIZE_MAX_ROUNDS = 3 / 5 / 10 for S / M / L (see Sizing).
-# The detection block has produced RESOLVED (trigger / collect / gate).
-
-round = 0
-LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
-  round += 1
-  1. Cursor ceilings must already be recorded, taken BEFORE anything pushed. The
-     push wakes the auto reviewers, so a ceiling captured after it sits above
-     their response and that feedback is lost for good. Note that the fix
-     subagent pushes at the END of the previous round, so:
-       round 1      → capture here, at loop start
-       later rounds → captured in Step 3 of the previous round, immediately
-                      before the fix subagent was dispatched
-  2. (The previous round's fix push has already happened by this point.)
-  3. Trigger every entry in RESOLVED.trigger, in parallel (Step 1).
-  4. Open the wait window from RESOLVED.gate; collect from RESOLVED.collect (Step 2).
-  5. Classify the round into exactly one terminal state (Step 2b) — BEFORE fixing
-     anything.
-  6. Write observations back (Step 2c).
-  7. Act on the state:
-     findings → Step 3, then back to 1
-     quota    → advance past the exhausted gate (Fallback Logic: add it to
-                EXHAUSTED_GATES, re-resolve with --gate <next>), back to 3
-                (not a new round). NEVER re-resolve unchanged — the same gate
-                comes back and the retry spins forever.
-     timeout  → record triggerable:false, then advance the same way;
-                no candidate left → halt
-     clean    → closing sweep, end the loop
-```
+The round-by-round skeleton is [The loop](#the-loop), at the top of this file.
+The steps below fill it in.
 
 #### Step 1: Trigger Reviewer
 
