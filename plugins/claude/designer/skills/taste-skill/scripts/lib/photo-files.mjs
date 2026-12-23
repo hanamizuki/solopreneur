@@ -17,7 +17,10 @@ export async function downloadPhotos(files) {
       const bytes = Buffer.from(await r.arrayBuffer());
       if (bytes.toString('latin1', 8, 12) !== 'WEBP') throw new Error('not a WebP file');
       fs.writeFileSync(path.join(dir, file), bytes);
-    } catch (e) { console.error(`photograph ${file} could not be downloaded: ${e.message}`); }
+    } catch (e) {
+      console.error(`photograph ${file} could not be downloaded: ${e.message}`);
+      process.exitCode = 1; // the script goes on with the sizes it has, but never reports that as success
+    }
   }));
   return dir;
 }

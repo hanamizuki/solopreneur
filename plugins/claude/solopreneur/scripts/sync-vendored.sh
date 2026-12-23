@@ -159,6 +159,10 @@ for i in $(seq 0 $((source_count - 1))); do
     # on a path upstream has moved, so the files cannot ship again under a new name
     # without anyone noticing, and it never follows a link out of the clone.
     if [[ -n "$exclude_rel" ]]; then
+      if [[ "$exclude_rel" == *".."* ]]; then
+        echo "    error: exclude path must stay inside the skill: $exclude_rel" >&2
+        exit 1
+      fi
       git -C "$clone_dir" rm -rq -- "$from/$exclude_rel"
       echo "    excluded: $exclude_rel"
     fi

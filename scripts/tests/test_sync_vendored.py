@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -45,12 +46,14 @@ class ExcludeTests(unittest.TestCase):
         self.synced.parent.mkdir(parents=True)
         shutil.copy(SYNC_SCRIPT, self.plugin / "scripts" / "sync-vendored.sh")
 
-    def sync(self, exclude: str) -> subprocess.CompletedProcess[str]:
+    def sync(self, exclude: str, *others: str) -> subprocess.CompletedProcess[str]:
+        skills = [{"from": "skills/demo", "to": "demo", "exclude": exclude}]
+        skills += [{"from": f"skills/{name}", "to": name} for name in others]
         source = {
             "name": "demo",
             "repo": self.upstream.as_uri(),
             "branch": "main",
-            "skills": [{"from": "skills/demo", "to": "demo", "exclude": exclude}],
+            "skills": skills,
         }
         (self.plugin / "vendor" / "manifest.json").write_text(
             json.dumps({"sources": [source]}), encoding="utf-8"
@@ -82,13 +85,18 @@ class ExcludeTests(unittest.TestCase):
         self.assertTrue((self.synced / "_VENDOR.md").is_file())
 
     def test_refuses_a_path_outside_the_skill(self) -> None:
-        bystander = self.synced.parent / "bystander"
-        bystander.mkdir()
+        sibling = self.upstream / "skills" / "sibling"
+        sibling.mkdir()
+        for name in ("SKILL.md", "part.md"):
+            (sibling / name).write_text("another skill\n", encoding="utf-8")
+        git(self.upstream, "add", ".")
+        git(self.upstream, "commit", "-q", "-m", "sibling")
 
-        result = self.sync("../bystander")
+        # Vendored too: its copy would come out incomplete.
+        result = self.sync("../sibling/part.md", "sibling")
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertTrue(bystander.is_dir())
+        self.assertIn("../sibling/part.md", result.stderr)
 
     def test_refuses_a_link_that_leads_out_of_the_skill(self) -> None:
         kept = self.synced.parent / "bystander" / "img"
@@ -109,16 +117,15 @@ class TasteSkillPhotoTests(unittest.TestCase):
     def setUp(self) -> None:
         index = TASTE_SKILL / "assets" / "photos" / "photos.json"
         photos = json.loads(index.read_text(encoding="utf-8"))["photos"]
-        self.photos = [p for p in photos if p.get("files") and not p.get("weak")][:2]
+        self.photos = [p for p in photos if len(p.get("files", [])) > 1 and not p.get("weak")][:2]
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.site = Path(temporary.name)
 
-    def fetch(self, reply: str) -> subprocess.CompletedProcess[str]:
-        # Stands in for the network: prints each address and answers with `reply`.
-        network = (
-            "data:text/javascript,globalThis.fetch = async (url) => {"
-            f" console.error(url); return new Response('{reply}'); }};"
+    def fetch(self, response: str) -> subprocess.CompletedProcess[str]:
+        # Stands in for the network: prints each address and answers with `response`.
+        network = "data:text/javascript," + quote(
+            f"globalThis.fetch = async (url) => {{ console.error(url); return {response}; }};"
         )
         return subprocess.run(
             ["node", "--import", network, "scripts/photos.mjs",
@@ -134,7 +141,7 @@ class TasteSkillPhotoTests(unittest.TestCase):
         return {f.name: f.read_text(encoding="utf-8") for f in folder.glob("*.webp")}
 
     def test_fetch_downloads_the_files_that_do_not_ship(self) -> None:
-        result = self.fetch("RIFF0000WEBP")
+        result = self.fetch("new Response('RIFF0000WEBP')")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         sources = json.loads(DESIGNER_MANIFEST.read_text(encoding="utf-8"))["sources"]
@@ -152,10 +159,20 @@ class TasteSkillPhotoTests(unittest.TestCase):
         self.assertFalse((TASTE_SKILL / "assets" / "photos" / "img").exists())
 
     def test_fetch_refuses_a_reply_that_is_no_photograph(self) -> None:
-        result = self.fetch("<html>Try again later</html>")
+        result = self.fetch("new Response('<html>Try again later</html>')")
 
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.saved(), {})
+
+    def test_fetch_reports_a_size_it_could_not_get(self) -> None:
+        smallest = json.dumps([p["files"][0]["file"] for p in self.photos])
+        result = self.fetch(
+            f"{smallest}.some((file) => url.endsWith(file))"
+            " ? new Response('RIFF0000WEBP') : new Response('', { status: 503 })"
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.saved()), len(self.photos))
 
 
 if __name__ == "__main__":
