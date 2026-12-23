@@ -178,6 +178,23 @@ class TasteSkillPhotoTests(unittest.TestCase):
         for name in shown:
             self.assertTrue((self.site / name).is_file(), name)
 
+    def test_a_ground_demo_reports_a_photograph_it_could_not_get(self) -> None:
+        result = self.run_script(
+            "new Response('', { status: 503 })",
+            "scripts/ground.mjs", "demo", "paper", "--out", str(self.site),
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_a_ground_whose_snippet_names_no_photograph_works_offline(self) -> None:
+        result = self.run_script(
+            "Promise.reject(new TypeError('offline'))",
+            "scripts/ground.mjs", "make", "paper", "--out", str(self.site),
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.site / "snippet.html").is_file())
+
     def test_fetch_refuses_a_reply_that_is_no_photograph(self) -> None:
         result = self.fetch("new Response('<html>Try again later</html>')")
 

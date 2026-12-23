@@ -31,23 +31,24 @@ index 00000000..7be2a109
 +  return dir;
 +}
 diff --git a/scripts/ground.mjs b/scripts/ground.mjs
-index 1f9f7d6a..668a46d3 100644
+index 1f9f7d6a..e197f666 100644
 --- a/scripts/ground.mjs
 +++ b/scripts/ground.mjs
 @@ -222 +222,3 @@ function writeKit(dir, pal) {
 -function photoFor(id, o, dir) {
-+// this vendored copy ships without the photographs' files: the example ones a ground shows are downloaded
++// this vendored copy ships without the photographs' files: the example ones that a page or snippet names are downloaded
 +import { downloadPhotos } from './lib/photo-files.mjs';
 +async function photoFor(id, o, dir) {
-@@ -224 +226,3 @@ function photoFor(id, o, dir) {
+@@ -224 +226,4 @@ function photoFor(id, o, dir) {
 -  if (compOf(id, o) === 'photo-beside') { const f = path.join(SKILL, 'assets', 'photos', 'img', path.basename(o.side || SIDE[id] || 'm61754292-1200.webp')); if (fs.existsSync(f)) copyFile(f, path.join(dir, path.basename(f))); }
-+  const examples = [compOf(id, o) === 'photo-beside' && !o.side && (SIDE[id] || 'm61754292-1200.webp'), g.needs === 'photo' && !o.src && PHOTO[id]].filter(Boolean);
++  const examples = [cmd === 'demo' && compOf(id, o) === 'photo-beside' && !o.side && (SIDE[id] || 'm61754292-1200.webp'), g.needs === 'photo' && !o.src && PHOTO[id]].filter(Boolean);
 +  const photos = examples.length ? await downloadPhotos(examples.map((f) => 'img/' + f)) : path.join(SKILL, 'assets', 'photos');
++  if (process.exitCode) process.exit(); // a download failed and has said so
 +  if (compOf(id, o) === 'photo-beside') { const f = path.join(photos, 'img', path.basename(o.side || SIDE[id] || 'm61754292-1200.webp')); if (fs.existsSync(f)) copyFile(f, path.join(dir, path.basename(f))); }
-@@ -226 +230 @@ function photoFor(id, o, dir) {
+@@ -226 +231 @@ function photoFor(id, o, dir) {
 -  const src = o.src && o.src !== true ? path.resolve(o.src) : path.join(SKILL, 'assets', 'photos', 'img', PHOTO[id]);
 +  const src = o.src && o.src !== true ? path.resolve(o.src) : path.join(photos, 'img', PHOTO[id]);
-@@ -241 +245 @@ if (cmd === 'make' || cmd === 'demo') {
+@@ -241 +246 @@ if (cmd === 'make' || cmd === 'demo') {
 -    photoFor(g, o, path.resolve(out));
 +    await photoFor(g, o, path.resolve(out));
 diff --git a/scripts/photos.mjs b/scripts/photos.mjs

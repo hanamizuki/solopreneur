@@ -219,12 +219,13 @@ function writeKit(dir, pal) {
   copyFile(path.join(KIT, 'grounds.css'), path.join(dir, 'grounds.css'));
   writeFile(path.join(dir, 'tokens.css'), tokensCss(pal));
 }
-// this vendored copy ships without the photographs' files: the example ones a ground shows are downloaded
+// this vendored copy ships without the photographs' files: the example ones that a page or snippet names are downloaded
 import { downloadPhotos } from './lib/photo-files.mjs';
 async function photoFor(id, o, dir) {
   const g = GROUNDS.find((x) => x.id === id);
-  const examples = [compOf(id, o) === 'photo-beside' && !o.side && (SIDE[id] || 'm61754292-1200.webp'), g.needs === 'photo' && !o.src && PHOTO[id]].filter(Boolean);
+  const examples = [cmd === 'demo' && compOf(id, o) === 'photo-beside' && !o.side && (SIDE[id] || 'm61754292-1200.webp'), g.needs === 'photo' && !o.src && PHOTO[id]].filter(Boolean);
   const photos = examples.length ? await downloadPhotos(examples.map((f) => 'img/' + f)) : path.join(SKILL, 'assets', 'photos');
+  if (process.exitCode) process.exit(); // a download failed and has said so
   if (compOf(id, o) === 'photo-beside') { const f = path.join(photos, 'img', path.basename(o.side || SIDE[id] || 'm61754292-1200.webp')); if (fs.existsSync(f)) copyFile(f, path.join(dir, path.basename(f))); }
   if (g.needs !== 'photo') return;
   const src = o.src && o.src !== true ? path.resolve(o.src) : path.join(photos, 'img', PHOTO[id]);
