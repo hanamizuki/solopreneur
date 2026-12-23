@@ -244,6 +244,24 @@ test('an empty range halts instead of sending reviewers nothing', () => {
   assertHalts(range(w, 'main'), /changes nothing/);
 });
 
+test('a PR that only moves a submodule is not empty, not even one git is told to ignore', () => {
+  const w = world();
+  const pin = (repo, digit) => {
+    git(repo, 'update-index', '--add', '--cacheinfo', `160000,${digit.repeat(40)},lib`);
+    git(repo, 'commit', '-qm', 'pin lib');
+  };
+  fs.writeFileSync(path.join(w.hub, '.gitmodules'),
+    '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n');
+  git(w.hub, 'add', '.gitmodules');
+  pin(w.hub, '1');
+  git(w.work, 'fetch', '-q', 'origin');
+  git(w.work, 'switch', '-qc', 'feature', '--no-track', 'origin/main');
+  pin(w.work, '2');
+  git(w.work, 'push', '-q', 'origin', 'feature');
+  assert.equal(git(w.work, 'diff', '--name-only', 'origin/main', 'HEAD'), '', 'the fixture must hide it');
+  resolved(range(w, 'main'));
+});
+
 test('one failed call is asked again; a GitHub that stays down halts as retryable', () => {
   const w = world();
   feature(w, 'main');

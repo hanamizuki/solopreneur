@@ -22,6 +22,7 @@ reviewer without saying so.
 # invocation failure for this reviewer, never a clean pass, and it must SKIP
 # the dispatch: handed empty input, a reviewer answers "No findings." (plus the
 # marker) having reviewed nothing, and would close the round.
+# Substitute <BASE_SHA> with this round's: the `baseSha` pr-range.mjs printed last.
 DIFF_CONTENT=$(git diff "<BASE_SHA>" HEAD) || DIFF_CONTENT=""
 # Headless `grok -p` does NOT read stdin, so the diff rides inside the -p
 # argument — the same ARG_MAX exposure the agy row guards, same ceiling

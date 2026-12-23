@@ -21,6 +21,10 @@
  * that branch is now and where HEAD left it — and that last commit is part of
  * HEAD's own history, so there is nothing to fetch.
  *
+ * This is what merging would bring in now. The PR page can list more: it keeps the
+ * merge base of the last push, and with it commits the target has taken in since.
+ * Measured on 494 open PRs: one page did, by 625 files that merging left alone.
+ *
  * Nothing is cached: call it again every round. The target branch moves, and a PR
  * can be retargeted while the loop is running.
  */
@@ -88,8 +92,9 @@ const { merge_base_commit: { sha: baseSha } } = github(
 );
 
 // 1: there is a diff. 0: there is none. Anything else: git cannot read the range,
-// as in a shallow clone that does not reach back to it.
-const { status, err } = run('git', 'diff-tree', '--quiet', baseSha, headSha);
+// as in a shallow clone that does not reach back to it. A moved submodule counts,
+// whatever `ignore` says in .gitmodules: GitHub shows it.
+const { status, err } = run('git', 'diff-tree', '--quiet', '--ignore-submodules=none', baseSha, headSha);
 if (status === 0) halt(`PR #${pr} changes nothing compared with ${baseRef}`);
 if (status !== 1) halt(`cannot diff ${baseSha} against HEAD: ${err}`);
 

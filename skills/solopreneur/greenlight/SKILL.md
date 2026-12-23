@@ -1824,9 +1824,10 @@ halt with the `reason_class` it prints. A `baseSha` other than the `<BASE_SHA>` 
 far means the PR shows a different diff: it was retargeted, its target was reset, or the
 branch took in newer commits of it. Start over as a new run would, from the size in
 [PR mode parsing](#pr-mode-parsing-modepr-only) on: `<BASE_SHA>` and `<HEAD_SHA>` are the
-ones just printed, `size=` is the current size, and the rounds already run and
-`EXHAUSTED_GATES` still count. Trigger a `coderabbit` entry with `@coderabbitai full
-review` that round: its usual trigger looks at new commits only.
+ones just printed, `size=` is the current size, the rounds already run still count, and
+so does `EXHAUSTED_GATES`: unless it is empty, `resolve` gets its `--gate` and `--select`
+from [Fallback Logic](#fallback-logic) rules 2–6 here too. Trigger a `coderabbit` entry
+with `@coderabbitai full review` that round: its usual trigger looks at new commits only.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:
