@@ -99,6 +99,14 @@ test('no instruction compares a PR with a hard-coded main', () => {
   assert.deepEqual(offenders, [], 'use the baseSha that scripts/pr-range.mjs prints');
 });
 
+test('the grok probe runs for every name a caller can give it', () => {
+  // `resolve` turns an alias into its recipe, but admits a local CLI only when the
+  // probe before it ran. A name the probe misses gets another reviewer instead.
+  const pattern = md.match(/^case ",\$GATE_RECIPE,\$SELECTED_RECIPES,\$FALLBACK_ORDER," in (\S+)\)$/m)?.[1];
+  const names = ['grok-cli', ...RECIPES['grok-cli'].aliases].filter((name) => !name.includes(' '));
+  assert.deepEqual(pattern?.split('|'), names.map((name) => `*,${name},*`));
+});
+
 test('every references/ file an instruction file points at exists, and none is orphaned', () => {
   const onDisk = instructionFiles.map(([name]) => name).filter((name) => name !== 'SKILL.md');
   // Not preceded by a path segment: `../autopilot/references/x.md` is another skill's file.

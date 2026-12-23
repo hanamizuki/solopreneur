@@ -679,15 +679,18 @@ test('an available --gate is the stand-in when --select matches nobody', () => {
   assert.equal(out.gate.recipe, 'coderabbit');
 });
 
-test('--select takes a registry alias, in any case', () => {
-  // Unmatched, an alias would send the round to a stand-in while the reviewer it
-  // names sits there available.
+test('--select and --gate take a registry alias, in any case', () => {
+  // Unmatched, an alias would send the round to a stand-in, or gate it on somebody
+  // else, while the reviewer it names sits there available.
   const dir = tmpConfigDir(CFG({ observed: { 'cursor[bot]': { recipe: 'bugbot' } } }));
   for (const named of ['cursor', 'Bugbot']) {
-    const { stdout } = resolve(['--select', named], { stdin: BOTS([CODEX, 'cursor[bot]']), configDir: dir });
-    const out = JSON.parse(stdout);
-    assert.deepEqual(out.trigger.map((t) => t.recipe), ['bugbot'], named);
-    assert.deepEqual(out.warnings, [], named);
+    for (const flag of ['--select', '--gate']) {
+      const { stdout } = resolve([flag, named], { stdin: BOTS([CODEX, 'cursor[bot]']), configDir: dir });
+      const out = JSON.parse(stdout);
+      assert.equal(out.gate.recipe, 'bugbot', `${flag} ${named}`);
+      assert.deepEqual(out.warnings, [], `${flag} ${named}`);
+      if (flag === '--select') assert.deepEqual(out.trigger.map((t) => t.recipe), ['bugbot'], named);
+    }
   }
 });
 

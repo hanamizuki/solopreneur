@@ -76,7 +76,7 @@ verified live against `hanamizuki/solopreneur`.
 ## The base side
 
 Done separately: `scripts/pr-range.mjs` resolves where the PR's diff starts from
-its real target branch, every round and again before a verdict is accepted, so a
+its real target branch, every round and again before acting on its result, so a
 base that is re-pointed starts the run over. It also halts on a `HEAD` that is not
 the PR's head on GitHub, which covers the local CLI rule above. What is left here
 is binding a verdict to the commit it is about.

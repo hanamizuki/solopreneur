@@ -809,7 +809,8 @@ async function main() {
       fallbackOrder: csv(flags['fallback-order']),
       cliAvailable: csv(flags['cli-available']),
       select: flags.select,
-      gate: flags.gate,
+      // Canonical, as `resolve` reads `select`. An id nobody knows stays as typed.
+      gate: recipeFor(flags.gate)?.id ?? flags.gate,
       hostFamily: hostFamilyOf(flags['host-family']),
     }));
   }

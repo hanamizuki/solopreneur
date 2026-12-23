@@ -72,13 +72,12 @@ LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
        later rounds → captured in Step 3 of the previous round, immediately
                       before the fix subagent was dispatched
   2. (The previous round's fix push has already happened by this point.)
-  3. Resolve the range again, then trigger every entry in RESOLVED.trigger, in
-     parallel (Step 1).
+  3. Range check, then trigger every entry in RESOLVED.trigger, in parallel (Step 1).
   4. Open the wait window from RESOLVED.gate; collect from RESOLVED.collect (Step 2).
   5. Classify the round into exactly one terminal state (Step 2b) — BEFORE fixing
      anything.
   6. Write observations back (Step 2c).
-  7. Act on the state:
+  7. Act on the state (findings and clean: range check first, Step 2b):
      findings → Step 3, then back to 1
      quota    → advance past the exhausted gate (Fallback Logic: add it to
                 EXHAUSTED_GATES, re-resolve with --gate <next>), back to 3
@@ -86,7 +85,7 @@ LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
                 comes back and the retry spins forever.
      timeout  → record triggerable:false, then advance the same way;
                 no candidate left → halt
-     clean    → closing sweep, end the loop (range check first: Exit Conditions)
+     clean    → closing sweep, end the loop
 ```
 
 ### Host support
@@ -917,7 +916,6 @@ select_arg    = value of a token matching (case-insensitive) "select=<ids>" — 
                 comma-separated list of recipe_ids from the Reviewer Registry, else ""
 gate_arg      = value of a token matching (case-insensitive) "gate=<id>" — the one
                 recipe_id whose clean pass ends the loop, else ""
-                (in both, a registry alias becomes its recipe_id: grok → grok-cli)
 reviewer_args = tokens with the "external"/"unattended"/"size=…"/"select=…"/"gate=…"
                 tokens dropped, rejoined + trimmed
 current_reviewer = reviewer_args non-empty ? reviewer_args : "codex bot"
@@ -945,9 +943,7 @@ if current_reviewer == "codex cli" and pre-flight detected CLI not installed or 
 #
 # A positional reviewer alias has always meant "this is the reviewer whose
 # verdict ends the loop", which is exactly what a gate is — so it feeds
-# GATE_RECIPE. Map the alias through the registry's `aliases (arg)` column to a
-# recipe_id; `resolve` compares on ids, so passing the alias spelling straight
-# through would match nothing.
+# GATE_RECIPE, as the recipe_id the registry's `aliases (arg)` column maps it to.
 #
 # Left EMPTY when the caller named nobody. The "codex bot" default above exists
 # so the old single-reviewer prose has something to say; passing it as a gate
@@ -1040,7 +1036,7 @@ Wait for all successful subagents to report — see [Waiting](#waiting) — then
 
 ### 2a. Consolidate reports
 
-After receiving all successful reports:
+After receiving all successful reports and a [range check](#step-1-trigger-reviewer):
 1. **Merge and deduplicate**: same suggestion for the same file and line → keep only one
 2. **Group by file**: list all suggestions organized by file
 3. **Handle contradictions**: when suggestions contradict each other, apply the
@@ -1344,7 +1340,7 @@ fi
 # --tools "" match the dispatch's own hardening. Reading login/402 strings
 # without a non-zero exit is safe HERE only: this probe's transcript contains
 # no reviewer prose to false-match against.
-case ",$GATE_RECIPE,$SELECTED_RECIPES,$FALLBACK_ORDER," in *,grok-cli,*)
+case ",$GATE_RECIPE,$SELECTED_RECIPES,$FALLBACK_ORDER," in *,grok-cli,*|*,grok,*)
   if command -v grok >/dev/null 2>&1; then
     GROK_PROBE=$(grok --sandbox strict --always-approve --tools "" -p "reply with the single word READY" 2>&1)
     if printf '%s' "$GROK_PROBE" | grep -q "READY" \
@@ -1818,16 +1814,19 @@ CUR_FORMAL_REVIEW=$(gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate 
   | jq '[.[].id] | max // 0')
 ```
 
-**Then resolve the range again**, every round, from the PR's worktree:
+**Then the range check**, every round and again before acting on what reviewers said
+(Phase 2, Step 2b). From the PR's worktree:
 `node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>`. On a non-zero exit,
 halt with the `reason_class` it prints. A `baseSha` other than the `<BASE_SHA>` used so
 far means the PR shows a different diff: it was retargeted, its target was reset, or the
-branch took in newer commits of it. Start over as a new run would, from the size in
+branch took in newer commits of it. Fix nothing and accept nothing that was said about
+the old one; start over as a new run would, from the size in
 [PR mode parsing](#pr-mode-parsing-modepr-only) on: `<BASE_SHA>` and `<HEAD_SHA>` are the
 ones just printed, `size=` is the current size, the rounds already run still count, and
 so does `EXHAUSTED_GATES`: unless it is empty, `resolve` gets its `--gate` and `--select`
-from [Fallback Logic](#fallback-logic) rules 2–6 here too. Trigger a `coderabbit` entry
-with `@coderabbitai full review` that round: its usual trigger looks at new commits only.
+from [Fallback Logic](#fallback-logic) rules 2–6 here too. Trigger a selected
+`coderabbit` that round even if it is `auto`, with `@coderabbitai full review`: it looks
+at new commits only otherwise.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:
@@ -2250,14 +2249,15 @@ the tool answer *once*. So for this round only:
 **Silence is not a pass.** Classify every round into exactly one terminal state
 by walking this table top-down; the first matching row wins. **Classify before
 touching anything** — fixing first would let the loop end on a diff no reviewer
-has seen.
+has seen. For `findings` and `clean`, the next thing is the
+[range check](#step-1-trigger-reviewer).
 
 | Precedence | State | Condition | Action |
 |---|---|---|---|
 | 1 | `findings` | New findings from **any** collected reviewer, gate included, on **any** of the three channels — inline threads (check [A]), post-cursor issue comments, or post-cursor formal review bodies (both from the [B2] per-login sweep) | Fix (Step 3), next round |
 | 2 | `quota` | No new findings, and the gate's response is a quota / rate-limit notice | Advance past it (Fallback Logic → "Advancing past an exhausted gate"); candidates exhausted → halt |
 | 3 | `timeout` | No new findings, and a **bot** gate stayed silent through the whole window — no comment, no 👍, **and no formal review**. A CLI gate that exited successfully is never silent (row 4) | Record `triggerable: false`, then advance the same way; exhausted → halt. **Never clean** |
-| 4 | `clean` | Nobody produced a new finding **and** the gate responded: a bot gate via a comment, a 👍, or a formal review of any body (`GATE_REVIEW_STATE` set); a **CLI gate via exiting successfully** — it produces no comment, reaction or review at all, so completion *is* its response | Range check ([Exit Conditions](#exit-conditions)), closing sweep, report leftovers, end the loop |
+| 4 | `clean` | Nobody produced a new finding **and** the gate responded: a bot gate via a comment, a 👍, or a formal review of any body (`GATE_REVIEW_STATE` set); a **CLI gate via exiting successfully** — it produces no comment, reaction or review at all, so completion *is* its response | Closing sweep, report leftovers, end the loop |
 
 `findings` outranking `clean` is load-bearing: when the gate passes but another
 reviewer found something, that round must still loop — fixing and *then*
@@ -2437,9 +2437,7 @@ push by itself, and its threads are picked up by the next round's Step 2 poll.
 ### Exit Conditions
 
 After each Step 3 fix-and-push, **must return to Step 1 for another round** until one of
-these conditions is met. Before taking exit 1 or 2, run Step 1's range command once more,
-with the same halt: with another `baseSha` the verdict is about a diff the PR no longer
-shows, and the run starts over as described there instead of ending.
+these conditions is met:
 
 ### 1. No new suggestions (clean pass)
 - The round classified as **`clean`** in [Step 2b](#step-2b-classify-the-round):
