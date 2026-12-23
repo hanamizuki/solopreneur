@@ -84,16 +84,18 @@ function feature({ work, remote }, from) {
 
 /**
  * Run the script in `work` with a `gh` that knows one PR: number 7, `feature`
- * into `base`. A branch `hub` does not have answers `baseRef: null`, and a pair it
- * cannot compare answers 404, both as GitHub does. `outage` is how many calls get
- * a bad gateway first.
+ * into `base`. A branch `hub` does not have answers null, and a pair it cannot
+ * compare answers 404, both as GitHub does. `outage` is how many calls get a bad
+ * gateway first.
  */
 function range({ hub, work }, base, { args = ['7'], outage = 0 } = {}) {
-  const tip = (branch) => spawnSync('git', ['rev-parse', '-q', '--verify', `refs/heads/${branch}`],
-    { cwd: hub, env: ENV, encoding: 'utf8' }).stdout.trim();
-  const target = tip(base);
+  const ref = (branch) => {
+    const oid = spawnSync('git', ['rev-parse', '-q', '--verify', `refs/heads/${branch}`],
+      { cwd: hub, env: ENV, encoding: 'utf8' }).stdout.trim();
+    return oid ? { target: { oid } } : null;
+  };
   const pullRequest = {
-    headRefOid: tip('feature'), baseRefName: base, baseRef: target ? { target: { oid: target } } : null,
+    baseRefName: base, baseRef: ref(base), headRefName: 'feature', headRef: ref('feature'),
   };
   const bin = tmp();
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
@@ -171,33 +173,28 @@ test('a PR retargeted while the loop runs gets the new range on the next call', 
   assert.notEqual(now.baseSha, before.baseSha, 'the loop tells the two apart by this field');
 });
 
-test('a target branch that was deleted halts', () => {
+test('a target or source branch that was deleted halts', () => {
   const w = world();
   feature(w, 'main');
   assertHalts(range(w, 'gone'), /targets gone, which GitHub no longer has/);
+  git(w.hub, 'branch', '-qD', 'feature');
+  assertHalts(range(w, 'main'), /comes from feature, which GitHub no longer has/);
 });
 
-test('a HEAD that is not the PR halts, though it has a readable range of its own', () => {
+test('a HEAD that is not the PR\'s halts, though it has a readable range of its own', () => {
   const w = world();
   feature(w, 'main');
-  git(w.work, 'switch', '-qc', 'another', 'main');
-  commit(w.work, 'other-work.txt');
-  assertHalts(range(w, 'main'), /does not contain .*the head of PR #7/);
 
-  // Same branch, but somebody pushed to the PR since: reviewers on GitHub see more.
-  git(w.work, 'switch', '-q', 'feature');
+  // Ahead of the PR, and pushed — but to another branch. GitHub can compare it.
+  commit(w.work, 'pushed-elsewhere.txt');
+  git(w.work, 'push', '-q', 'origin', 'HEAD:refs/heads/another');
+  assertHalts(range(w, 'main'), /PR #7 is at/);
+
+  // Behind the PR: somebody else pushed to it.
+  git(w.work, 'switch', '-qc', 'behind', 'HEAD~1');
   git(w.hub, 'switch', '-q', 'feature');
   commit(w.hub, 'pushed-by-others.txt');
-  assertHalts(range(w, 'main'), /up to date/);
-});
-
-test('a HEAD that was never pushed halts', () => {
-  // How a push that failed quietly looks: local reviewers would judge a commit
-  // the ones on GitHub cannot see.
-  const w = world();
-  feature(w, 'main');
-  commit(w.work, 'unpushed.txt');
-  assertHalts(range(w, 'main'), /was HEAD pushed\?.*HTTP 404/);
+  assertHalts(range(w, 'main'), /push or pull first/);
 });
 
 test('a branch that shares no history with its target halts', () => {

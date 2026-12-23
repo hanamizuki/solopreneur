@@ -5,7 +5,7 @@
  *
  * Requires Node.js >= 20, git, and an authenticated `gh`. Only `node:` built-ins.
  *
- * Usage:  pr-range.mjs <pr-number>       (from the PR's worktree, with HEAD pushed)
+ * Usage:  pr-range.mjs <pr-number>       (from the PR's worktree, everything pushed)
  *   stdout: {"baseRef","baseSha","headSha"}
  *           `baseSha` is where HEAD left the branch the PR targets. It is an
  *           ancestor of HEAD, so `git diff <baseSha> HEAD`, `<baseSha>..HEAD`,
@@ -54,29 +54,33 @@ function github(refusal, ...args) {
 const [pr, ...extra] = process.argv.slice(2);
 if (!/^[1-9]\d*$/.test(pr ?? '') || extra.length > 0) halt('usage: pr-range.mjs <pr-number>');
 
-// `baseRef.target`, not the `baseRefOid` that `gh pr view` offers: that one stays
-// at the commit the branch was on when the PR was last pushed. Measured on two
+// The two branches as they are now, not the `baseRefOid` and `headRefOid` that
+// `gh pr view` offers. Those are the PR's own record: it takes in a push with a
+// delay, and keeps the target at the commit it was on back then. Measured on two
 // open PRs into one branch: different `baseRefOid`s, both behind the branch.
-const { baseRefName: baseRef, baseRef: branch, headRefOid: prHead } = github(
+const { baseRefName: baseRef, baseRef: target, headRefName, headRef: source } = github(
   `GitHub did not say what PR #${pr} targets`,
   'graphql', '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', `pr=${pr}`, '-f',
   `query=query($owner:String!,$repo:String!,$pr:Int!){ repository(owner:$owner,name:$repo){
-    pullRequest(number:$pr){ headRefOid baseRefName baseRef{ target{ oid } } } } }`,
+    pullRequest(number:$pr){
+      baseRefName baseRef{ target{ oid } } headRefName headRef{ target{ oid } }
+    } } }`,
 ).data.repository.pullRequest;
-if (!branch) halt(`PR #${pr} targets ${baseRef}, which GitHub no longer has`);
+if (!target) halt(`PR #${pr} targets ${baseRef}, which GitHub no longer has`);
+if (!source) halt(`PR #${pr} comes from ${headRefName}, which GitHub no longer has`);
 
-// HEAD may be ahead of the PR (GitHub shows a push on the PR with a delay), never
-// behind it or elsewhere: that would be a real, readable range about other changes.
+// Any other commit has a readable range too, but about changes the reviewers on
+// GitHub do not see.
 const headSha = run('git', 'rev-parse', 'HEAD').out;
-if (run('git', 'merge-base', '--is-ancestor', prHead, headSha).status !== 0) {
-  halt(`HEAD does not contain ${prHead.slice(0, 10)}, the head of PR #${pr}; `
-    + 'is this the PR\'s worktree, and is it up to date?');
+if (headSha !== source.target.oid) {
+  halt(`HEAD is ${headSha.slice(0, 10)}, but PR #${pr} is at ${source.target.oid.slice(0, 10)}; `
+    + 'push or pull first, or run this in the PR\'s worktree');
 }
 
 // Page 2 has no file list (only page 1 does), so GitHub need not build the diff.
 const { merge_base_commit: { sha: baseSha } } = github(
-  `GitHub cannot compare HEAD with ${baseRef} (was HEAD pushed?)`,
-  `repos/{owner}/{repo}/compare/${branch.target.oid}...${headSha}?per_page=1&page=2`,
+  `GitHub cannot compare HEAD with ${baseRef}`,
+  `repos/{owner}/{repo}/compare/${target.target.oid}...${headSha}?per_page=1&page=2`,
 );
 
 // 1: there is a diff. 0: there is none. Anything else: git cannot read the range,

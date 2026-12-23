@@ -378,7 +378,7 @@ retry-vs-blocked without re-deriving intent:
 | `reason_class` | Meaning | Retry semantics | Fires when |
 |---|---|---|---|
 | `transient-dependency` | A dependency is down but may recover. | **Retryable** — orchestrator waits and retries. | External reviewers all exhausted (unattended fallback); GitHub did not answer `pr-range.mjs`. |
-| `invariant-violation` | A hard stop the loop cannot resolve itself — a broken correctness / state invariant, or the round budget spent without convergence. | **Do not retry** — orchestrator marks blocked. | Inner verify fails 3×; a post-commit invariant violation (TIP ≠ HEAD, origin/main unreachable, BASE unreachable, push-verification mismatch, branch changed mid-loop); a PR with no range to review (HEAD not pushed or not the PR's, target branch gone, empty diff); the round budget spent (max `SIZE_MAX_ROUNDS` reached with findings still unresolved). |
+| `invariant-violation` | A hard stop the loop cannot resolve itself — a broken correctness / state invariant, or the round budget spent without convergence. | **Do not retry** — orchestrator marks blocked. | Inner verify fails 3×; a post-commit invariant violation (TIP ≠ HEAD, origin/main unreachable, BASE unreachable, push-verification mismatch, branch changed mid-loop); a PR with no range to review (HEAD is not the PR's head, a branch is gone, empty diff); the round budget spent (max `SIZE_MAX_ROUNDS` reached with findings still unresolved). |
 | `authority-boundary` | The next step needs authority the run does not have — refuse. | **Do not retry — a human must intervene.** | A fix would touch a dangerous path outside the size authorization (contradiction ③); the anti-gaming guard's **unattended** halt (a refusal to commit a suspected gaming edit); **no independent gate** (`RESOLVED.gateBlock == "host-family"` — every authorized reviewer shares the host's model family); an **L-size run**, or an **uncommitted / post-commit run**, **on a non-anthropic host**. |
 
 `reason_class` governs only the **unattended** halt's retry routing; it does **not**
@@ -917,6 +917,7 @@ select_arg    = value of a token matching (case-insensitive) "select=<ids>" — 
                 comma-separated list of recipe_ids from the Reviewer Registry, else ""
 gate_arg      = value of a token matching (case-insensitive) "gate=<id>" — the one
                 recipe_id whose clean pass ends the loop, else ""
+                (in both, a registry alias becomes its recipe_id: grok → grok-cli)
 reviewer_args = tokens with the "external"/"unattended"/"size=…"/"select=…"/"gate=…"
                 tokens dropped, rejoined + trimmed
 current_reviewer = reviewer_args non-empty ? reviewer_args : "codex bot"
@@ -1817,12 +1818,9 @@ CUR_FORMAL_REVIEW=$(gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate 
 **Then resolve the range again**, every round, from the PR's worktree:
 `node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>`. The `baseSha` it
 prints is this round's `<BASE_SHA>`; on a non-zero exit, halt with the `reason_class`
-it prints. The target branch moves, and a PR can be retargeted while the loop runs: if
-`baseSha` is not the one this run was sized on, or you no longer know which that was,
-run both [Sizing](#sizing-sml-risk-profile) snippets on the new range first, with
-`SIZE_ARG` set to the current `EFFECTIVE_SIZE` so that the size only goes up. If it
-went up, the new size's [Phase 1](#phase-1-internal-review) and 2 come first, unless
-`external`; and if it was S, re-run `resolve` without the narrowing to one reviewer.
+it prints. If `baseRef` is not the branch this run was sized against, the PR was
+retargeted and shows a different diff: start over on it as a new run would, from the
+size in [PR mode parsing](#pr-mode-parsing-modepr-only) on.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:
