@@ -55,7 +55,7 @@
   has no trade here). A photograph marked moodOnly (its file names a business, or it is another's named room) is
   never the lead and never dealt to a trade that has the client's own room, counter or product.
   --commons-only: Wikimedia Commons files only (--detail-only is accepted and does nothing: it is the default).
-  fetch copies a library file (assets/photos/img: WebP, always a 1200, some also 1600, 1800, 2144 or 2400) or downloads
+  fetch downloads a library photograph's own file (WebP, always a 1200, some also 1600, 1800, 2144 or 2400) or
   the older ones (500, 960 and 1280 wide, the --hero one 1920; WebP when ffmpeg is on the path, else JPEG), keeps every
   file inside the weight caps (a hero 400 KB, any other 250 KB: a larger one is left out of the srcset; the page's
   images together stay under 2,400 KiB at 1440, the figure perf.mjs FAILs above: fetch prints the estimate), writes
@@ -838,8 +838,9 @@ function sizesFor(p, hero) {
 import { downloadPhotos } from './lib/photo-files.mjs';
 const optionNames = (k, p) => String(opt(k, '')).split(',').includes(p.id);
 const filesAsked = (p) => (p?.files || []).filter((f, i, all) => f.w <= 1280 || optionNames('hero', p) || (optionNames('big', p) && i === all.length - 1));
-const LIB_DIR = cmd !== 'fetch' ? path.join(HERE, '..', 'assets', 'photos')
-  : await downloadPhotos(positional().flatMap((x) => x.split(',')).flatMap((id) => filesAsked(byId.get(id.trim()))).map((f) => f.file));
+const LIB_DIR = cmd === 'fetch' && typeof opt('out') === 'string'
+  ? await downloadPhotos(positional().flatMap((x) => x.split(',')).flatMap((id) => filesAsked(byId.get(id.trim()))).map((f) => f.file))
+  : path.join(HERE, '..', 'assets', 'photos');
 // the page's images together (perf.mjs: WARN above 1,200 KiB, FAIL above 2,400 KiB at 1440; references/perf.md). Counted: the file each
 // photograph of the folder loads on a 1440 screen (a hero at 2x the full width: its largest; any other at 2x half the width: 1440 wide, else its largest); the phone crop is not
 const PAGE_KIB = { warn: 1200, fail: 2400 };
