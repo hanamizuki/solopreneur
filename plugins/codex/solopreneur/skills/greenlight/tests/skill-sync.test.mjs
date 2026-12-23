@@ -7,6 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,9 +103,13 @@ test('no instruction compares a PR with a hard-coded main', () => {
 test('the grok probe runs for every name a caller can give it', () => {
   // `resolve` turns an alias into its recipe, but admits a local CLI only when the
   // probe before it ran. A name the probe misses gets another reviewer instead.
-  const pattern = md.match(/^case ",\$GATE_RECIPE,\$SELECTED_RECIPES,\$FALLBACK_ORDER," in (\S+)\)$/m)?.[1];
-  const names = ['grok-cli', ...RECIPES['grok-cli'].aliases].filter((name) => !name.includes(' '));
-  assert.deepEqual(pattern?.split('|'), names.map((name) => `*,${name},*`));
+  const line = md.match(/^case .*\$SELECTED_RECIPES.*\)$/m)?.[0];
+  const probed = (name) => spawnSync('bash', ['-c', `${line} echo probed;; esac`],
+    { env: { PATH: process.env.PATH, SELECTED_RECIPES: name }, encoding: 'utf8' }).stdout.trim() === 'probed';
+  for (const name of ['grok-cli', 'Grok', ...RECIPES['grok-cli'].aliases.filter((a) => !a.includes(' '))]) {
+    assert.ok(probed(name), name);
+  }
+  assert.ok(!probed('codex-cli'));
 });
 
 test('every references/ file an instruction file points at exists, and none is orphaned', () => {

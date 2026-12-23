@@ -377,7 +377,7 @@ retry-vs-blocked without re-deriving intent:
 | `reason_class` | Meaning | Retry semantics | Fires when |
 |---|---|---|---|
 | `transient-dependency` | A dependency is down but may recover. | **Retryable** — orchestrator waits and retries. | External reviewers all exhausted (unattended fallback); GitHub did not answer `pr-range.mjs`. |
-| `invariant-violation` | A hard stop the loop cannot resolve itself — a broken correctness / state invariant, or the round budget spent without convergence. | **Do not retry** — orchestrator marks blocked. | Inner verify fails 3×; a post-commit invariant violation (TIP ≠ HEAD, origin/main unreachable, BASE unreachable, push-verification mismatch, branch changed mid-loop); a PR with no range to review (HEAD is not the PR's head, a branch is gone, empty diff); the round budget spent (max `SIZE_MAX_ROUNDS` reached with findings still unresolved). |
+| `invariant-violation` | A hard stop the loop cannot resolve itself — a broken correctness / state invariant, or the round budget spent without convergence. | **Do not retry** — orchestrator marks blocked. | Inner verify fails 3×; a post-commit invariant violation (TIP ≠ HEAD, origin/main unreachable, BASE unreachable, push-verification mismatch, branch changed mid-loop); a PR with no range to review (HEAD is not the PR's head, its target branch is gone, empty diff); the round budget spent (max `SIZE_MAX_ROUNDS` reached with findings still unresolved). |
 | `authority-boundary` | The next step needs authority the run does not have — refuse. | **Do not retry — a human must intervene.** | A fix would touch a dangerous path outside the size authorization (contradiction ③); the anti-gaming guard's **unattended** halt (a refusal to commit a suspected gaming edit); **no independent gate** (`RESOLVED.gateBlock == "host-family"` — every authorized reviewer shares the host's model family); an **L-size run**, or an **uncommitted / post-commit run**, **on a non-anthropic host**. |
 
 `reason_class` governs only the **unattended** halt's retry routing; it does **not**
@@ -1036,7 +1036,7 @@ Wait for all successful subagents to report — see [Waiting](#waiting) — then
 
 ### 2a. Consolidate reports
 
-After receiving all successful reports and a [range check](#step-1-trigger-reviewer):
+After receiving all successful reports:
 1. **Merge and deduplicate**: same suggestion for the same file and line → keep only one
 2. **Group by file**: list all suggestions organized by file
 3. **Handle contradictions**: when suggestions contradict each other, apply the
@@ -1057,7 +1057,8 @@ After receiving all successful reports and a [range check](#step-1-trigger-revie
 
 ### 2b. Dispatch fix subagent
 
-Hand the consolidated suggestion list to a subagent. The prompt must include:
+After a [range check](#step-1-trigger-reviewer), hand the consolidated suggestion list
+to a subagent. The prompt must include:
 - Full content of all suggestions (file, line, issue description, proposed fix)
 - Instruction: "Use the `superpowers:receiving-code-review` skill framework to evaluate each suggestion"
 - Instruction: "False positives require solid technical reasoning to push back"
@@ -1340,7 +1341,7 @@ fi
 # --tools "" match the dispatch's own hardening. Reading login/402 strings
 # without a non-zero exit is safe HERE only: this probe's transcript contains
 # no reviewer prose to false-match against.
-case ",$GATE_RECIPE,$SELECTED_RECIPES,$FALLBACK_ORDER," in *,grok-cli,*|*,grok,*)
+case ",$(printf '%s' "$GATE_RECIPE,$SELECTED_RECIPES,$FALLBACK_ORDER" | tr '[:upper:]' '[:lower:]')," in *,grok-cli,*|*,grok,*)
   if command -v grok >/dev/null 2>&1; then
     GROK_PROBE=$(grok --sandbox strict --always-approve --tools "" -p "reply with the single word READY" 2>&1)
     if printf '%s' "$GROK_PROBE" | grep -q "READY" \
@@ -1815,18 +1816,18 @@ CUR_FORMAL_REVIEW=$(gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate 
 ```
 
 **Then the range check**, every round and again before acting on what reviewers said
-(Phase 2, Step 2b). From the PR's worktree:
+(Phase 2b, Step 2b). From the PR's worktree:
 `node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>`. On a non-zero exit,
 halt with the `reason_class` it prints. A `baseSha` other than the `<BASE_SHA>` used so
 far means the PR shows a different diff: it was retargeted, its target was reset, or the
-branch took in newer commits of it. Fix nothing and accept nothing that was said about
-the old one; start over as a new run would, from the size in
-[PR mode parsing](#pr-mode-parsing-modepr-only) on: `<BASE_SHA>` and `<HEAD_SHA>` are the
-ones just printed, `size=` is the current size, the rounds already run still count, and
-so does `EXHAUSTED_GATES`: unless it is empty, `resolve` gets its `--gate` and `--select`
-from [Fallback Logic](#fallback-logic) rules 2–6 here too. Trigger a selected
-`coderabbit` that round even if it is `auto`, with `@coderabbitai full review`: it looks
-at new commits only otherwise.
+branch took in newer commits of it. Drop the round and start over as a new run would,
+from the size in [PR mode parsing](#pr-mode-parsing-modepr-only) on: `<BASE_SHA>` and
+`<HEAD_SHA>` are the ones just printed, `size=` is the current size, the rounds already
+run still count, and so does `EXHAUSTED_GATES`: unless it is empty, `resolve` gets its
+`--gate` and `--select` from [Fallback Logic](#fallback-logic) rules 2–6 here too. A
+thread left open on a file the new diff does not touch is answered and resolved, not
+fixed. Trigger a selected `coderabbit` that round even if it is `auto`, with
+`@coderabbitai full review`: it looks at new commits only otherwise.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:

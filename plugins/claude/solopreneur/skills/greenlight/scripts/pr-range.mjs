@@ -93,7 +93,8 @@ const { merge_base_commit: { sha: baseSha } } = github(
 
 // 1: there is a diff. 0: there is none. Anything else: git cannot read the range,
 // as in a shallow clone that does not reach back to it. A moved submodule counts,
-// whatever `ignore` says in .gitmodules: GitHub shows it.
+// whatever `ignore` says in .gitmodules: GitHub shows it to its reviewers. Local
+// diffs go on hiding it, which is what that repository asked git for.
 const { status, err } = run('git', 'diff-tree', '--quiet', '--ignore-submodules=none', baseSha, headSha);
 if (status === 0) halt(`PR #${pr} changes nothing compared with ${baseRef}`);
 if (status !== 1) halt(`cannot diff ${baseSha} against HEAD: ${err}`);

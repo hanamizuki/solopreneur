@@ -326,7 +326,7 @@ login ↔ recipe 的關聯有兩條路，都不猜：
 | config 快取過期（bot 已移除） | 觸發逾時 → 就地標 `triggerable: false` 寫回 config，下次不再叫 |
 | `triggerable: false` 誤標 | attended 重選該 reviewer 即清除（寫回 `triggerable: true`）；被標的 login 一旦出現新活動也自動平反（流程第 9 步）。unattended 不主動平反 |
 | `gate=` 指到不可用的對象 | **警告後視同未指定**，不中止——這個值可能來自幾天前寫的 autopilot descriptor，期間 reviewer 可能已被標掉；stale token 不該讓 unattended run 空手而歸 |
-| `select=` 指到的對象全都不可用 | **警告後只換一位替補**（沒指定時會當 gate 的那一位），不中止，理由同上；但叫的人數絕不多於指定的。沒有夠格的替補時，被指名的若是 github-bot 就照樣發一次指令試試（seed），否則誰都不叫，走「沒有 gate」的路。只有一部分不可用時，用剩下的跑，不補人 |
+| `select=` 指到的對象全都不可用 | **警告後只換一位替補**（沒指定時會當 gate 的那一位），不中止，理由同上；但叫的人數絕不多於指定的。沒有夠格的替補時，被指名的若是 github-bot 就照樣發一次指令試試（seed）；repo 完全沒有紀錄時，試沒指定也會試的那一位；都沒有就誰都不叫，走「沒有 gate」的路。只有一部分不可用時，用剩下的跑，不補人 |
 | config 檔毀損或無法讀取 | **中止，不寫入**。只有「檔案不存在」可以視為空設定；解析失敗或權限錯誤一律當致命錯誤——若把兩者都當成空設定，接著寫檔就會把使用者整個 `solopreneur.json` 換成只剩剛寫的那一筆 |
 | config 快取裡有無效 recipe | 降級為未識別（只收 finding、不觸發）並回報是哪個 id 過期，不要因為一個過期字串就整個 run 崩掉 |
 | unattended 且 config 無選擇紀錄 | 不問也不 halt：gate = `fallback_order` 第一個可用者，auto bot 的 finding 照收，降級跑完 |

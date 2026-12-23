@@ -163,7 +163,12 @@ Why these shapes, each verified on the current harness:
 Internal reviewers are given the command that produces the diff and the
 worktree to run it in, never the diff text. Both ends of the range are resolved
 to SHAs once, before dispatch, so every reviewer reads the same patch whenever
-it runs.
+it runs. The prompt tells the reviewer to review that command's output instead
+of detecting the scope itself: `specialist-review`'s own detection would pick
+the PR's diff on GitHub in PR mode, and on a clean `main` with no PR — the
+post-commit case — it ends by asking what to review. A reviewer reads the diff
+with its own tools either way; pasted content is additionally re-emitted by the
+dispatcher, as output tokens, once per reviewer.
 
 In PR mode the range starts where the PR's branch left the branch it targets.
 GitHub is asked for that commit, so it does not depend on what a local branch is
@@ -172,23 +177,16 @@ CLI reviewers all use it. It is resolved again every round, and once more before
 findings are fixed or a verdict is accepted, because a PR can be retargeted while
 the loop runs, its target can be reset, and its branch can take in newer commits
 of the target. Each of those moves the start, and any other start is a different
-diff — a later one can bring changes in as well as take them out. So the run
-starts over, internal review included, and never acts on what was said about the
-old diff. The size can only go up and the rounds already run still count, so
-starting over cannot stretch a run past its cap.
+diff — a later one can bring changes in as well as take them out. So the round is
+dropped and the run starts over, internal review included. The size can only go up
+and the rounds already run still count, so starting over cannot stretch a run past
+its cap.
 
 A range that cannot be established stops the run. It is never replaced by a branch
 name, which can be stale, missing or simply the wrong branch without any error. A
 checkout that is not at the PR's current head — not pushed, behind, or another
 branch — stops it too: its range would be readable, and about other changes than
 the ones the reviewers on GitHub see.
-
-The prompt tells the reviewer to review that command's output instead
-of detecting the scope itself: `specialist-review`'s own detection would pick
-the PR's diff on GitHub in PR mode, and on a clean `main` with no PR — the
-post-commit case — it ends by asking what to review. A reviewer reads the diff
-with its own tools either way; pasted content is additionally re-emitted by the
-dispatcher, as output tokens, once per reviewer.
 
 ### The skill body carries only what every run needs
 

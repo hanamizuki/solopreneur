@@ -374,9 +374,10 @@ const csv = (value) => (value ? value.split(',').map((s) => s.trim()).filter(Boo
  * not turn an unattended run into an empty one. A selection never degrades into
  * MORE reviewers than it named, though: when nobody in it can run here, one
  * stand-in runs alone — whoever would gate without the selection, so `--gate`
- * first, then the fallback_order the user authorized. No such reviewer → a
- * github-bot the selection names is still tried (the seed below); failing that,
- * nobody runs, and the null gate takes the prompt-or-halt path.
+ * first, then the fallback_order the user authorized. No such reviewer → the seed
+ * below may still try a github-bot: one the selection names or, where nothing at
+ * all is known about the repo, the one that is tried without a selection. Failing
+ * that, nobody runs, and the null gate takes the prompt-or-halt path.
  *
  * `triggerable: false` entries go to their own `marked` key rather than into
  * `available`. They must stay out of `available` because it feeds `collect` — a
