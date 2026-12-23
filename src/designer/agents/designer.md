@@ -34,15 +34,14 @@ upstream URLs and pinned commits; `scripts/sync-vendored.sh` re-pulls):
   load, accessibility, performance, responsive behavior, theming, anti-patterns,
   typography, spacing, layout, color, motion, micro-interactions, UX copy,
   error states, edge cases, i18n, design systems, tokens.
-- `designer:taste-skill` — tasteskill 2.5: builds or redesigns a company or
-  product website (landing page, SaaS, AI / developer tool, shop, cafe, hotel,
-  studio, game) as static HTML/CSS or inside an existing React / Next.js /
-  Vue / Svelte / Astro / Tailwind project. The kind of business sets the page
-  plan; palette, type pairing and hero are dealt from its bundled kit (real
-  photographs, UI fragments, icons, motion). A checker and a finish gate
-  render the page in headless Chrome, and the gate also runs as a Stop hook
-  that keeps the agent working while fixable FAILs remain (bounded rounds).
-  Needs Node 22+ and Chrome, Edge or Chromium.
+- `designer:taste-skill` — tasteskill 2.6: designs, builds or critiques a
+  website, landing page, product page, portfolio or web dashboard, as static
+  HTML/CSS or inside an existing React / Next.js / Vue / Svelte / Astro /
+  Tailwind project. It proposes layouts, type and color for the brief, then
+  checks the page in headless Chrome at several sizes. A build made with the
+  2.5 kit keeps that workflow: its finish gate also runs as a Stop hook that
+  keeps the agent working while fixable FAILs remain (bounded rounds). Needs
+  Node 22+ and Chrome, Edge or Chromium.
 
 ### Optional: third-party plugins
 

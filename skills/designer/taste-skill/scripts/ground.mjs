@@ -219,11 +219,15 @@ function writeKit(dir, pal) {
   copyFile(path.join(KIT, 'grounds.css'), path.join(dir, 'grounds.css'));
   writeFile(path.join(dir, 'tokens.css'), tokensCss(pal));
 }
-function photoFor(id, o, dir) {
+// this vendored copy ships without the photographs' files: the example ones a ground shows are downloaded
+import { downloadPhotos } from './lib/photo-files.mjs';
+async function photoFor(id, o, dir) {
   const g = GROUNDS.find((x) => x.id === id);
-  if (compOf(id, o) === 'photo-beside') { const f = path.join(SKILL, 'assets', 'photos', 'img', path.basename(o.side || SIDE[id] || 'm61754292-1200.webp')); if (fs.existsSync(f)) copyFile(f, path.join(dir, path.basename(f))); }
+  const examples = [compOf(id, o) === 'photo-beside' && !o.side && (SIDE[id] || 'm61754292-1200.webp'), g.needs === 'photo' && !o.src && PHOTO[id]].filter(Boolean);
+  const photos = examples.length ? await downloadPhotos(examples.map((f) => 'img/' + f)) : path.join(SKILL, 'assets', 'photos');
+  if (compOf(id, o) === 'photo-beside') { const f = path.join(photos, 'img', path.basename(o.side || SIDE[id] || 'm61754292-1200.webp')); if (fs.existsSync(f)) copyFile(f, path.join(dir, path.basename(f))); }
   if (g.needs !== 'photo') return;
-  const src = o.src && o.src !== true ? path.resolve(o.src) : path.join(SKILL, 'assets', 'photos', 'img', PHOTO[id]);
+  const src = o.src && o.src !== true ? path.resolve(o.src) : path.join(photos, 'img', PHOTO[id]);
   if (!fs.existsSync(src)) die(`no photograph at ${src}`);
   copyFile(src, path.join(dir, path.basename(src)));
 }
@@ -238,7 +242,7 @@ if (cmd === 'make' || cmd === 'demo') {
   const o = commonOpts();
   writeKit(path.resolve(out), pal);
   for (const g of ids) {
-    photoFor(g, o, path.resolve(out));
+    await photoFor(g, o, path.resolve(out));
     if (cmd === 'make') {
       writeFile(path.join(out, 'snippet.html'), `<!-- ${g}: link tokens.css (or the page's own tokens), grounds.css after system.css; grounds.js with defer -->\n${snippet(g, { ...o, src: o.src ? path.basename(o.src) : PHOTO[g] })}\n  ...\n</section>\n`);
       console.log(`made ${g} for ${pal.id} in ${path.resolve(out)}: grounds.css, grounds.js, tokens.css, snippet.html`);
