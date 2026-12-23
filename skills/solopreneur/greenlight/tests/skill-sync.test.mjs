@@ -112,6 +112,18 @@ test('the grok probe runs for every name a caller can give it', () => {
   assert.ok(!probed('codex-cli'));
 });
 
+test('an accepted gate is remembered by its recipe id, however it was typed', () => {
+  // The next run looks fallback_order up by id: an entry saved as typed would be
+  // skipped without a word.
+  const block = md.match(/^```bash\n(CURRENT=\$\(read_solopreneur_config greenlight\)[\s\S]*?)^```/m)?.[1];
+  const { stdout } = spawnSync('bash', ['-c', `
+    read_solopreneur_config() { echo '{"fallback_order":["codex-bot","coderabbit"]}'; }
+    write_solopreneur_repo_config() { printf '%s' "$2"; }
+    GATE_RECIPE=CodeRabbit; RESOLVED='{"gate":{"recipe":"coderabbit"}}'
+    ${block}`], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(stdout).fallback_order, ['coderabbit', 'codex-bot']);
+});
+
 test('every references/ file an instruction file points at exists, and none is orphaned', () => {
   const onDisk = instructionFiles.map(([name]) => name).filter((name) => name !== 'SKILL.md');
   // Not preceded by a path segment: `../autopilot/references/x.md` is another skill's file.

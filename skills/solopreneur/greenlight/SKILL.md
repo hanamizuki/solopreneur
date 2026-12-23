@@ -1560,7 +1560,7 @@ five-layer read would have returned anyway:
 ```bash
 CURRENT=$(read_solopreneur_config greenlight)
 write_solopreneur_repo_config greenlight "$(jq -nc \
-  --argjson cur "${CURRENT:-null}" --arg g "$GATE_RECIPE" \
+  --argjson cur "${CURRENT:-null}" --arg g "$(printf '%s' "$RESOLVED" | jq -r .gate.recipe)" \
   '($cur // {}) | .fallback_order = ([$g] + ((.fallback_order // []) - [$g]))')"
 ```
 
