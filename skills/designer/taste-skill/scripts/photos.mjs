@@ -86,6 +86,17 @@ const cmdPath = (p) => (/\s/.test(slash(p)) ? '"' + slash(p) + '"' : slash(p));
 const LIB_FILE = path.join(HERE, '..', 'assets', 'photos', 'photos.json');
 const UA = 'taste-skill-photos/1.0 (+https://github.com/Leonxlnx/taste-skill)';
 const lib = JSON.parse(fs.readFileSync(LIB_FILE, 'utf8'));
+// This vendored copy ships without assets/photos/img. A Commons photograph listed only by file name gets its download
+// address here, so fetch treats it like the ones that never had a file: Commons stores a file under the first
+// characters of the MD5 of its name.
+import { createHash } from 'node:crypto';
+for (const p of lib.photos) {
+  if (p.source !== 'commons' || !p.files) continue;
+  const name = decodeURIComponent(p.page.split('/wiki/File:')[1]).replace(/ /g, '_');
+  const md5 = createHash('md5').update(name).digest('hex');
+  p.url = `https://upload.wikimedia.org/wikipedia/commons/${md5[0]}/${md5.slice(0, 2)}/${encodeURIComponent(name)}`;
+  delete p.files;
+}
 const byId = new Map(lib.photos.map((p) => [p.id, p]));
 
 const argv = process.argv.slice(2);

@@ -6,14 +6,18 @@
       "repo": "https://github.com/Leonxlnx/taste-skill",
       "branch": "main",
       "rev": "f6b76575f949707b4e3c37cd86cb44b0b98643e8",
-      "synced_at": "2026-11-19T11:52:42Z",
+      "synced_at": "2026-12-23T17:28:33Z",
       "license": "MIT",
       "license_path": "LICENSE",
       "license_file": "LICENSES/taste-skill-LICENSE",
       "skills": [
         {
           "from": "skills/taste-skill",
-          "to": "taste-skill"
+          "to": "taste-skill",
+          "exclude": [
+            "assets/photos/img"
+          ],
+          "patch": "patches/taste-skill-download-photos.patch"
         }
       ]
     },
@@ -22,7 +26,7 @@
       "repo": "https://github.com/pbakaus/impeccable",
       "branch": "main",
       "rev": "b49177d32788f2dc585c42831d845dacf1ebed2c",
-      "synced_at": "2026-11-19T11:52:44Z",
+      "synced_at": "2026-12-23T17:28:39Z",
       "license": "MIT",
       "license_path": "LICENSE",
       "license_file": "LICENSES/impeccable-LICENSE",
