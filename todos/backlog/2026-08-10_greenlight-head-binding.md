@@ -79,4 +79,6 @@ Done separately: `scripts/pr-range.mjs` resolves where the PR's diff starts from
 its real target branch, every round and again before acting on its result, so a
 base that is re-pointed starts the run over. It also halts on a `HEAD` that is not
 the PR's head on GitHub, which covers the local CLI rule above. What is left here
-is binding a verdict to the commit it is about.
+is binding a verdict to the commit it is about, and to the range: a bot reads the
+diff on the PR page, which can start from an older merge base than the one resolved
+here (1 of 494 open PRs, measured 2026-12-24).

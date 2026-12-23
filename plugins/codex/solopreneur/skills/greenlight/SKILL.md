@@ -77,7 +77,7 @@ LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
   5. Classify the round into exactly one terminal state (Step 2b) — BEFORE fixing
      anything.
   6. Write observations back (Step 2c).
-  7. Act on the state (findings and clean: range check first, Step 2b):
+  7. Act on the state:
      findings → Step 3, then back to 1
      quota    → advance past the exhausted gate (Fallback Logic: add it to
                 EXHAUSTED_GATES, re-resolve with --gate <next>), back to 3
@@ -85,7 +85,7 @@ LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
                 comes back and the retry spins forever.
      timeout  → record triggerable:false, then advance the same way;
                 no candidate left → halt
-     clean    → closing sweep, end the loop
+     clean    → closing sweep, end the loop (range check first)
 ```
 
 ### Host support
@@ -1815,19 +1815,17 @@ CUR_FORMAL_REVIEW=$(gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate 
   | jq '[.[].id] | max // 0')
 ```
 
-**Then the range check**, every round and again before acting on what reviewers said
-(Phase 2b, Step 2b). From the PR's worktree:
+**Then the range check** — here, before every fix dispatch (2b, 3b) and before ending the
+loop. From the PR's worktree:
 `node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>`. On a non-zero exit,
 halt with the `reason_class` it prints. A `baseSha` other than the `<BASE_SHA>` used so
 far means the PR shows a different diff: it was retargeted, its target was reset, or the
-branch took in newer commits of it. Drop the round and start over as a new run would,
-from the size in [PR mode parsing](#pr-mode-parsing-modepr-only) on: `<BASE_SHA>` and
-`<HEAD_SHA>` are the ones just printed, `size=` is the current size, the rounds already
-run still count, and so does `EXHAUSTED_GATES`: unless it is empty, `resolve` gets its
-`--gate` and `--select` from [Fallback Logic](#fallback-logic) rules 2–6 here too. A
-thread left open on a file the new diff does not touch is answered and resolved, not
-fixed. Trigger a selected `coderabbit` that round even if it is `auto`, with
-`@coderabbitai full review`: it looks at new commits only otherwise.
+branch took in newer commits of it. What this run knows is about the old one, so run
+greenlight on the PR anew, from
+[Pre-flight Step 2](#step-2-pr-mode-pre-flight-modepr-only) on, with the same arguments
+and the current size as `size=`. Only the round count carries over. If `coderabbit` is
+the gate, trigger it with `@coderabbitai full review` in that run's first round: its
+usual trigger looks at new commits only.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:
@@ -2250,8 +2248,7 @@ the tool answer *once*. So for this round only:
 **Silence is not a pass.** Classify every round into exactly one terminal state
 by walking this table top-down; the first matching row wins. **Classify before
 touching anything** — fixing first would let the loop end on a diff no reviewer
-has seen. For `findings` and `clean`, the next thing is the
-[range check](#step-1-trigger-reviewer).
+has seen.
 
 | Precedence | State | Condition | Action |
 |---|---|---|---|
@@ -2379,7 +2376,8 @@ part of 3c's resolve list; they have nothing to resolve.
    If the skill is not available, proceed without it — evaluate each suggestion using your own
    judgment on whether it's a genuine issue or a false positive.
 2. Check whether any suggestions were already pushed back in previous rounds. If so, reconsider. If still deciding to push back, consider whether to add a code comment or note in CONTEXT.md so the reviewer understands the reasoning. If the same issue has been raised multiple times, it can be ignored.
-3. **Re-capture the three cursor ceilings now, before dispatching.** The subagent
+3. [Range check](#step-1-trigger-reviewer), then **re-capture the three cursor
+   ceilings now, before dispatching.** The subagent
    commits *and pushes*, and that push wakes every `auto` reviewer — so this is
    the last moment at which a ceiling is guaranteed to sit below their response.
    Capturing at the top of the next round instead would place the ceiling above
@@ -2438,7 +2436,7 @@ push by itself, and its threads are picked up by the next round's Step 2 poll.
 ### Exit Conditions
 
 After each Step 3 fix-and-push, **must return to Step 1 for another round** until one of
-these conditions is met:
+these conditions is met (1 and 2 only after a [range check](#step-1-trigger-reviewer)):
 
 ### 1. No new suggestions (clean pass)
 - The round classified as **`clean`** in [Step 2b](#step-2b-classify-the-round):
