@@ -154,28 +154,17 @@ for i in $(seq 0 $((source_count - 1))); do
       exit 1
     fi
 
-    rm -rf "$dst_path"
-    cp -R "$src_path" "$dst_path"
-
-    # Every step below writes or deletes under $dst_path, and would follow a link
-    # out of it.
-    if [[ -n "$(find "$dst_path" -type l -print -quit)" ]]; then
-      echo "    error: upstream ships a symlink in $from" >&2
-      exit 1
-    fi
-
     # Everyone who installs a plugin clones this whole repo, so media a skill can
-    # do without stays out. Removed before the patch, so a patch can adapt the
-    # skill to the gap. A path upstream has moved stops the sync: the files would
-    # otherwise ship again under their new name without anyone noticing.
+    # do without stays out; a patch can adapt the skill to the gap. `git rm` fails
+    # on a path upstream has moved, so the files cannot ship again under a new name
+    # without anyone noticing, and it never follows a link out of the clone.
     if [[ -n "$exclude_rel" ]]; then
-      if [[ "$exclude_rel" == /* || "$exclude_rel" == *".."* || ! -e "$dst_path/$exclude_rel" ]]; then
-        echo "    error: exclude path outside the skill or missing upstream: $exclude_rel" >&2
-        exit 1
-      fi
-      rm -rf "${dst_path:?}/$exclude_rel"
+      git -C "$clone_dir" rm -rq -- "$from/$exclude_rel"
       echo "    excluded: $exclude_rel"
     fi
+
+    rm -rf "$dst_path"
+    cp -R "$src_path" "$dst_path"
 
     # Local fixes live as patches so a pinned re-sync reproduces them, while
     # upstream context drift fails closed instead of silently discarding them.

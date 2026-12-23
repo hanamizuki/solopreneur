@@ -1,45 +1,39 @@
 diff --git a/scripts/lib/photo-files.mjs b/scripts/lib/photo-files.mjs
 new file mode 100644
-index 00000000..39291d9e
+index 00000000..0cc97b68
 --- /dev/null
 +++ b/scripts/lib/photo-files.mjs
-@@ -0,0 +1,22 @@
-+// Added by solopreneur's vendor patch. This copy ships without assets/photos/img, so a script about to read photographs
-+// from that folder names them here first: the missing ones are downloaded from upstream, at the commit this copy was
-+// made from, and stay on disk.
+@@ -0,0 +1,23 @@
++// Added by solopreneur's vendor patch. This copy ships without assets/photos/img, so a script about to read files listed
++// in assets/photos names them here and reads them from the folder this returns instead: downloaded from upstream, at the
++// commit this copy was made from. The folder is temporary because the skill's own may be read-only.
 +import fs from 'node:fs';
++import os from 'node:os';
 +import path from 'node:path';
-+import { fileURLToPath } from 'node:url';
 +
-+const SKILL = fileURLToPath(new URL('../..', import.meta.url));
-+
-+export async function downloadPhotos(names) {
-+  const [, commit] = fs.readFileSync(path.join(SKILL, '_VENDOR.md'), 'utf8').match(/Pinned commit\*\*: (\w+)/);
-+  const dir = path.join(SKILL, 'assets', 'photos', 'img');
-+  await Promise.all(names.filter((name) => !fs.existsSync(path.join(dir, name))).map(async (name) => {
++export async function downloadPhotos(files) {
++  const [, commit] = fs.readFileSync(new URL('../../_VENDOR.md', import.meta.url), 'utf8').match(/Pinned commit\*\*: (\w+)/);
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taste-skill-photos-'));
++  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
++  fs.mkdirSync(path.join(dir, 'img'));
++  await Promise.all(files.map(async (file) => {
 +    try {
-+      const r = await fetch(`https://cdn.jsdelivr.net/gh/Leonxlnx/taste-skill@${commit}/skills/taste-skill/assets/photos/img/${name}`, { signal: AbortSignal.timeout(60000) });
++      const r = await fetch(`https://cdn.jsdelivr.net/gh/Leonxlnx/taste-skill@${commit}/skills/taste-skill/assets/photos/${file}`, { signal: AbortSignal.timeout(60000) });
 +      if (!r.ok) throw new Error('HTTP ' + r.status);
 +      const bytes = Buffer.from(await r.arrayBuffer());
-+      fs.mkdirSync(dir, { recursive: true });
-+      fs.writeFileSync(path.join(dir, name), bytes);
-+    } catch (e) { console.error(`photograph ${name} could not be downloaded: ${e.message}`); }
++      if (bytes.toString('latin1', 8, 12) !== 'WEBP') throw new Error('not a WebP file');
++      fs.writeFileSync(path.join(dir, file), bytes);
++    } catch (e) { console.error(`photograph ${file} could not be downloaded: ${e.message}`); }
 +  }));
++  return dir;
 +}
 diff --git a/scripts/photos.mjs b/scripts/photos.mjs
-index f9795a7f..6c257988 100644
+index f9795a7f..ab022688 100644
 --- a/scripts/photos.mjs
 +++ b/scripts/photos.mjs
-@@ -86,6 +86,12 @@ const cmdPath = (p) => (/\s/.test(slash(p)) ? '"' + slash(p) + '"' : slash(p));
- const LIB_FILE = path.join(HERE, '..', 'assets', 'photos', 'photos.json');
- const UA = 'taste-skill-photos/1.0 (+https://github.com/Leonxlnx/taste-skill)';
- const lib = JSON.parse(fs.readFileSync(LIB_FILE, 'utf8'));
-+// this vendored copy ships without the photographs' files: fetch gets the ones it is asked for first
+@@ -836 +836,4 @@ function sizesFor(p, hero) {
+-const LIB_DIR = path.join(HERE, '..', 'assets', 'photos');
++// this vendored copy ships without the photographs' files: fetch downloads the ones it is asked for
 +import { downloadPhotos } from './lib/photo-files.mjs';
-+if (process.argv[2] === 'fetch') {
-+  const asked = process.argv.slice(3).join().split(',');
-+  await downloadPhotos(lib.photos.filter((p) => asked.includes(p.id)).flatMap((p) => p.files || []).map((f) => path.basename(f.file)));
-+}
- const byId = new Map(lib.photos.map((p) => [p.id, p]));
- 
- const argv = process.argv.slice(2);
++const LIB_DIR = cmd !== 'fetch' ? path.join(HERE, '..', 'assets', 'photos')
++  : await downloadPhotos(positional().flatMap((x) => x.split(',')).flatMap((id) => byId.get(id.trim())?.files || []).map((f) => f.file));

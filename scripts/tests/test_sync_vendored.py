@@ -72,10 +72,14 @@ class ExcludeTests(unittest.TestCase):
 
     def test_stops_when_upstream_no_longer_has_the_path(self) -> None:
         # A renamed folder would otherwise ship again without anyone noticing.
+        self.sync("media/img")
+
         result = self.sync("media/photos")
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("media/photos", result.stderr)
+        self.assertFalse((self.synced / "media" / "img").exists())
+        self.assertTrue((self.synced / "_VENDOR.md").is_file())
 
     def test_refuses_a_path_outside_the_skill(self) -> None:
         bystander = self.synced.parent / "bystander"
@@ -102,49 +106,56 @@ class ExcludeTests(unittest.TestCase):
 
 
 class TasteSkillPhotoTests(unittest.TestCase):
-    # Stands in for the network: prints each address and answers with a file.
-    FAKE_NETWORK = (
-        "data:text/javascript,globalThis.fetch = async (url) => {"
-        " console.error(url); return new Response('a photograph'); };"
-    )
+    def setUp(self) -> None:
+        index = TASTE_SKILL / "assets" / "photos" / "photos.json"
+        photos = json.loads(index.read_text(encoding="utf-8"))["photos"]
+        self.photos = [p for p in photos if p.get("files") and not p.get("weak")][:2]
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.site = Path(temporary.name)
+
+    def fetch(self, reply: str) -> subprocess.CompletedProcess[str]:
+        # Stands in for the network: prints each address and answers with `reply`.
+        network = (
+            "data:text/javascript,globalThis.fetch = async (url) => {"
+            f" console.error(url); return new Response('{reply}'); }};"
+        )
+        return subprocess.run(
+            ["node", "--import", network, "scripts/photos.mjs",
+             "fetch", ", ".join(p["id"] for p in self.photos),
+             "--out", str(self.site), "--no-recent"],
+            cwd=TASTE_SKILL,
+            capture_output=True,
+            text=True,
+        )
+
+    def saved(self) -> dict[str, str]:
+        folder = self.site / "assets" / "img"
+        return {f.name: f.read_text(encoding="utf-8") for f in folder.glob("*.webp")}
 
     def test_fetch_downloads_the_files_that_do_not_ship(self) -> None:
-        self.assertFalse((TASTE_SKILL / "assets" / "photos" / "img").exists())
+        result = self.fetch("RIFF0000WEBP")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         sources = json.loads(DESIGNER_MANIFEST.read_text(encoding="utf-8"))["sources"]
         commit = next(s["rev"] for s in sources if s["name"] == "taste-skill")
-        with tempfile.TemporaryDirectory() as temporary:
-            # A copy: fetch keeps what it downloads in the skill's own folder.
-            skill = Path(temporary) / "skill"
-            shutil.copytree(
-                TASTE_SKILL,
-                skill,
-                ignore=shutil.ignore_patterns("*.webp", "*.jpg", "*.png", "*.html"),
-            )
-            index = json.loads(
-                (skill / "assets" / "photos" / "photos.json").read_text(encoding="utf-8")
-            )
-            photo = next(p for p in index["photos"] if p.get("files") and not p.get("weak"))
-
-            result = subprocess.run(
-                ["node", "--import", self.FAKE_NETWORK, "scripts/photos.mjs",
-                 "fetch", photo["id"], "--out", "site", "--no-recent"],
-                cwd=skill,
-                capture_output=True,
-                text=True,
-            )
-
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for photo in self.photos:
             for file in photo["files"]:
                 self.assertIn(
                     f"https://cdn.jsdelivr.net/gh/Leonxlnx/taste-skill@{commit}"
                     f"/skills/taste-skill/assets/photos/{file['file']}",
                     result.stderr,
                 )
-            saved = f"photo-{photo['id']}-{photo['files'][0]['w']}.webp"
-            self.assertEqual(
-                (skill / "site" / "assets" / "img" / saved).read_text(encoding="utf-8"),
-                "a photograph",
-            )
+            name = f"photo-{photo['id']}-{photo['files'][0]['w']}.webp"
+            self.assertEqual(self.saved()[name], "RIFF0000WEBP")
+        # Neither shipped nor left behind: an installed skill may be read-only.
+        self.assertFalse((TASTE_SKILL / "assets" / "photos" / "img").exists())
+
+    def test_fetch_refuses_a_reply_that_is_no_photograph(self) -> None:
+        result = self.fetch("<html>Try again later</html>")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.saved(), {})
 
 
 if __name__ == "__main__":
