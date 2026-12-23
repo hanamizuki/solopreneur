@@ -505,10 +505,10 @@ is not part of this cascade.)
 # Compute COMPUTED_SIZE from a diff range. Callers set DIFF_RANGE:
 #   PR mode      → "<BASE_SHA>..HEAD"       (BASE_SHA from Pre-flight Step 2)
 #   Post-commit  → "<BASE_SHA>..<TIP_SHA>"  (two-dot; single commit → "<TIP>^..<TIP>")
-# No files means the range is wrong, not that the diff is small: git cannot read it,
-# or it lost a commit ("..HEAD" is HEAD..HEAD, exit 0). Unstopped, it sizes as M.
-FILES=$(git diff --name-only "$DIFF_RANGE") && [ -n "$FILES" ] \
-  || { echo "HALT: no files in range $DIFF_RANGE (reason_class: invariant-violation)"; exit 1; }
+# A range git cannot read has to stop here, and so has one that lost its base (git
+# takes "..HEAD" for HEAD..HEAD): the file list is empty, and that would size as M.
+FILES=$([ -n "${DIFF_RANGE%%..*}" ] && git diff --name-only "$DIFF_RANGE") \
+  || { echo "HALT: unreadable range $DIFF_RANGE (reason_class: invariant-violation)"; exit 1; }
 COMPUTED_SIZE=M
 
 # --- L: any danger signal (OR). Over-matching only over-reviews, which is the safe
@@ -1815,12 +1815,12 @@ CUR_FORMAL_REVIEW=$(gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate 
   | jq '[.[].id] | max // 0')
 ```
 
-**Then resolve the range again**, every round, from the PR's worktree:
-`node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>`. The `baseSha` it
-prints is this round's `<BASE_SHA>`; on a non-zero exit, halt with the `reason_class`
-it prints. If `baseRef` is not the branch this run was sized against, the PR was
-retargeted and shows a different diff: start over on it as a new run would, from the
-size in [PR mode parsing](#pr-mode-parsing-modepr-only) on.
+**Then resolve the range again**, every round, from the PR's worktree and with the
+`<BASE_SHA>` used so far, which the `baseSha` it prints replaces:
+`node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER> <BASE_SHA>`. On a
+non-zero exit, halt with the `reason_class` it prints. `"grew":true` means the PR was
+retargeted, or its target reset, and shows changes this run has not seen: start over
+as a new run would, from the size in [PR mode parsing](#pr-mode-parsing-modepr-only) on.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:
@@ -2430,9 +2430,9 @@ push by itself, and its threads are picked up by the next round's Step 2 poll.
 ### Exit Conditions
 
 After each Step 3 fix-and-push, **must return to Step 1 for another round** until one of
-these conditions is met. Before taking exit 1 or 2, resolve the range once more (Step 1's
-command, same halt). If `baseSha` is not this round's, or you lost track of it, the
-verdict may be about a diff the PR no longer shows: go back to Step 1 instead.
+these conditions is met. Before taking exit 1 or 2, run Step 1's range command once more,
+with the same halt: `"grew":true` means the verdict does not cover what the PR shows now,
+and the run starts over as described there instead of ending.
 
 ### 1. No new suggestions (clean pass)
 - The round classified as **`clean`** in [Step 2b](#step-2b-classify-the-round):

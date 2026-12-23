@@ -163,14 +163,39 @@ test('the remote does not have to be called origin', () => {
   assert.deepEqual(changed(w.work, out.baseSha, 'HEAD'), ['mine.txt']);
 });
 
-test('a PR retargeted while the loop runs gets the new range on the next call', () => {
+test('a base that changes mid-loop is picked up, and says whether the diff grew', () => {
   const w = world();
   feature(w, 'v2/next');
-  const before = resolved(range(w, 'main'));
-  const now = resolved(range(w, 'v2/next'));
-  assert.equal(before.baseRef, 'main');
-  assert.equal(now.baseRef, 'v2/next');
-  assert.notEqual(now.baseSha, before.baseSha, 'the loop tells the two apart by this field');
+  const first = resolved(range(w, 'v2/next'));
+  assert.ok(!('grew' in first), 'nothing to compare with yet');
+  const again = (base, { baseSha }) => resolved(range(w, base, { args: ['7', baseSha] }));
+  assert.equal(again('v2/next', first).grew, false);
+
+  // Retargeted to an earlier branch, whose missing commits are now part of the PR.
+  const earlier = again('main', first);
+  assert.equal(earlier.baseRef, 'main');
+  assert.equal(earlier.grew, true);
+  // And back: the new range is inside the one that was reviewed.
+  const later = again('v2/next', earlier);
+  assert.equal(later.baseSha, first.baseSha);
+  assert.equal(later.grew, false);
+
+  // Same branch name, but it was reset.
+  git(w.hub, 'branch', '-qf', 'v2/next', 'main');
+  assert.equal(again('v2/next', first).grew, true);
+});
+
+test('taking in newer commits of the target does not make the diff grow', () => {
+  const w = world();
+  feature(w, 'main');
+  const first = resolved(range(w, 'main'));
+  commit(w.hub, 'others.txt');
+  git(w.work, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main');
+  git(w.work, 'push', '-q', 'origin', 'feature');
+  const merged = resolved(range(w, 'main', { args: ['7', first.baseSha] }));
+  assert.notEqual(merged.baseSha, first.baseSha);
+  assert.equal(merged.grew, false);
+  assert.deepEqual(changed(w.work, merged.baseSha, 'HEAD'), ['mine.txt']);
 });
 
 test('a target or source branch that was deleted halts', () => {
@@ -228,9 +253,9 @@ test('one failed call is asked again; a GitHub that stays down halts as retryabl
   assertHalts(range(w, 'main', { outage: 9 }), /PR #7.*HTTP 502/, 'transient-dependency');
 });
 
-test('anything but one PR number halts', () => {
+test('anything but a PR number and a commit halts', () => {
   const w = world();
-  for (const args of [[], ['main'], ['0'], ['7', '8']]) {
+  for (const args of [[], ['main'], ['0'], ['7', 'main'], ['7', '1234567', '8']]) {
     assertHalts(range(w, 'main', { args }), /usage/);
   }
 });
@@ -256,4 +281,7 @@ test('the size is counted on that range, and a broken one stops the run', () => 
     assert.equal(status, 1, `${broken} would have sized as M`);
     assert.match(stdout, /HALT: /);
   }
+  // Post-commit mode uses the same block, and a commit plus its revert is a range
+  // with nothing in the end result but two patches to review.
+  assert.match(size('HEAD..HEAD').stdout, /COMPUTED_SIZE=M/);
 });
