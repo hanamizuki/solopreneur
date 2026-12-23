@@ -3,23 +3,23 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.parse import unquote
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SYNC_SCRIPT = REPO_ROOT / "src" / "solopreneur" / "scripts" / "sync-vendored.sh"
 TASTE_SKILL = REPO_ROOT / "skills" / "designer" / "taste-skill"
+DESIGNER_MANIFEST = REPO_ROOT / "src" / "designer" / "vendor" / "manifest.json"
 
 
 def git(cwd: Path, *args: str) -> None:
-    identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
-    subprocess.run(["git", *identity, *args], cwd=cwd, check=True, capture_output=True)
+    # Unsigned: a developer's own git config may ask for a key that is not at hand here.
+    options = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", *options, *args], cwd=cwd, check=True, capture_output=True)
 
 
 class ExcludeTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class ExcludeTests(unittest.TestCase):
         self.synced.parent.mkdir(parents=True)
         shutil.copy(SYNC_SCRIPT, self.plugin / "scripts" / "sync-vendored.sh")
 
-    def sync(self, exclude: list[str]) -> subprocess.CompletedProcess[str]:
+    def sync(self, exclude: str) -> subprocess.CompletedProcess[str]:
         source = {
             "name": "demo",
             "repo": self.upstream.as_uri(),
@@ -62,7 +62,7 @@ class ExcludeTests(unittest.TestCase):
         )
 
     def test_leaves_out_only_the_excluded_path_and_says_so(self) -> None:
-        result = self.sync(["media/img"])
+        result = self.sync("media/img")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.synced / "media" / "img").exists())
@@ -72,7 +72,7 @@ class ExcludeTests(unittest.TestCase):
 
     def test_stops_when_upstream_no_longer_has_the_path(self) -> None:
         # A renamed folder would otherwise ship again without anyone noticing.
-        result = self.sync(["media/photos"])
+        result = self.sync("media/photos")
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("media/photos", result.stderr)
@@ -81,64 +81,70 @@ class ExcludeTests(unittest.TestCase):
         bystander = self.synced.parent / "bystander"
         bystander.mkdir()
 
-        result = self.sync(["../bystander"])
+        result = self.sync("../bystander")
 
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(bystander.is_dir())
 
+    def test_refuses_a_link_that_leads_out_of_the_skill(self) -> None:
+        kept = self.synced.parent / "bystander" / "img"
+        kept.mkdir(parents=True)
+        media = self.upstream / "skills" / "demo" / "media"
+        shutil.rmtree(media)
+        media.symlink_to("../bystander")
+        git(self.upstream, "add", ".")
+        git(self.upstream, "commit", "-q", "-m", "link")
+
+        result = self.sync("media/img")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(kept.is_dir())
+
 
 class TasteSkillPhotoTests(unittest.TestCase):
-    # Stands in for the network: writes down each address and answers with an empty JPEG.
-    FAKE_NETWORK = """
-import fs from "node:fs";
-globalThis.fetch = async (url) => {
-  fs.appendFileSync(process.env.REQUESTED, url + "\\n");
-  return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200 });
-};
-"""
+    # Stands in for the network: prints each address and answers with a file.
+    FAKE_NETWORK = (
+        "data:text/javascript,globalThis.fetch = async (url) => {"
+        " console.error(url); return new Response('a photograph'); };"
+    )
 
-    def test_a_photo_without_its_file_is_downloaded_from_commons(self) -> None:
+    def test_fetch_downloads_the_files_that_do_not_ship(self) -> None:
         self.assertFalse((TASTE_SKILL / "assets" / "photos" / "img").exists())
+        sources = json.loads(DESIGNER_MANIFEST.read_text(encoding="utf-8"))["sources"]
+        commit = next(s["rev"] for s in sources if s["name"] == "taste-skill")
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            skill = root / "skill"
+            # A copy: fetch keeps what it downloads in the skill's own folder.
+            skill = Path(temporary) / "skill"
             shutil.copytree(
                 TASTE_SKILL,
                 skill,
                 ignore=shutil.ignore_patterns("*.webp", "*.jpg", "*.png", "*.html"),
             )
-            # A photo whose address upstream publishes, rewritten as one that is listed
-            # by file name only: the script has to arrive at the published address.
-            index_path = skill / "assets" / "photos" / "photos.json"
-            index = json.loads(index_path.read_text(encoding="utf-8"))
-            photo = next(
-                p
-                for p in index["photos"]
-                if p["source"] == "commons" and p.get("url") and not p.get("weak")
+            index = json.loads(
+                (skill / "assets" / "photos" / "photos.json").read_text(encoding="utf-8")
             )
-            published = unquote(photo.pop("url"))
-            photo["files"] = [{"w": 1200, "file": "img/left-out-1200.webp"}]
-            index_path.write_text(json.dumps(index), encoding="utf-8")
+            photo = next(p for p in index["photos"] if p.get("files") and not p.get("weak"))
 
-            network = root / "network.mjs"
-            network.write_text(self.FAKE_NETWORK, encoding="utf-8")
-            requested = root / "requested.txt"
             result = subprocess.run(
-                ["node", "--import", network.as_uri(), "scripts/photos.mjs",
-                 "fetch", photo["id"], "--out", str(root / "site")],
+                ["node", "--import", self.FAKE_NETWORK, "scripts/photos.mjs",
+                 "fetch", photo["id"], "--out", "site", "--no-recent"],
                 cwd=skill,
-                env={**os.environ, "REQUESTED": str(requested), "TASTE_SKILL_RECENT": "off"},
                 capture_output=True,
                 text=True,
             )
 
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue(requested.exists(), result.stdout + result.stderr)
-            addresses = unquote(requested.read_text(encoding="utf-8")).splitlines()
-            thumbnail = published.replace("/commons/", "/commons/thumb/") + "/"
-            self.assertTrue(addresses)
-            for address in addresses:
-                self.assertTrue(address.startswith(thumbnail), address)
+            for file in photo["files"]:
+                self.assertIn(
+                    f"https://cdn.jsdelivr.net/gh/Leonxlnx/taste-skill@{commit}"
+                    f"/skills/taste-skill/assets/photos/{file['file']}",
+                    result.stderr,
+                )
+            saved = f"photo-{photo['id']}-{photo['files'][0]['w']}.webp"
+            self.assertEqual(
+                (skill / "site" / "assets" / "img" / saved).read_text(encoding="utf-8"),
+                "a photograph",
+            )
 
 
 if __name__ == "__main__":
