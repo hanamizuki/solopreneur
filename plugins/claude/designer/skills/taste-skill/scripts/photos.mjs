@@ -55,7 +55,7 @@
   has no trade here). A photograph marked moodOnly (its file names a business, or it is another's named room) is
   never the lead and never dealt to a trade that has the client's own room, counter or product.
   --commons-only: Wikimedia Commons files only (--detail-only is accepted and does nothing: it is the default).
-  fetch copies a library file (assets/photos/img: WebP, always a 1200, some also 1600, 1800, 2144 or 2400) or downloads
+  fetch downloads a library photograph's own file (WebP, always a 1200, some also 1600, 1800, 2144 or 2400) or
   the older ones (500, 960 and 1280 wide, the --hero one 1920; WebP when ffmpeg is on the path, else JPEG), keeps every
   file inside the weight caps (a hero 400 KB, any other 250 KB: a larger one is left out of the srcset; the page's
   images together stay under 2,400 KiB at 1440, the figure perf.mjs FAILs above: fetch prints the estimate), writes
@@ -584,7 +584,7 @@ function pick() {
   if (ps.some((p) => p.moodOnly)) notes.push('a photograph marked mood only shows another business\'s named room or work: an atmosphere band at most, never the client\'s room, counter or product, never the lead, never captioned as theirs');
   if (trade === 'workshop' && !craftNames.length) notes.push('no craft named: a workshop is dealt only the frames of its own craft (a smithy is never a weaver\'s bench), so nothing is dealt; name it in --trade (blacksmith, weaving, letterpress)');
   else if (trade === 'workshop' && !pool.length) notes.push(`the library holds no ${craftNames.join(' or ')} frames: the work shown is the client's own photograph`);
-  if (ps.some((p) => p.files)) notes.push('these are library frames with files on disk: photos.mjs fetch copies them (no download) and prints data-source="library-057" on each <img>');
+  if (ps.some((p) => p.files)) notes.push('these are library frames: photos.mjs fetch downloads their files (it needs the network) and prints data-source="library-057" on each <img>');
   if (draftPath) notes.unshift(`DRAFT (no client photograph files): the 1-in-3 cap is lifted (${got.length} of ${pictures} pictures are library frames). Every frame below is a stand-in of another place: list each one in the build report as a stand-in with the client's photograph to shoot in its place (the lead: the room or shopfront from the door; a detail: the same subject at the client's own). Nothing on the page says so: no caption, no note; credits in the footer (photos.mjs credits). Never the client's room, shopfront, product or people as if theirs (PH-02)`);
   else notes.unshift(`library frames are stock of another place: details and processes only (hands, tools, materials), at most 1 in 3 of the page's pictures (cap ${libCap} of ${pictures}; dealt ${got.length}), and the client's own photographs are the other ${pictures - got.length}; never the client's room, shopfront, product or people (PH-02)`);
   if (!got.some((c) => c.slot === 'lead') && T.lead.some((x) => LAND.has(x)) && !ownLandFlag) notes.push(`a ${trade} page leads with land, and land is only the client's own place: if the brief names where it stands, pass --brief BRIEF.md (or --place "<the place as written>", list --places) to deal that region's landscape as the lead; else, or when the library holds none of that region, the hero is type on the brand ground`);
@@ -768,7 +768,7 @@ function list() {
   console.log(`${trade}: ${ps.length} photographs. ${T.for}.\nshow: ${T.show}\nnever: ${T.never}\n`);
   for (const p of ps.sort((a, b) => a.subject.localeCompare(b.subject) || (b.lead - a.lead))) {
     const flags = [leadable(p, T) ? 'lead (a place page, or --draft-lead)' : '', dealable(p, T) && LAND_SUBJECTS.has(p.subject) ? 'land: only when the --brief or --place names its region' : '', dealable(p, T) && !isDetailIn(p, trade) && !LAND_SUBJECTS.has(p.subject) ? 'not a detail: only as a --draft-lead lead' : '', p.cliche ? 'stock shot, never dealt' : '', p.weak ? 'weak, never dealt' : '',
-      p.quality < 7 ? `rated ${p.quality}, never dealt` : '', p.people === 'figure' ? 'a figure in it, never dealt' : '', T.only && !T.only.includes(p.subject) ? 'not dealt to this trade' : '', p.needsSetting ? 'only with a --setting that names its terrain' : '', p.mono ? 'b/w' : '', p.night ? 'night' : '', p.warm ? 'warm coast' : '', p.shows ? `shows a ${p.shows} (--shop)` : '', p.where ? 'where: ' + p.where.join(', ') : '', p.moodOnly ? 'mood only: never the client\'s premises or product' : '', p.craft ? 'craft: ' + p.craft : '', PD(p) ? 'Public Domain Mark' : '', p.files ? 'files on disk' : '', p.why ? p.why : '', p.people && p.people !== 'figure' ? 'people: ' + p.people : ''].filter(Boolean).join(', ');
+      p.quality < 7 ? `rated ${p.quality}, never dealt` : '', p.people === 'figure' ? 'a figure in it, never dealt' : '', T.only && !T.only.includes(p.subject) ? 'not dealt to this trade' : '', p.needsSetting ? 'only with a --setting that names its terrain' : '', p.mono ? 'b/w' : '', p.night ? 'night' : '', p.warm ? 'warm coast' : '', p.shows ? `shows a ${p.shows} (--shop)` : '', p.where ? 'where: ' + p.where.join(', ') : '', p.moodOnly ? 'mood only: never the client\'s premises or product' : '', p.craft ? 'craft: ' + p.craft : '', PD(p) ? 'Public Domain Mark' : '', p.files ? 'library files' : '', p.why ? p.why : '', p.people && p.people !== 'figure' ? 'people: ' + p.people : ''].filter(Boolean).join(', ');
     console.log(`${p.id.padEnd(10)} ${p.subject.padEnd(9)} ${p.orientation.padEnd(9)} ${p.tone.padEnd(5)} ${p.alt}${flags ? `  [${flags}]` : ''}`);
   }
 }
@@ -833,7 +833,14 @@ function sizesFor(p, hero) {
   if (p.orientation === 'landscape' && !p.wide) return `(max-width: 639px) ${Math.round(r * 125)}vw, (max-width: 1023px) 100vw, 50vw`;
   return '(max-width: 1023px) 100vw, 50vw';
 }
-const LIB_DIR = path.join(HERE, '..', 'assets', 'photos');
+// this vendored copy ships without the photographs' files: fetch downloads the ones it is asked for, in the sizes
+// fetchCmd uses (every size of the hero, else the 1200, and the largest with --big)
+import { downloadPhotos } from './lib/photo-files.mjs';
+const optionNames = (k, p) => String(opt(k, '')).split(',').includes(p.id);
+const filesAsked = (p) => (p?.files || []).filter((f, i, all) => f.w <= 1280 || optionNames('hero', p) || (optionNames('big', p) && i === all.length - 1));
+const LIB_DIR = cmd === 'fetch' && typeof opt('out') === 'string'
+  ? await downloadPhotos(positional().flatMap((x) => x.split(',')).flatMap((id) => filesAsked(byId.get(id.trim()))).map((f) => f.file))
+  : path.join(HERE, '..', 'assets', 'photos');
 // the page's images together (perf.mjs: WARN above 1,200 KiB, FAIL above 2,400 KiB at 1440; references/perf.md). Counted: the file each
 // photograph of the folder loads on a 1440 screen (a hero at 2x the full width: its largest; any other at 2x half the width: 1440 wide, else its largest); the phone crop is not
 const PAGE_KIB = { warn: 1200, fail: 2400 };

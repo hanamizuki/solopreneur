@@ -22,6 +22,7 @@
 # Optional manifest fields per source:
 #   disable_model_invocation: true  # inject `disable-model-invocation: true` into each synced SKILL.md
 # Optional manifest fields per skill:
+#   exclude: assets/photos/img       # leave out a path too heavy to ship, relative to the copied skill root
 #   patch: patches/<name>.patch      # apply a deterministic patch relative to the copied skill root
 #
 # Requires: git, jq, perl (perl ships with macOS and is Essential on Debian/Ubuntu,
@@ -139,6 +140,7 @@ for i in $(seq 0 $((source_count - 1))); do
   for j in $(seq 0 $((skills_count - 1))); do
     from=$(echo "$src" | jq -r ".skills[$j].from")
     to=$(echo "$src" | jq -r ".skills[$j].to")
+    exclude_rel=$(echo "$src" | jq -r ".skills[$j].exclude // empty")
     patch_rel=$(echo "$src" | jq -r ".skills[$j].patch // empty")
     src_path="$clone_dir/$from"
     dst_path="$SKILLS_DIR/$to"
@@ -150,6 +152,19 @@ for i in $(seq 0 $((source_count - 1))); do
     if [[ ! -f "$src_path/SKILL.md" ]]; then
       echo "    error: SKILL.md missing in $from" >&2
       exit 1
+    fi
+
+    # Everyone who installs a plugin clones this whole repo, so media a skill can
+    # do without stays out; a patch can adapt the skill to the gap. `git rm` fails
+    # on a path upstream has moved, so the files cannot ship again under a new name
+    # without anyone noticing, and it never follows a link out of the clone.
+    if [[ -n "$exclude_rel" ]]; then
+      if [[ "$exclude_rel" == *".."* ]]; then
+        echo "    error: exclude path must stay inside the skill: $exclude_rel" >&2
+        exit 1
+      fi
+      git -C "$clone_dir" rm -rq -- "$from/$exclude_rel"
+      echo "    excluded: $exclude_rel"
     fi
 
     rm -rf "$dst_path"
@@ -407,7 +422,8 @@ normalized to the folder name; bundled-script paths are rewritten to
 Claude Code does not substitute them into the body at load time; and
 \`disable-model-invocation\` is injected when the manifest asks for it${patch_rel:+;
 \`../../vendor/$patch_rel\` (source repo: \`src/$PLUGIN_NAME/vendor/$patch_rel\`)
-is applied after copying upstream}. See
+is applied after copying upstream}${exclude_rel:+;
+\`$exclude_rel\` is left out to keep the plugin small}. See
 \`src/$PLUGIN_NAME/scripts/sync-vendored.sh\` for the exact transformations and
 the reasons.
 
