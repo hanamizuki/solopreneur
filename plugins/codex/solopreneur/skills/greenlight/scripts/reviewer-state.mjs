@@ -374,8 +374,9 @@ const csv = (value) => (value ? value.split(',').map((s) => s.trim()).filter(Boo
  * not turn an unattended run into an empty one. A selection never degrades into
  * MORE reviewers than it named, though: when nobody in it can run here, one
  * stand-in runs alone — whoever would gate without the selection, so `--gate`
- * first, then the fallback_order the user authorized. No such reviewer → nobody
- * runs, and the null gate takes the prompt-or-halt path.
+ * first, then the fallback_order the user authorized. No such reviewer → a
+ * github-bot the selection names is still tried (the seed below); failing that,
+ * nobody runs, and the null gate takes the prompt-or-halt path.
  *
  * `triggerable: false` entries go to their own `marked` key rather than into
  * `available`. They must stay out of `available` because it feeds `collect` — a
@@ -463,26 +464,15 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
   const available = [...botCandidates, ...cliCandidates]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
-  const wanted = select ? csv(select) : null;
+  // Canonical ids, as `record` stores them, so an alias (`cursor`) names its
+  // reviewer here too. An id the registry does not know stays as typed.
+  const wanted = select ? csv(select).map((id) => recipeFor(id)?.id ?? id) : null;
   const matched = wanted
     ? available.filter((r) => wanted.includes(r.recipe) || wanted.includes(r.id))
     : available;
   const needsStandIn = wanted !== null && matched.length === 0;
   // Who the gate is picked from. Looking for a stand-in means looking at everyone.
   const pool = needsStandIn ? available : matched;
-  if (wanted && !needsStandIn) {
-    // Partial miss: some ids matched, some did not. Warning only on a total miss
-    // is the wrong threshold — the common shape is one live reviewer plus one
-    // that has since been marked or was never here, and running the reduced set
-    // in silence is indistinguishable from running the whole selection.
-    const missing = wanted.filter((id) => !matched.some((r) => r.recipe === id || r.id === id));
-    if (missing.length > 0) {
-      warnings.push(
-        `--select ${missing.map((m) => `"${m}"`).join(', ')} matched no available reviewer here; `
-        + 'continuing with the rest of the selection',
-      );
-    }
-  }
 
   let gateEntry = null;
   if (gate) {
@@ -528,17 +518,7 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
     }
   }
 
-  let selected = matched;
-  if (needsStandIn) {
-    selected = gateEntry ? [gateEntry] : [];
-    // Only a real degradation when there was something to match against. On a
-    // repo with no history at all the seed below honours the request instead, so
-    // warning here would contradict what actually happens.
-    if (available.length > 0) {
-      warnings.push(`--select matched no available reviewer (${wanted.join(', ')}); ${
-        gateEntry ? `running "${gateEntry.recipe}" alone instead` : 'nobody here may stand in for it'}`);
-    }
-  }
+  let selected = needsStandIn ? [gateEntry].filter(Boolean) : matched;
 
   // First use, or detection down with an empty cache: nothing is known about this
   // repo at all. Detection is an enhancement, never a gate — the pre-detection
@@ -651,19 +631,18 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
         `no reviewer has acted on this repo yet; seeding ${seedIds.map((i) => `"${i}"`).join(', ')} `
         + `and gating on "${gateEntry.recipe}" — if it is not installed here, the round simply times out`,
       );
-      // An explicit selection that could not be honoured has to say so, the same
-      // way an unmet --gate does. A local CLI cannot be seeded — its availability
-      // comes from its own gate, never from being asked for — and an unknown id
-      // names nothing at all; either way the caller must not be left believing a
-      // reviewer it listed is running.
-      const dropped = csv(select).filter((id) => !seedIds.includes(recipeFor(id)?.id));
-      if (dropped.length > 0) {
-        warnings.push(
-          `--select ${dropped.map((d) => `"${d}"`).join(', ')} cannot be seeded on a repo with `
-          + 'no history (only github-bot recipes can be); not part of this round',
-        );
-      }
     }
+  }
+
+  // An explicit selection that could not be honoured in full has to say so, the
+  // same way an unmet --gate does, and has to say who runs instead: a reduced round
+  // in silence is indistinguishable from the whole selection. Judged on the final
+  // `selected`, which the stand-in and the seed can each still have changed.
+  const quoted = (ids) => ids.map((id) => `"${id}"`).join(', ');
+  const absent = (wanted ?? []).filter((id) => !selected.some((r) => r.recipe === id || r.id === id));
+  if (absent.length > 0) {
+    warnings.push(`--select ${quoted(absent)} cannot run here; this round runs ${
+      quoted(selected.map((r) => r.recipe ?? r.id)) || 'nobody'}`);
   }
 
   // Deferred from the --gate block above: warn only if the request genuinely did

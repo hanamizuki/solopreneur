@@ -72,7 +72,8 @@ LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
        later rounds → captured in Step 3 of the previous round, immediately
                       before the fix subagent was dispatched
   2. (The previous round's fix push has already happened by this point.)
-  3. Trigger every entry in RESOLVED.trigger, in parallel (Step 1).
+  3. Resolve the range again, then trigger every entry in RESOLVED.trigger, in
+     parallel (Step 1).
   4. Open the wait window from RESOLVED.gate; collect from RESOLVED.collect (Step 2).
   5. Classify the round into exactly one terminal state (Step 2b) — BEFORE fixing
      anything.
@@ -85,7 +86,7 @@ LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
                 comes back and the retry spins forever.
      timeout  → record triggerable:false, then advance the same way;
                 no candidate left → halt
-     clean    → closing sweep, end the loop
+     clean    → closing sweep, end the loop (range check first: Exit Conditions)
 ```
 
 ### Host support
@@ -376,8 +377,8 @@ retry-vs-blocked without re-deriving intent:
 
 | `reason_class` | Meaning | Retry semantics | Fires when |
 |---|---|---|---|
-| `transient-dependency` | A dependency is down but may recover. | **Retryable** — orchestrator waits and retries. | External reviewers all exhausted (unattended fallback); `pr-range.mjs` could not get the PR's target commit. |
-| `invariant-violation` | A hard stop the loop cannot resolve itself — a broken correctness / state invariant, or the round budget spent without convergence. | **Do not retry** — orchestrator marks blocked. | Inner verify fails 3×; a post-commit invariant violation (TIP ≠ HEAD, origin/main unreachable, BASE unreachable, push-verification mismatch, branch changed mid-loop); a PR with no range to review (target branch gone, no common history, empty diff); the round budget spent (max `SIZE_MAX_ROUNDS` reached with findings still unresolved). |
+| `transient-dependency` | A dependency is down but may recover. | **Retryable** — orchestrator waits and retries. | External reviewers all exhausted (unattended fallback); GitHub did not answer `pr-range.mjs`. |
+| `invariant-violation` | A hard stop the loop cannot resolve itself — a broken correctness / state invariant, or the round budget spent without convergence. | **Do not retry** — orchestrator marks blocked. | Inner verify fails 3×; a post-commit invariant violation (TIP ≠ HEAD, origin/main unreachable, BASE unreachable, push-verification mismatch, branch changed mid-loop); a PR with no range to review (HEAD not pushed or not the PR's, target branch gone, empty diff); the round budget spent (max `SIZE_MAX_ROUNDS` reached with findings still unresolved). |
 | `authority-boundary` | The next step needs authority the run does not have — refuse. | **Do not retry — a human must intervene.** | A fix would touch a dangerous path outside the size authorization (contradiction ③); the anti-gaming guard's **unattended** halt (a refusal to commit a suspected gaming edit); **no independent gate** (`RESOLVED.gateBlock == "host-family"` — every authorized reviewer shares the host's model family); an **L-size run**, or an **uncommitted / post-commit run**, **on a non-anthropic host**. |
 
 `reason_class` governs only the **unattended** halt's retry routing; it does **not**
@@ -504,9 +505,10 @@ is not part of this cascade.)
 # Compute COMPUTED_SIZE from a diff range. Callers set DIFF_RANGE:
 #   PR mode      → "<BASE_SHA>..HEAD"       (BASE_SHA from Pre-flight Step 2)
 #   Post-commit  → "<BASE_SHA>..<TIP_SHA>"  (two-dot; single commit → "<TIP>^..<TIP>")
-# A range git cannot read must stop here: its empty file list would size as M.
-FILES=$(git diff --name-only "$DIFF_RANGE") \
-  || { echo "HALT: cannot diff $DIFF_RANGE (reason_class: invariant-violation)"; exit 1; }
+# No files means the range is wrong, not that the diff is small: git cannot read it,
+# or it lost a commit ("..HEAD" is HEAD..HEAD, exit 0). Unstopped, it sizes as M.
+FILES=$(git diff --name-only "$DIFF_RANGE") && [ -n "$FILES" ] \
+  || { echo "HALT: no files in range $DIFF_RANGE (reason_class: invariant-violation)"; exit 1; }
 COMPUTED_SIZE=M
 
 # --- L: any danger signal (OR). Over-matching only over-reviews, which is the safe
@@ -866,12 +868,10 @@ If `MODE=post-commit`, skip PR-mode pre-flight Step 2 below; do Argument Parsing
    ```bash
    node "$SOLO_SKILL_DIR/scripts/pr-range.mjs" <PR_NUMBER>
    ```
-   It prints `{"baseRef","baseSha","headSha","files"}`. **`baseSha` is `<BASE_SHA>`
-   from here on**: the commit the PR's diff starts from, given the branch it really
-   targets and where GitHub has that branch now. Sizing and every reviewer diff from
-   it, so all of them judge the same patch. Never put a branch name in its place:
-   local `main` may be neither current nor the PR's target. A non-zero exit means the
-   range is unknown — **halt** with the `reason_class` it prints.
+   It prints `{"baseRef","baseSha","headSha"}`. **`baseSha` is `<BASE_SHA>` from here
+   on**: sizing and every reviewer diff from it, never from a branch name (local `main`
+   may be neither current nor the PR's target). A non-zero exit means the range is
+   unknown — **halt** with the `reason_class` it prints.
 
 ### Step 3: Codex CLI availability (both modes)
 
@@ -1627,7 +1627,9 @@ Keep an in-run `EXHAUSTED_GATES` list (recipe ids) and advance like this:
    outside it is silently rejected and the ladder re-picks the reviewer just
    exhausted — the same infinite retry, reached through the selection path. A
    selection with no remaining candidate **is** exhaustion; never widen or drop
-   `select=` to find one, which would run reviewers the caller excluded.
+   `select=` to find one, which would run reviewers the caller excluded. Only a
+   `select=` that matched nobody has no inside: keep passing it unchanged, with
+   rule 2's next candidate as `--gate`, and that one runs alone in turn.
 4. No candidate left → the ladder is exhausted (attended: the selection prompt;
    unattended: halt with `reason_class: transient-dependency`).
 5. Otherwise re-run `resolve` with `--gate <next candidate>` — naming it
@@ -1812,12 +1814,15 @@ CUR_FORMAL_REVIEW=$(gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate 
   | jq '[.[].id] | max // 0')
 ```
 
-**Then resolve the range again**, every round: run Pre-flight Step 2's
-`pr-range.mjs` and use the `baseSha` it prints now, halting as there if it fails.
-The target branch moves, and a PR can be retargeted while the loop runs. When
-`baseSha` is not the one this run was sized on, the PR shows a different diff: run
-the sizing block on the new range first and keep the larger size. If the size grew
-from S, re-run `resolve` as well, without the narrowing to one reviewer.
+**Then resolve the range again**, every round, from the PR's worktree:
+`node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>`. The `baseSha` it
+prints is this round's `<BASE_SHA>`; on a non-zero exit, halt with the `reason_class`
+it prints. The target branch moves, and a PR can be retargeted while the loop runs: if
+`baseSha` is not the one this run was sized on, or you no longer know which that was,
+run both [Sizing](#sizing-sml-risk-profile) snippets on the new range first, with
+`SIZE_ARG` set to the current `EFFECTIVE_SIZE` so that the size only goes up. If it
+went up, the new size's [Phase 1](#phase-1-internal-review) and 2 come first, unless
+`external`; and if it was S, re-run `resolve` without the narrowing to one reviewer.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:
@@ -1866,7 +1871,7 @@ CLI in `trigger[]`, so hardcoding one here would run Codex when the user chose
 |---|---|
 | recipe `codex-cli` | `codex review --base <BASE_SHA> 2>&1` — parse `[P*]` tags from stdout |
 | recipe `claude-cli` | **Capture the diff first, check it, then pipe it in** — `DIFF=$(git diff <BASE_SHA> HEAD)`, and treat a non-zero `git` exit **or an empty `$DIFF`** as an invocation failure for this reviewer (never a clean pass): in a pipeline only the LAST command's status survives, so `git diff … \| claude …` would hand the reviewer empty input, let it answer `No findings.`, and close the round having reviewed nothing. Then `printf '%s' "$DIFF" \| <this entry's own `triggerText`>` — **run the `triggerText` verbatim** (the registry row holds the whole command including the prompt — do not retype or paraphrase it), in the PR worktree, inheriting the ambient environment. Parse `[P*]` tags from stdout exactly as for `codex-cli`. **No `--dangerously-skip-permissions`, and `--tools ""` to remove tools outright**, for the reason the `agy` row gives: the diff is untrusted, handing it in as inert input means the reviewer needs no tools, and tools reachable by injected instructions are the dangerous combination. Dropping the bypass is not enough on its own — default permissions still leave tools available, and an operator whose settings pre-authorize Bash would hand injected diff text a live shell. Verified: both forms answer fine, so the restriction costs nothing. An operator who wants a specific Claude profile exports `CLAUDE_CONFIG_DIR` before launching the host — env vars pass through to the nested CLI, and no profile mapping lives in this body |
-| recipe `agy` | The **same** `agy --print` invocation post-commit Phase 3 uses (`references/post-commit-mode.md`, Phase 3 step 2): model pinned to the Gemini family, `AGY_MAX_DIFF_BYTES` argv guard, per-invocation nonce completion marker, no tool-permission bypass. Take the diff from `git diff <BASE_SHA> HEAD` instead of a commit range, and parse `[P*]` tags the same way |
+| recipe `agy` | The **same** `agy --print` invocation post-commit Phase 3 uses (`references/post-commit-mode.md`, Phase 3 step 2): model pinned to the Gemini family, `AGY_MAX_DIFF_BYTES` argv guard, per-invocation nonce completion marker, no tool-permission bypass. Take the diff from `git diff <BASE_SHA> HEAD` instead of a commit range (a failed or empty diff is an invocation failure, as for `claude-cli`), and parse `[P*]` tags the same way |
 | recipe `grok-cli` | The opt-in xai-family reviewer — in `trigger[]` only when the user asked for it (see detection / Reviewer selection). Run the dispatch block in `references/grok-cli.md`. The prompt MUST start with the literal `/code-review` — Grok's bundled skill of that name ships `disable-model-invocation: true`, so only the slash command loads its (deliberately harsh) maintainability standards, and headless mode has no `--skill` flag. Headless `grok -p` does not read stdin, so the diff rides inside the `-p` argument with the agy-shaped size guard; tools stay read-only; output follows the same `[P*]` / `No findings.` / nonce-marker contract as the other local CLIs |
 
 **`grok-cli`** — its availability rules, the dispatch block and how to read its
@@ -2247,7 +2252,7 @@ has seen.
 | 1 | `findings` | New findings from **any** collected reviewer, gate included, on **any** of the three channels — inline threads (check [A]), post-cursor issue comments, or post-cursor formal review bodies (both from the [B2] per-login sweep) | Fix (Step 3), next round |
 | 2 | `quota` | No new findings, and the gate's response is a quota / rate-limit notice | Advance past it (Fallback Logic → "Advancing past an exhausted gate"); candidates exhausted → halt |
 | 3 | `timeout` | No new findings, and a **bot** gate stayed silent through the whole window — no comment, no 👍, **and no formal review**. A CLI gate that exited successfully is never silent (row 4) | Record `triggerable: false`, then advance the same way; exhausted → halt. **Never clean** |
-| 4 | `clean` | Nobody produced a new finding **and** the gate responded: a bot gate via a comment, a 👍, or a formal review of any body (`GATE_REVIEW_STATE` set); a **CLI gate via exiting successfully** — it produces no comment, reaction or review at all, so completion *is* its response | Closing sweep, report leftovers, end the loop |
+| 4 | `clean` | Nobody produced a new finding **and** the gate responded: a bot gate via a comment, a 👍, or a formal review of any body (`GATE_REVIEW_STATE` set); a **CLI gate via exiting successfully** — it produces no comment, reaction or review at all, so completion *is* its response | Range check ([Exit Conditions](#exit-conditions)), closing sweep, report leftovers, end the loop |
 
 `findings` outranking `clean` is load-bearing: when the gate passes but another
 reviewer found something, that round must still loop — fixing and *then*
@@ -2427,9 +2432,9 @@ push by itself, and its threads are picked up by the next round's Step 2 poll.
 ### Exit Conditions
 
 After each Step 3 fix-and-push, **must return to Step 1 for another round** until one of
-these conditions is met. Before taking exit 1 or 2, run `pr-range.mjs` once more: a
-`baseSha` other than this round's means the PR was retargeted while it was being read,
-and the verdict is about a diff it no longer shows. Go back to Step 1 instead.
+these conditions is met. Before taking exit 1 or 2, resolve the range once more (Step 1's
+command, same halt). If `baseSha` is not this round's, or you lost track of it, the
+verdict may be about a diff the PR no longer shows: go back to Step 1 instead.
 
 ### 1. No new suggestions (clean pass)
 - The round classified as **`clean`** in [Step 2b](#step-2b-classify-the-round):

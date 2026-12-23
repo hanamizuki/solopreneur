@@ -165,14 +165,19 @@ worktree to run it in, never the diff text. Both ends of the range are resolved
 to SHAs once, before dispatch, so every reviewer reads the same patch whenever
 it runs.
 
-In PR mode the range starts where the PR's branch left the branch it targets, at
-the commit GitHub has that branch on at that moment. Sizing, internal reviewers
-and local CLI reviewers all use that one commit. It is resolved again every round
-and once more before a verdict is accepted, because the target branch moves and a
-PR can be retargeted while the loop runs; a different starting commit means a
-different diff, so the run is sized again and never ends on the old verdict. A
-range that cannot be established stops the run. It is never replaced by a branch
-name, which can be stale, missing or simply the wrong branch without any error.
+In PR mode the range starts where the PR's branch left the branch it targets.
+GitHub is asked for that commit, so it does not depend on what a local branch is
+up to date with or what a remote is called. Sizing, internal reviewers and local
+CLI reviewers all use it. It is resolved again every round and once more before a
+verdict is accepted, because the target branch moves and a PR can be retargeted
+while the loop runs; a different starting commit means a different diff, so the run
+is sized again and never ends on the old verdict.
+
+A range that cannot be established stops the run. It is never replaced by a branch
+name, which can be stale, missing or simply the wrong branch without any error. A
+checkout that was not pushed, or that does not contain the PR's current head, stops
+it too: its range would be readable, and about other changes than the ones the
+reviewers on GitHub see.
 
 The prompt tells the reviewer to review that command's output instead
 of detecting the scope itself: `specialist-review`'s own detection would pick

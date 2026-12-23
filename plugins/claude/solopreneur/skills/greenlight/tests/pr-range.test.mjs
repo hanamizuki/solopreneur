@@ -6,8 +6,8 @@
  *
  * Real git repositories and a fake `gh`. `hub` plays GitHub: other people's
  * pushes are commits made there, and the fake answers from its live state, so
- * "GitHub's branch moved on" is a commit and never a hand-written SHA. `work` is
- * the clone the PR was written in.
+ * "the target branch moved on" is a commit and never a hand-written SHA. `work`
+ * is the clone the PR was written in.
  */
 
 import { test, after } from 'node:test';
@@ -30,7 +30,6 @@ const tmp = () => fs.mkdtempSync(path.join(root, 'd-'));
 const ENV = {
   PATH: process.env.PATH,
   HOME: root,
-  GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com',
   GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
@@ -72,33 +71,45 @@ function world({ remote = 'origin' } = {}) {
   const hub = path.join(dir, 'hub');
   const work = path.join(dir, 'work');
   git(work, 'remote', 'add', remote, hub);
-  return { dir, hub, work, remote };
+  return { hub, work, remote };
 }
 
-/** A feature branch cut from the remote's `from`, carrying one file of its own. */
+/** The PR: branch `feature`, cut from the remote's `from`, one file, pushed. */
 function feature({ work, remote }, from) {
   git(work, 'fetch', '-q', remote);
   git(work, 'switch', '-qc', 'feature', '--no-track', `${remote}/${from}`);
   commit(work, 'mine.txt');
+  git(work, 'push', '-q', remote, 'feature');
 }
 
 /**
- * Run the script in `work` with a `gh` that knows PR 7, targeting `base`.
- * The branch's commit is read from `hub` at call time; a branch `hub` does not
- * have answers `baseRef: null`, which is what GitHub returns for a deleted one.
+ * Run the script in `work` with a `gh` that knows one PR: number 7, `feature`
+ * into `base`. A branch `hub` does not have answers `baseRef: null`, and a pair it
+ * cannot compare answers 404, both as GitHub does. `outage` is how many calls get
+ * a bad gateway first.
  */
-function range({ hub, work }, base, { args = ['7'], oid, ghFails } = {}) {
-  const live = spawnSync('git', ['rev-parse', '-q', '--verify', `refs/heads/${base}`],
+function range({ hub, work }, base, { args = ['7'], outage = 0 } = {}) {
+  const tip = (branch) => spawnSync('git', ['rev-parse', '-q', '--verify', `refs/heads/${branch}`],
     { cwd: hub, env: ENV, encoding: 'utf8' }).stdout.trim();
-  const target = oid ?? live;
-  const answer = JSON.stringify({ data: { repository: { pullRequest: {
-    baseRefName: base, baseRef: target ? { target: { oid: target } } : null,
-  } } } });
+  const target = tip(base);
+  const pullRequest = {
+    headRefOid: tip('feature'), baseRefName: base, baseRef: target ? { target: { oid: target } } : null,
+  };
   const bin = tmp();
-  fs.writeFileSync(path.join(bin, 'gh'), ghFails
-    ? `#!/bin/sh\necho '${ghFails}' >&2\nexit 1\n`
-    : `#!/bin/sh\ncase "$*" in *pr=7*) echo '${answer}';; *) echo "asked for another PR: $*" >&2; exit 1;; esac\n`,
-  { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
+args="$*"
+echo x >> '${bin}/calls'
+[ "$(wc -l < '${bin}/calls')" -le ${outage} ] && { echo 'gh: Bad Gateway (HTTP 502)' >&2; exit 1; }
+case "$args" in
+  *graphql*pr=7*) echo '${JSON.stringify({ data: { repository: { pullRequest } } })}';;
+  *compare/*)
+    pair="\${args#*compare/}"; pair="\${pair%%\\?*}"
+    sha=$(git -C '${hub}' merge-base "\${pair%...*}" "\${pair#*...}" 2>/dev/null) \\
+      || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    echo "{\\"merge_base_commit\\":{\\"sha\\":\\"$sha\\"}}";;
+  *) echo "unexpected call: $args" >&2; exit 1;;
+esac
+`, { mode: 0o755 });
   const r = spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd: work, encoding: 'utf8', env: { ...ENV, PATH: `${bin}${path.delimiter}${ENV.PATH}` },
   });
@@ -111,7 +122,7 @@ function resolved(result) {
 }
 
 /** Nothing on stdout, so a caller that ignores the exit code has no range to use. */
-function assertHalts({ code, stdout, stderr }, pattern, reasonClass) {
+function assertHalts({ code, stdout, stderr }, pattern, reasonClass = 'invariant-violation') {
   assert.equal(code, 1);
   assert.equal(stdout, '', 'a run that halts must not hand out a range');
   assert.match(stderr, /^HALT: /);
@@ -124,23 +135,19 @@ const changed = (work, ...spec) => git(work, 'diff', '--name-only', ...spec).spl
 test('a PR into a branch other than main is compared with that branch', () => {
   const w = world();
   feature(w, 'v2/next');
+  assert.deepEqual(changed(w.work, 'main...HEAD'), ['migrations/next.sql', 'mine.txt', 'next.txt'],
+    'the fixture must show the old mistake');
   const out = resolved(range(w, 'v2/next'));
   assert.equal(out.baseRef, 'v2/next');
   assert.equal(out.headSha, git(w.work, 'rev-parse', 'HEAD'));
-  assert.equal(out.files, 1);
-  assert.deepEqual(changed(w.work, 'main...HEAD'),
-    ['migrations/next.sql', 'mine.txt', 'next.txt'], 'the fixture must show the old mistake');
-  // However a caller writes the range, it is the same patch.
-  for (const spec of [[out.baseSha, 'HEAD'], [`${out.baseSha}..HEAD`], [`${out.baseSha}...HEAD`], [out.baseSha]]) {
-    assert.deepEqual(changed(w.work, ...spec), ['mine.txt'], spec.join(' '));
-  }
+  assert.deepEqual(changed(w.work, out.baseSha, 'HEAD'), ['mine.txt']);
 });
 
 test('a local main that is behind does not widen the range', () => {
   const w = world();
   commit(w.hub, 'others-1.txt');
   feature(w, 'main');
-  commit(w.hub, 'others-2.txt');   // GitHub moves on; this clone has not seen it
+  commit(w.hub, 'others-2.txt');   // the target moves on; this clone has not seen it
   assert.deepEqual(changed(w.work, 'main...HEAD'), ['mine.txt', 'others-1.txt'],
     'the fixture must show the old mistake');
   const out = resolved(range(w, 'main'));
@@ -149,25 +156,8 @@ test('a local main that is behind does not widen the range', () => {
 
 test('the remote does not have to be called origin', () => {
   const w = world({ remote: 'github' });
-  feature(w, 'main');
-  commit(w.hub, 'others.txt');   // has to be fetched, from a remote found by looking
-  const out = resolved(range(w, 'main'));
-  assert.deepEqual(changed(w.work, out.baseSha, 'HEAD'), ['mine.txt']);
-});
-
-test('a fork whose own copy of the branch is stale is passed over', () => {
-  // `origin` is the contributor's fork and answers first. Its `main` is real and
-  // readable, just not the commit GitHub says the PR targets — which is exactly
-  // how a wrong range would get in quietly.
-  const w = world();
-  const fork = path.join(w.dir, 'fork');
-  fs.cpSync(w.hub, fork, { recursive: true });
-  git(w.work, 'remote', 'set-url', 'origin', fork);
-  git(w.work, 'remote', 'add', 'upstream', w.hub);
-  commit(w.hub, 'others-1.txt');
-  feature({ ...w, remote: 'upstream' }, 'main');
-  commit(w.hub, 'others-2.txt');
-  const out = resolved(range(w, 'main'));
+  feature(w, 'v2/next');
+  const out = resolved(range(w, 'v2/next'));
   assert.deepEqual(changed(w.work, out.baseSha, 'HEAD'), ['mine.txt']);
 });
 
@@ -175,61 +165,80 @@ test('a PR retargeted while the loop runs gets the new range on the next call', 
   const w = world();
   feature(w, 'v2/next');
   const before = resolved(range(w, 'main'));
-  const after_ = resolved(range(w, 'v2/next'));
-  assert.equal(before.files, 3);
-  assert.equal(after_.baseRef, 'v2/next');
-  assert.equal(after_.files, 1);
-  assert.notEqual(after_.baseSha, before.baseSha, 'the loop tells the two apart by this field');
+  const now = resolved(range(w, 'v2/next'));
+  assert.equal(before.baseRef, 'main');
+  assert.equal(now.baseRef, 'v2/next');
+  assert.notEqual(now.baseSha, before.baseSha, 'the loop tells the two apart by this field');
 });
 
 test('a target branch that was deleted halts', () => {
   const w = world();
   feature(w, 'main');
-  assertHalts(range(w, 'gone'), /targets gone, which GitHub no longer has/, 'invariant-violation');
+  assertHalts(range(w, 'gone'), /targets gone, which GitHub no longer has/);
 });
 
-test('a target commit no remote can supply halts and names what was tried', () => {
+test('a HEAD that is not the PR halts, though it has a readable range of its own', () => {
   const w = world();
   feature(w, 'main');
-  assertHalts(range(w, 'main', { oid: '1'.repeat(40) }), /main at 1111111111.*origin/s, 'transient-dependency');
+  git(w.work, 'switch', '-qc', 'another', 'main');
+  commit(w.work, 'other-work.txt');
+  assertHalts(range(w, 'main'), /does not contain .*the head of PR #7/);
 
-  // Unreachable remote: a tracking ref for the branch still exists locally, and
-  // falling back to it would be the silent wrong range.
-  commit(w.hub, 'others.txt');
-  git(w.work, 'remote', 'set-url', 'origin', path.join(w.dir, 'nowhere'));
-  assertHalts(range(w, 'main'), /nowhere/, 'transient-dependency');
+  // Same branch, but somebody pushed to the PR since: reviewers on GitHub see more.
+  git(w.work, 'switch', '-q', 'feature');
+  git(w.hub, 'switch', '-q', 'feature');
+  commit(w.hub, 'pushed-by-others.txt');
+  assertHalts(range(w, 'main'), /up to date/);
+});
+
+test('a HEAD that was never pushed halts', () => {
+  // How a push that failed quietly looks: local reviewers would judge a commit
+  // the ones on GitHub cannot see.
+  const w = world();
+  feature(w, 'main');
+  commit(w.work, 'unpushed.txt');
+  assertHalts(range(w, 'main'), /was HEAD pushed\?.*HTTP 404/);
 });
 
 test('a branch that shares no history with its target halts', () => {
   const w = world();
   git(w.work, 'switch', '-q', '--orphan', 'feature');
   commit(w.work, 'mine.txt');
-  assertHalts(range(w, 'main'), /no common commit/, 'invariant-violation');
+  git(w.work, 'push', '-q', 'origin', 'feature');
+  assertHalts(range(w, 'main'), /cannot compare HEAD with main/);
+});
+
+test('a range this clone cannot read halts', () => {
+  // A shallow clone: GitHub names the right commit, and it is not here.
+  const w = world();
+  feature(w, 'v2/next');
+  const shallow = tmp();
+  git(shallow, 'clone', '-q', '--depth=1', '--branch', 'feature', `file://${w.hub}`, 'work');
+  assertHalts(range({ ...w, work: path.join(shallow, 'work') }, 'v2/next'), /cannot diff/);
 });
 
 test('an empty range halts instead of sending reviewers nothing', () => {
   const w = world();
   git(w.work, 'switch', '-qc', 'feature');
-  assertHalts(range(w, 'main'), /changes nothing/, 'invariant-violation');
+  git(w.work, 'push', '-q', 'origin', 'feature');
+  assertHalts(range(w, 'main'), /changes nothing/);
 });
 
-test('a PR GitHub will not tell us about halts with the reason', () => {
+test('one failed call is asked again; a GitHub that stays down halts as retryable', () => {
   const w = world();
   feature(w, 'main');
-  assertHalts(range(w, 'main', { ghFails: 'HTTP 502' }), /PR #7.*HTTP 502/s, 'transient-dependency');
+  assert.equal(resolved(range(w, 'main', { outage: 1 })).baseRef, 'main');
+  assertHalts(range(w, 'main', { outage: 9 }), /PR #7.*HTTP 502/, 'transient-dependency');
 });
 
-test('anything but one PR number is a usage error', () => {
+test('anything but one PR number halts', () => {
   const w = world();
   for (const args of [[], ['main'], ['0'], ['7', '8']]) {
-    const { code, stdout, stderr } = range(w, 'main', { args });
-    assert.equal(code, 1, args.join(' '));
-    assert.equal(stdout, '');
-    assert.match(stderr, /usage/i);
+    assertHalts(range(w, 'main', { args }), /usage/);
   }
 });
 
-test('the size is counted on that range, and an unreadable one stops the run', () => {
+test('the size is counted on that range, and a broken one stops the run', () => {
   // The symptom that was reported: a small PR sized L because the count ran
   // against the wrong branch. This runs the cascade as SKILL.md ships it.
   const md = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
@@ -244,7 +253,10 @@ test('the size is counted on that range, and an unreadable one stops the run', (
   const { baseSha } = resolved(range(w, 'v2/next'));
   assert.match(size(`${baseSha}..HEAD`).stdout, /COMPUTED_SIZE=M/);
 
-  const unreadable = size('<BASE_SHA>..HEAD');   // the placeholder, never filled in
-  assert.equal(unreadable.status, 1, 'an empty file list would have sized as M');
-  assert.match(unreadable.stdout, /HALT: /);
+  // The placeholder never filled in, and a shell variable that did not survive.
+  for (const broken of ['<BASE_SHA>..HEAD', '..HEAD']) {
+    const { status, stdout } = size(broken);
+    assert.equal(status, 1, `${broken} would have sized as M`);
+    assert.match(stdout, /HALT: /);
+  }
 });

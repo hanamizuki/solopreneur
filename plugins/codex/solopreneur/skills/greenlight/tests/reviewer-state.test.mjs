@@ -669,21 +669,26 @@ test('a --select nobody here matches runs ONE stand-in, never the full set', () 
   assert.match(said[0], /codex-bot/, 'the warning names who runs instead');
 });
 
-test('a marked reviewer named by --select is replaced by one, too', () => {
-  // The descriptor case itself: the reviewer was fine when the plan was written.
-  const dir = tmpConfigDir(CFG({ observed: { [GEMINI]: { triggerable: false } } }));
-  const { stdout } = resolve(['--select', 'gemini', '--cli-available', 'codex-cli'],
-    { stdin: BOTS([RABBIT, CODEX]), configDir: dir });
-  assert.deepEqual(JSON.parse(stdout).trigger.map((t) => t.recipe), ['codex-bot']);
-});
-
 test('an available --gate is the stand-in when --select matches nobody', () => {
-  // The caller named this one outright, which beats the configured ladder.
+  // The caller named this one outright, which beats the configured ladder. It is
+  // also how the loop moves on from a stand-in that turned out to be exhausted.
   const { stdout } = resolve(['--select', 'greptile', '--gate', 'coderabbit'],
     { stdin: BOTS([RABBIT, CODEX]) });
   const out = JSON.parse(stdout);
   assert.deepEqual(out.trigger.map((t) => t.recipe), ['coderabbit']);
   assert.equal(out.gate.recipe, 'coderabbit');
+});
+
+test('--select takes a registry alias, in any case', () => {
+  // Unmatched, an alias would send the round to a stand-in while the reviewer it
+  // names sits there available.
+  const dir = tmpConfigDir(CFG({ observed: { 'cursor[bot]': { recipe: 'bugbot' } } }));
+  for (const named of ['cursor', 'Bugbot']) {
+    const { stdout } = resolve(['--select', named], { stdin: BOTS([CODEX, 'cursor[bot]']), configDir: dir });
+    const out = JSON.parse(stdout);
+    assert.deepEqual(out.trigger.map((t) => t.recipe), ['bugbot'], named);
+    assert.deepEqual(out.warnings, [], named);
+  }
 });
 
 test('no eligible stand-in runs nobody and leaves the decision to the caller', () => {
@@ -878,6 +883,14 @@ test('an explicit request seeds even when unusable reviewers are known here', ()
   assert.equal(out.gate.recipe, 'greptile');
   assert.deepEqual(out.trigger.map((t) => t.triggerText), ['@greptileai']);
   assert.equal(out.needsPrompt, false, 'the prompt is answered, not repeated');
+
+  // The same request through --select. It is honoured by the seed, so nothing may
+  // claim that it could not run.
+  const selected = JSON.parse(resolve(['--select', 'greptile'], {
+    stdin: BOTS([{ login: 'brand-new[bot]' }]), configDir: dir,
+  }).stdout);
+  assert.deepEqual(selected.trigger.map((t) => t.recipe), ['greptile']);
+  assert.ok(!selected.warnings.some((w) => w.includes('cannot run here')));
 });
 
 test('resolve does not seed when a reviewer is known but cannot gate', () => {
