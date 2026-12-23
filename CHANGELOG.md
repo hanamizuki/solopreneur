@@ -8,6 +8,13 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2026-12-24 — Greenlight keeps its review steps after a compaction
+
+### solopreneur 0.6.10 → 0.6.11
+
+If Claude Code compacts a long conversation in the middle of a review, `/greenlight` now reads its review steps back before it continues, and stays in the same round. Compaction drops most of a long skill's instructions, and the loop used to carry on without them.
+(#224)
+
 ## 2026-12-15 — Palette color explorer
 
 ### designer 0.1.12 → 0.1.13
