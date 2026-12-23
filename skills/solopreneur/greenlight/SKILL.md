@@ -143,8 +143,8 @@ surfaces.
   token left in the remainder becomes part of the reviewer spec, so
   `gate=codex-bot` would be looked up as a reviewer *named* `gate=codex-bot` and
   miss on every lookup thereafter. Unknown or since-marked ids degrade with a
-  warning inside `resolve`; they never fail the run. A `select=` that matches
-  nobody here runs one stand-in alone, the reviewer that would otherwise gate.
+  warning inside `resolve`; they never fail the run, and never turn into more
+  reviewers than were named.
 - No keyword: mode comes from auto-detection (see Step 1 table).
 
 Arguments other than `post-commit` are ignored in **Uncommitted mode** and
@@ -1025,7 +1025,7 @@ line — skipping the attempt does not skip the report.
 - All fail → notify user "Phase 1: all internal reviewers unavailable", skip Phase 1 + 2, proceed to Phase 3
 
 **Each subagent prompt must include:**
-- The diff **command**, with both ends resolved once before dispatch — `git diff <BASE_SHA> <HEAD_SHA>`, the `baseSha` and `headSha` of [Pre-flight Step 2](#step-2-pr-mode-pre-flight-modepr-only) — and the absolute path of the worktree to run it in. Resolved SHAs give every reviewer the same patch, whenever it runs. Tell the reviewer to review this command's output instead of detecting the scope itself (`/specialist-review` would pick `gh pr diff`). Pass the command, not its output: a reviewer reads the diff with its own tools either way, while a pasted diff is re-emitted in full, as output tokens, once per reviewer.
+- The diff **command**, with both ends resolved once before dispatch — `git diff <BASE_SHA> <HEAD_SHA>`, the `baseSha` and `headSha` that `pr-range.mjs` printed last — and the absolute path of the worktree to run it in. Resolved SHAs give every reviewer the same patch, whenever it runs. Tell the reviewer to review this command's output instead of detecting the scope itself (`/specialist-review` would pick `gh pr diff`). Pass the command, not its output: a reviewer reads the diff with its own tools either way, while a pasted diff is re-emitted in full, as output tokens, once per reviewer.
 - Explicit instruction: "report-only mode, do not modify any files"
 - Required format: each suggestion includes **file path, line number, issue description, specific fix suggestion (with proposed code)**
 
@@ -1628,9 +1628,10 @@ Keep an in-run `EXHAUSTED_GATES` list (recipe ids) and advance like this:
    outside it is silently rejected and the ladder re-picks the reviewer just
    exhausted — the same infinite retry, reached through the selection path. A
    selection with no remaining candidate **is** exhaustion; never widen or drop
-   `select=` to find one, which would run reviewers the caller excluded. Only a
-   `select=` that matched nobody has no inside: keep passing it unchanged, with
-   rule 2's next candidate as `--gate`, and that one runs alone in turn.
+   `select=` to find one, which would run reviewers the caller excluded. When it
+   matched nobody, `resolve` ran one stand-in from outside it: keep passing it
+   unchanged, with rule 2's next candidate as `--gate`, and that one runs alone in
+   turn.
 4. No candidate left → the ladder is exhausted (attended: the selection prompt;
    unattended: halt with `reason_class: transient-dependency`).
 5. Otherwise re-run `resolve` with `--gate <next candidate>` — naming it
@@ -1821,9 +1822,11 @@ CUR_FORMAL_REVIEW=$(gh api "repos/{owner}/{repo}/pulls/{pr}/reviews" --paginate 
 `node "<this skill's directory>/scripts/pr-range.mjs" <PR_NUMBER>`. On a non-zero exit,
 halt with the `reason_class` it prints. A `baseSha` other than the `<BASE_SHA>` used so
 far means the PR shows a different diff: it was retargeted, its target was reset, or the
-branch took in newer commits of it. Start over with the new one as a new run would, from
-the size in [PR mode parsing](#pr-mode-parsing-modepr-only) on, with the current size as
-its `size=`; the rounds already run still count.
+branch took in newer commits of it. Start over as a new run would, from the size in
+[PR mode parsing](#pr-mode-parsing-modepr-only) on: `<BASE_SHA>` and `<HEAD_SHA>` are the
+ones just printed, `size=` is the current size, and the rounds already run and
+`EXHAUSTED_GATES` still count. Trigger a `coderabbit` entry with `@coderabbitai full
+review` that round: its usual trigger looks at new commits only.
 
 **Then trigger every entry in `RESOLVED.trigger`, in parallel**, branching on the
 entry's own `kind`:
