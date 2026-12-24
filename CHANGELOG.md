@@ -8,6 +8,46 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2026-12-24 — Greenlight compares with the right branch, and skill updates
+
+**On Codex?** Run these two commands once. Codex then downloads only the two
+folders it needs on each update, 7 MB on disk instead of 186 MB. Your installed
+plugins stay installed. (#227)
+
+```bash
+codex plugin marketplace remove solopreneur
+codex plugin marketplace add hanamizuki/solopreneur --ref main --sparse plugins/codex --sparse .agents
+```
+
+### solopreneur 0.6.11 → 0.6.12
+
+`/greenlight` now compares a pull request with the branch it targets, as that branch is on GitHub. It used your local `main`, so a pull request into another branch, or a `main` that was behind, counted other changes as its own: one that touched a single file was sized as 7,575 files. If it cannot work out the comparison, it stops and says why.
+
+`select=` no longer triggers more reviewers than you name. When none of them can run on the repository, one stand-in reviews alone instead of everyone.
+(#226)
+
+### designer 0.1.13 → 0.1.14
+
+`taste-skill` moves from 2.5.1 to 2.6. It now also covers portfolios and web dashboards, suggests layouts that fit your brief, checks pages at five widths from 320 to 1440 pixels, and includes a writing guide. Pages built with the 2.5 kit keep their workflow. Its stock photographs are downloaded when a page uses them, so that step needs a network connection, and the bundled example pages show empty frames in their place.
+
+`impeccable` moves from 4.10 to 4.13. Its main instructions are 39% shorter, a critique run again on the same page says what changed, and `/impeccable polish` measures alignment. The `/impeccable foundations` command is gone.
+(#214, #225)
+
+### ios-dev 0.4.14 → 0.4.15
+
+Re-syncs the `asc-*` App Store Connect skills to the current `asc` CLI. They now cover push notification and Sign in with Apple keys, releases that ship on several platforms, and submitting subscriptions together with an app version. One `asc iap setup` run creates an in-app purchase with its first localization, price, availability and review screenshot. Crash triage uses the build linked to the App Store release instead of the newest upload, and the examples keep signing files and keys outside your repository.
+(#229)
+
+### android-dev 0.4.14 → 0.4.15
+
+`navigation-3` gains eleven recipes, including deep links, dialogs, dynamic feature modules, a ViewModel shared between screens, and results that survive process death. The Play Billing guide covers 9.2.1, and the AGP 9 upgrade guide explains the Kotlin plugin rules that changed in AGP 9.6.
+(#229)
+
+### neo4j-dev 0.0.11 → 0.0.12
+
+Corrects commands that did not work as written: `neo4j-admin` backup, restore, dump, load and import, and the settings that `neo4j-mcp` 2.0 renamed. Lists the Neo4j version each Cypher 25 feature needs, with new features up to 2026.11. Also describes `relate`, Neo4j's embedded graph engine, which you install separately.
+(#229)
+
 ## 2026-12-24 — Greenlight keeps its review steps after a compaction
 
 ### solopreneur 0.6.10 → 0.6.11
