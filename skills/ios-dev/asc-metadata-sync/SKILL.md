@@ -15,12 +15,23 @@ Use this skill to keep App Store metadata in sync with App Store Connect. Prefer
 asc metadata pull --app "APP_ID" --version "1.2.3" --platform IOS --dir "./metadata"
 ```
 
+`--platform` selects one platform's App Store version. An app that ships the same release on more than one platform (for example iOS and tvOS) has one version per platform, each with its own version localizations. List the versions first, then run pull, validate and apply once per platform, each in its own directory:
+
+```bash
+asc versions list --app "APP_ID" --latest --output table
+asc metadata pull --app "APP_ID" --version "1.2.3" --platform TV_OS --dir "./metadata-tvos"
+```
+
+A write to one platform leaves the other platforms' versions unchanged. After applying, pull each platform again to confirm.
+
 If the app has multiple app-info records, resolve the app-info ID first and pass it explicitly:
 
 ```bash
 asc apps info list --app "APP_ID" --output table
 asc metadata pull --app "APP_ID" --app-info "APP_INFO_ID" --version "1.2.3" --platform IOS --dir "./metadata"
 ```
+
+Pulling again into the same `--dir` refreshes files that still match App Store Connect. If any file has unpushed local edits, the pull lists them and exits 2 before writing anything; push them first, or pass `--force` only when the remote copy should win.
 
 ### 2. Edit local files
 
@@ -60,6 +71,8 @@ Apply after the plan looks correct:
 ```bash
 asc metadata push --app "APP_ID" --version "1.2.3" --platform IOS --dir "./metadata"
 ```
+
+Push and apply send only the fields that changed in each localization, so editing one field on a live version does not resend locked ones. When App Store Connect refuses `whatsNew` on an app's first version, the other fields are still pushed, a warning is printed, and the result records `"skippedFields": ["whatsNew"]`. On later versions a refused `whatsNew` still fails.
 
 Use `asc metadata apply` when the user wants the apply-named command shape for the same canonical files:
 
