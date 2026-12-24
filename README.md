@@ -17,7 +17,7 @@ claude plugin install solopreneur@solopreneur
 Codex:
 
 ```bash
-codex plugin marketplace add hanamizuki/solopreneur --ref main
+codex plugin marketplace add hanamizuki/solopreneur --ref main --sparse plugins/codex --sparse .agents
 codex plugin add solopreneur@solopreneur
 ```
 
@@ -403,9 +403,13 @@ claude plugin update marketer@solopreneur
 ### Codex
 
 ```bash
-codex plugin marketplace add hanamizuki/solopreneur --ref main
+codex plugin marketplace add hanamizuki/solopreneur --ref main --sparse plugins/codex --sparse .agents
 codex plugin add solopreneur@solopreneur
 ```
+
+The two `--sparse` folders are all Codex needs. Without them, Codex downloads
+the whole repository again on every update, and it stops an update whose
+download takes more than 30 seconds.
 
 The four specialist plugins also publish a Codex package — a knowledge subset,
 no agents. Add the ones matching your stack so `/specialist-review` has
@@ -425,6 +429,14 @@ To refresh the marketplace and installed plugin later, then start a new session:
 
 ```bash
 codex plugin marketplace upgrade solopreneur
+```
+
+Added the marketplace without `--sparse`? Switch once. Your installed plugins
+stay installed:
+
+```bash
+codex plugin marketplace remove solopreneur
+codex plugin marketplace add hanamizuki/solopreneur --ref main --sparse plugins/codex --sparse .agents
 ```
 
 ### Quick-start by role
