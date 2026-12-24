@@ -6,7 +6,7 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 - **Source repo**: https://github.com/Leonxlnx/taste-skill
 - **Source path**: `skills/taste-skill`
 - **Pinned commit**: bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb
-- **Synced at**: 2026-12-23T18:49:09Z
+- **Synced at**: 2026-12-24T05:47:17Z
 - **License**: see `../../vendor/LICENSES/taste-skill-LICENSE` (source repo: `src/designer/vendor/LICENSES/taste-skill-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
