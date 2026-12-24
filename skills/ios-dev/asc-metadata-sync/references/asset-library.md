@@ -29,9 +29,11 @@ asc asset-library videos upload --library-id "LIBRARY_ID" --file "./preview.mp4"
 Use current specifications for the selected category; images cannot contain an
 alpha channel, and videos require `ffprobe`. Video uploads use
 `ASC_UPLOAD_TIMEOUT` (default `30m`) because Apple commonly takes 10 to 15 minutes
-to process a video. Image uploads use the same variable with a default of
-11 minutes plus 30 seconds per MiB, capped at one hour. Save the asset ID,
-including from partial failure receipts.
+to process a video. The video upload waits for that processing by default;
+add `--no-wait` to return once the video is uploaded and committed, then check
+it later with `asc asset-library videos view --id VIDEO_ID`. Image uploads use
+the same variable with a default of 11 minutes plus 30 seconds per MiB, capped
+at one hour. Save the asset ID, including from partial failure receipts.
 Inspect `images view --id` or `videos view --id` before retrying a timeout:
 processing may still continue. A processed upload is not App Review approval.
 
@@ -41,19 +43,20 @@ Use the localization resource ID, not the parent version, page, or event ID.
 Inspect placements first; create does not remove an existing assignment.
 
 ```bash
-asc localizations placements list --localization-id "LOC_ID" --include image,video --paginate --output json
-asc localizations placements create --localization-id "LOC_ID" --image-id "IMAGE_ID" --placement-type PRODUCT_PAGE_HEADER_ASSET
-asc localizations placements create --localization-id "LOC_ID" --video-id "VIDEO_ID" --placement-type APP_PREVIEW --placement-group IPHONE_DUO_PROFILE
+asc asset-library placements list --version-localization-id "LOC_ID" --include image,video --paginate --output json
+asc asset-library placements create --version-localization-id "LOC_ID" --image-id "IMAGE_ID" --placement-type PRODUCT_PAGE_HEADER_ASSET
+asc asset-library placements create --version-localization-id "LOC_ID" --video-id "VIDEO_ID" --placement-type APP_PREVIEW --placement-group IPHONE_DUO_PROFILE
 ```
 
 Supply exactly one image or video ID. Screenshots need images; previews need
 videos and an explicit device placement group. Header/search creative assets use
-`DEFAULT_PROFILE`. CPP and PPO placements live under `product-pages custom-pages
-localizations placements` and `product-pages experiments treatments localizations
-placements`; inspect their own help rather than substituting parent IDs.
+`DEFAULT_PROFILE`. CPP and PPO placements also use `asc asset-library placements`,
+with `--custom-page-localization-id` or `--treatment-localization-id`; inspect
+its help rather than substituting parent IDs.
 
-Event placements use `app-events localizations placements` and accept only
-`EVENT_CARD_ASSET` or `EVENT_DETAILS_PAGE_ASSET`. Event reordering is unsupported.
+Event placements use `asc asset-library placements` with
+`--event-localization-id` and accept only `EVENT_CARD_ASSET` or
+`EVENT_DETAILS_PAGE_ASSET`. Event reordering is unsupported.
 Use `swap --confirm` for an authorized replacement; a failed swap does not justify
 deleting the previous placement. Read back the intended localization afterward.
 

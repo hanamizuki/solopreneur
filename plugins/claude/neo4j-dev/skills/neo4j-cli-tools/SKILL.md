@@ -8,8 +8,9 @@ description: Use when working with Neo4j command-line tools — neo4j-cli (moder
   Does NOT cover Cypher query authoring — use neo4j-cypher-skill.
   Does NOT cover driver upgrades — use neo4j-migration-skill.
   Does NOT cover full MCP editor configuration — use neo4j-mcp-skill.
+  Does NOT cover the relate embedded engine (relatedb.ai) — use the relate skill; choice guide in neo4j-getting-started-skill.
 allowed-tools: WebFetch, Bash
-version: 1.0.15
+version: 1.0.18
 ---
 
 # Neo4j CLI Tools skill
@@ -20,6 +21,7 @@ version: 1.0.15
 - Admin tasks: backup, restore, import, memory sizing → `neo4j-admin`
 - Ad-hoc queries, scripting, CI/CD (Java required) → `cypher-shell`
 - MCP server install → `neo4j-mcp`
+- Offline fixtures / local embedded graph, Neo4j↔local copy → `relate pull` / `relate push` (see [relate](#6-relate-embedded-engine-third-party))
 
 ## When NOT to Use
 
@@ -84,7 +86,7 @@ neo4j-cli query --credential dev 'RETURN 1 AS n'
 neo4j-cli docker create --name tmp --ephemeral --env-out-file /tmp/n.env --wait --rw
 neo4j-cli query --env /tmp/n.env 'RETURN 1 AS n'
 
-# Install skills from catalog (neo4j-contrib/neo4j-skills)
+# Install skills from catalog (neo4j/agent-skills)
 neo4j-cli skill install                          # self-skill into all detected agents
 neo4j-cli skill install neo4j-cypher-skill       # one catalog skill, all agents
 neo4j-cli skill install --all                    # self-skill + every catalog skill
@@ -98,7 +100,7 @@ neo4j-cli skill check                            # detect drift after upgrades
 
 **Async operations:** `instance create/resize/destroy` and `docker create` accept `--wait` to block until terminal state.
 
-**Credentials precedence:** flag > OS env (`NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `NEO4J_DATABASE`) > `.env` walk-up > stored credential.
+**Credentials precedence:** flag > OS env (`NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `NEO4J_DATABASE`) > `.env` walk-up > stored credential. OS env vars are **ignored by default** — read only when `accept-env-vars` is enabled (`neo4j-cli config set accept-env-vars true --rw` or `NEO4J_CLI_ACCEPT_ENV_VARS=1`); otherwise a stored credential is used silently. Prefer `--uri/--username/--password`, `--env <file>` or `--credential <name>`.
 
 **Supported agents:** Claude Code, Cursor, Windsurf, Copilot, Gemini CLI, Antigravity CLI, Cline, Codex, OpenCode, Junie, and more. Antigravity: skills land in `~/.gemini/antigravity/skills`.
 
@@ -129,10 +131,35 @@ Reference: [aura-cli-reference.md](references/aura-cli-reference.md)
 MCP server for AI agent integration. For full install + editor config → use `neo4j-mcp-skill` (covers Claude Code, Desktop, Cursor, Windsurf, VS Code, Kiro, stdio vs HTTP transport, troubleshooting).
 
 ```bash
-pip install neo4j-mcp-server && neo4j-mcp --version
+pip install neo4j-mcp-server && neo4j-mcp-server -v   # PyPI: command is neo4j-mcp-server
+brew install neo4j-mcp && neo4j-mcp -v                 # Homebrew: command is neo4j-mcp
 ```
 
+Server 2.0.0 (2026-10-28) accepts only `NEO4J_MCP_*` env vars and unprefixed flags (`--uri`, `--database`); STDIO requires `NEO4J_MCP_DATABASE`. See [CHANGELOG](https://github.com/neo4j/mcp/blob/main/CHANGELOG.md).
+
 Reference: [neo4j-mcp-reference.md](references/neo4j-mcp-reference.md)
+
+### 6. Relate by Neo4j (embedded engine)
+
+Embedded in-memory Cypher graph database, single binary. A Neo4j product; but not a replacement for a Neo4j server. Single process, one writer, graph must fit in RAM, no RBAC/clustering.
+
+| Situation | Use |
+|---|---|
+| Production, concurrent writers, larger-than-RAM, HA, RBAC, GDS, Aura | Neo4j (this skill's other tools) |
+| Offline test fixtures, sandbox analytics, single-agent local memory, edge/WASM | relate |
+
+Full matrix: `neo4j-getting-started-skill` → `references/choose-engine.md`.
+
+```bash
+curl -sSfL https://relatedb.ai/install.sh | bash   # CLI
+npx skills add https://relatedb.ai --skill relate  # relate skill; --skill required (else installs all six)
+# Neo4j/Aura slice → local file (needs neo4j.env: NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD)
+relate pull --from neo4j.env --query 'MATCH (p:Person)-[r]-() RETURN p, r LIMIT 500' --database ./slice.rl
+# local file → Neo4j/Aura: dry-run first, confirm with user before the real push
+relate push --to neo4j.env --database ./slice.rl --dry-run
+```
+
+`pull` skips VECTOR/FULLTEXT indexes; destination must be empty. relate CLI, Cypher-on-relate, vector, geospatial → delegate to the relate skill. Docs for agents: https://relatedb.ai/llms.txt · https://relatedb.ai/skill.md
 
 ## Backup and Recovery
 
@@ -143,41 +170,35 @@ Online backup requires **Enterprise Edition**. Community Edition users must use 
 ### Backup (Enterprise — database stays online)
 
 ```bash
+# Database name is positional (last); there is no --database option
 # Full online backup — database stays online during backup
-neo4j-admin database backup \
-  --to-path=/backups/ \
-  --database=neo4j \
-  --compress
+neo4j-admin database backup --to-path=/backups/ --type=FULL neo4j
 
-# Differential backup — only changes since last full backup (faster)
-neo4j-admin database backup \
-  --to-path=/backups/ \
-  --database=neo4j \
-  --type=DIFF \
-  --compress
+# Differential backup — only changes since last backup in the chain (faster)
+neo4j-admin database backup --to-path=/backups/ --type=DIFF neo4j
 
-# Backup to cloud storage (S3, GCS, or HTTPS)
-neo4j-admin database backup \
-  --to-path=s3://my-bucket/neo4j-backups/ \
-  --database=neo4j
+# Backup to cloud storage (S3, GCS, or Azure)
+neo4j-admin database backup --to-path=s3://my-bucket/neo4j-backups/ neo4j
 ```
+
+`--type` = `FULL` / `DIFF` / `AUTO` (default `AUTO`: full if no chain exists). `--compress` defaults to `true`. Each run writes a `<db>-<timestamp>.backup` artifact file into `--to-path`.
 
 ### Restore (Enterprise)
 
 **AGENT GATE — destructive operation**: Before running restore, show the user the exact command and target database name, and wait for explicit confirmation. A restore overwrites the existing database.
 
 ```bash
-# Restore from a full or differential backup
-# Requires DB to be stopped, or use --force-offline for a running instance
+# Database name is positional; allowed only when --from-path is a single artifact
+# Replace existing DB: stop it first (STOP DATABASE neo4j on system)
 neo4j-admin database restore \
-  --from-path=/backups/neo4j-2026-01-15T10-00-00/ \
-  --database=neo4j \
-  --overwrite-destination=true
+  --from-path=/backups/neo4j-2026-01-15T10-00-00.backup \
+  --overwrite-destination=true \
+  neo4j
 
-# Restore to a new database name (non-destructive path)
+# Restore to a new database name (non-destructive path), then CREATE DATABASE neo4jrestored on system
 neo4j-admin database restore \
-  --from-path=/backups/neo4j-2026-01-15T10-00-00/ \
-  --database=neo4j-restored
+  --from-path=/backups/neo4j-2026-01-15T10-00-00.backup \
+  neo4jrestored
 ```
 
 ### Dump / Load (all editions — database must be offline)
@@ -185,14 +206,14 @@ neo4j-admin database restore \
 Use for migrations, dev/test data transfers, and Community Edition backups.
 
 ```bash
-# Dump — stop the database first, or pass --force-offline
+# Dump — database must be stopped (dump of a running DB fails); writes /exports/neo4j.dump
 neo4j-admin database dump --to-path=/exports/ neo4j
 
-# Load — overwrites if target DB exists
+# Load — --from-path is a DIRECTORY; looks for <database>.dump; database name positional
 neo4j-admin database load \
-  --from-path=/exports/neo4j.dump \
-  --database=neo4j \
-  --overwrite-destination=true
+  --from-path=/exports/ \
+  --overwrite-destination=true \
+  neo4j
 ```
 
 **AGENT GATE — destructive operation**: Before running load with `--overwrite-destination=true`, confirm target database name and path with the user.
@@ -201,32 +222,30 @@ neo4j-admin database load \
 
 | Flag | Notes |
 |---|---|
-| `--compress` | Zstd compression on backup archives |
-| `--type=DIFF` | Differential: only changes since last full backup |
-| `--to-path` | Local path or `s3://`, `gs://`, `https://` |
-| `--overwrite-destination=true` | Required if target database already exists |
-| `--force-offline` | Allow backup/restore of a running database in some scenarios |
+| `--compress` | Compress backup artifact (default `true`) |
+| `--type=FULL\|DIFF\|AUTO` | Backup type; default `AUTO` |
+| `--to-path` | Directory: local path or `s3://`, `gs://`, `azb://` |
+| `--overwrite-destination=true` | Required if target database already exists; target must be stopped |
+| `--restore-until` | Restore chain up to a transaction ID or UTC timestamp |
 
 ### Point-in-time restore strategy
 
 - **Full backup**: weekly (e.g. every Sunday)
 - **Differential backup**: daily (captures only changes since last full)
-- **Naming convention**: include timestamp in path — e.g. `/backups/neo4j-2026-01-19T02-00-00/`
-- **Restore sequence**: apply full backup first, then each differential in chronological order
+- **Naming**: neo4j-admin names artifacts `<db>-<timestamp>.backup`; keep one chain per `--to-path` directory
+- **Restore sequence**: ONE restore. Pointing `--from-path` at a differential artifact replays the whole chain (full + differentials up to it). Never run separate overwrite restores per artifact — each replaces the DB.
 
 ```bash
-# Example: restore Sunday full + Monday + Tuesday differentials
+# Restore Sunday full + Monday + Tuesday differentials: point at Tuesday's artifact
 neo4j-admin database restore \
-  --from-path=/backups/neo4j-2026-01-19T02-00-00/ \
-  --database=neo4j --overwrite-destination=true
+  --from-path=/backups/neo4j-2026-01-21T02-00-00.backup \
+  --overwrite-destination=true neo4j
 
+# Point-in-time: stop replay at a UTC timestamp (or transaction ID: --restore-until=123)
 neo4j-admin database restore \
-  --from-path=/backups/neo4j-2026-01-20T02-00-00/ \
-  --database=neo4j --overwrite-destination=true
-
-neo4j-admin database restore \
-  --from-path=/backups/neo4j-2026-01-21T02-00-00/ \
-  --database=neo4j --overwrite-destination=true
+  --from-path=/backups/neo4j-2026-01-21T02-00-00.backup \
+  --restore-until="2026-01-21 01:30:00" \
+  --overwrite-destination=true neo4j
 ```
 
 ---
@@ -252,7 +271,7 @@ Precedence: flags > env vars > config files. neo4j-cli uses its own credential s
 
 ## Checklist
 
-- [ ] Correct tool selected: neo4j-cli (preferred) / neo4j-admin / cypher-shell / neo4j-mcp
+- [ ] Correct tool selected: neo4j-cli (preferred) / neo4j-admin / cypher-shell / neo4j-mcp / relate (embedded only)
 - [ ] If using neo4j-cli: `neo4j-cli skill install` run after install or upgrade (keeps skill in sync)
 - [ ] Credentials via env or `credential dbms`; not hardcoded
 - [ ] Using `--format toon` for agent-facing neo4j-cli output

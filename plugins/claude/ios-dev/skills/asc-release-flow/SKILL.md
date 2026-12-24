@@ -24,8 +24,8 @@ Switch skills within the current task, preserving resolved targets, authorizatio
 
 - Resolve `APP_ID`, the version string, `VERSION_ID` when needed, and `BUILD_ID` when a build already exists.
 - Configure auth with `asc auth login` or `ASC_*` environment variables.
-- Confirm the intended platform. Use `IOS` unless the app targets another platform.
-- Keep canonical metadata in `./metadata` when the workflow applies metadata.
+- Confirm the intended platform. Use `IOS` unless the app targets another platform. When the release ships on more than one platform, each platform has its own App Store version: run metadata, validation and staging once per platform (`asc versions list --app "APP_ID" --latest` lists them).
+- Keep canonical metadata in `./metadata` when the workflow applies metadata, with one directory per platform for a multi-platform release.
 - Require a dry run before a mutating high-level command, then require `--confirm` for submission.
 
 ## Choose the release lane
@@ -35,7 +35,8 @@ Switch skills within the current task, preserving resolved targets, authorizatio
 | Prepare metadata and attach an existing build without submitting | `asc release stage` |
 | Submit an already prepared version | `asc review submit` |
 | Upload an IPA or build locally, then optionally submit | `asc publish appstore` |
-| Submit the app version with IAP, subscription, or Game Center version items | lower-level `asc review` submission commands |
+| Submit the app version with subscriptions | `asc review submit --subscription-id` and `--subscription-group-id` |
+| Submit the app version with IAP or Game Center version items | lower-level `asc review` submission commands |
 
 Do not mix lanes after one has already created a review submission. Inspect the existing submission first and continue through the matching lower-level commands.
 
@@ -104,6 +105,12 @@ Use `asc review submit` after metadata, review details, availability, build proc
 asc review submit --app "APP_ID" --version "1.2.3" --build-id "BUILD_ID" --dry-run --output table
 asc review submit --app "APP_ID" --version "1.2.3" --build-id "BUILD_ID" --confirm
 ```
+
+Pass repeatable `--subscription-id` or `--subscription-group-id` flags to stage
+and submit subscriptions with the app version. Preview the complete operation
+with `--dry-run`; include `--confirm` to submit. If an existing draft review
+already contains subscription items, `asc review submit` sends those items too;
+inspect the draft and remove unwanted items before submitting.
 
 Use `--version-id "VERSION_ID"` instead of `--version` when the exact version ID is known. Select the build with `--build-id`, or with `--build-number "45"` to skip the build-ID lookup; it matches only builds of that app, version string, and platform. Right after an upload, prefer `--build-number` over `--latest`, which can still pick the previous upload. Add `--wait` to wait for processing before attaching.
 

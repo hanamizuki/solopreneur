@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/TheBushidoCollective/han
 - **Source path**: `plugins/specialized/android/skills/jetpack-compose`
-- **Pinned commit**: 162b86b81857c0acca9fdccfcf499120e9c6d85c
-- **Synced at**: 2026-11-19T11:52:50Z
+- **Pinned commit**: a4df6472611513893a602e5cfe48a75a0a43f75f
+- **Synced at**: 2026-12-24T05:47:11Z
 - **License**: see `../../vendor/LICENSES/han-LICENSE` (source repo: `src/android-dev/vendor/LICENSES/han-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
