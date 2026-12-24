@@ -34,7 +34,8 @@ The caller invokes the `Workflow` tool with the script below plus an `args` obje
   per-finding string the caller assigns (e.g. `"f1"`, `"f2"`); `source` names the
   reviewer that raised it (e.g. `"codex-cli"`, `"simplify"`).
 - `diff_cmd` — the exact shell command a skeptic runs to see the change under
-  review. PR mode: `git diff main...HEAD`. Post-commit mode: the resolved range
+  review. PR mode: the `git diff <BASE_SHA> <HEAD_SHA>` Phase 1's reviewers were
+  given, SHAs filled in. Post-commit mode: the resolved range
   command from SKILL.md's Range resolution table (e.g. `git show <TIP>` for a
   single commit, or `git log -p <BASE>..<TIP>` for a range).
 

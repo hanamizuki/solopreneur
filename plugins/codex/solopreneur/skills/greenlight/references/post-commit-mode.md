@@ -162,7 +162,7 @@ Same as PR mode Phase 1, **including the `EFFECTIVE_SIZE` gate**
 ([Sizing](../SKILL.md#sizing-sml-risk-profile)): at **S** skip Phase 1 (and Phase 2) entirely
 and go straight to Phase 3; at **M** run only `/specialist-review` +
 `ponytail:ponytail-review`; at **L** run all 5. Dispatch the selected subagents in
-parallel, report-only — but the diff range is `RANGE_SPEC` instead of `main...HEAD`.
+parallel, report-only — but the diff range is `RANGE_SPEC`, not a PR's.
 Each subagent prompt must include the diff command from the
 [Range resolution](#range-resolution-recap) table **with the SHAs already
 substituted** — a resolved command, never the placeholder expression and never

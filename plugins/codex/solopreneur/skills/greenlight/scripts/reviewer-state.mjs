@@ -371,7 +371,13 @@ const csv = (value) => (value ? value.split(',').map((s) => s.trim()).filter(Boo
  *
  * A stale --select or --gate degrades with a warning instead of failing: those
  * values may come from a days-old autopilot descriptor, and a stale token must
- * not turn an unattended run into an empty one.
+ * not turn an unattended run into an empty one. A selection never degrades into
+ * MORE reviewers than it named, though: when nobody in it can run here, one
+ * stand-in runs alone — whoever would gate without the selection, so `--gate`
+ * first, then the fallback_order the user authorized. No such reviewer → the seed
+ * below may still try a github-bot: one the selection names or, where nothing at
+ * all is known about the repo, the one that is tried without a selection. Failing
+ * that, nobody runs, and the null gate takes the prompt-or-halt path.
  *
  * `triggerable: false` entries go to their own `marked` key rather than into
  * `available`. They must stay out of `available` because it feeds `collect` — a
@@ -459,32 +465,15 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
   const available = [...botCandidates, ...cliCandidates]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
-  let wanted = select ? csv(select) : null;
-  let selected = wanted
+  // Canonical ids, as `record` stores them, so an alias (`cursor`) names its
+  // reviewer here too. An id the registry does not know stays as typed.
+  const wanted = select ? csv(select).map((id) => recipeFor(id)?.id ?? id) : null;
+  const matched = wanted
     ? available.filter((r) => wanted.includes(r.recipe) || wanted.includes(r.id))
     : available;
-  if (wanted && selected.length === 0) {
-    // Only a real degradation when there was something to match against. On a
-    // repo with no history at all the seed below honours the request instead, so
-    // warning here would contradict what actually happens.
-    if (available.length > 0) {
-      warnings.push(`--select matched no available reviewer (${wanted.join(', ')}); ignoring it`);
-    }
-    wanted = null;
-    selected = available;
-  } else if (wanted) {
-    // Partial miss: some ids matched, some did not. Warning only on a total miss
-    // is the wrong threshold — the common shape is one live reviewer plus one
-    // that has since been marked or was never here, and running the reduced set
-    // in silence is indistinguishable from running the whole selection.
-    const missing = wanted.filter((id) => !selected.some((r) => r.recipe === id || r.id === id));
-    if (missing.length > 0) {
-      warnings.push(
-        `--select ${missing.map((m) => `"${m}"`).join(', ')} matched no available reviewer here; `
-        + 'continuing with the rest of the selection',
-      );
-    }
-  }
+  const needsStandIn = wanted !== null && matched.length === 0;
+  // Who the gate is picked from. Looking for a stand-in means looking at everyone.
+  const pool = needsStandIn ? available : matched;
 
   let gateEntry = null;
   if (gate) {
@@ -499,7 +488,7 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
         + `(${hostFamily}); the gate must be independent of the host, so it was not selected`,
       );
     }
-    const found = selected.find((r) => r.recipe === gate || r.id === gate);
+    const found = pool.find((r) => r.recipe === gate || r.id === gate);
     if (found?.canGate) gateEntry = found;
     // The "stale gate" warning is deferred until after the seed below: on an
     // empty repo the seed honours this exact request, and announcing a fallback
@@ -507,7 +496,7 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
   }
   if (!gateEntry) {
     for (const id of fallbackOrder) {
-      gateEntry = selected.find((r) => r.recipe === id && r.canGate) ?? null;
+      gateEntry = pool.find((r) => r.recipe === id && r.canGate) ?? null;
       if (gateEntry) break;
     }
     // Only pick an arbitrary candidate when the caller expressed no ordering, or
@@ -519,9 +508,9 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
     // the codex-bot -> codex-cli succession is expressed by putting codex-cli
     // IN fallback_order, rather than as a rule in here.)
     if (!gateEntry) {
-      if (fallbackOrder.length === 0 || wanted) {
-        gateEntry = selected.find((r) => r.canGate) ?? null;
-      } else if (selected.some((r) => r.canGate)) {
+      if (fallbackOrder.length === 0 || (wanted && !needsStandIn)) {
+        gateEntry = pool.find((r) => r.canGate) ?? null;
+      } else if (pool.some((r) => r.canGate)) {
         warnings.push(
           `no reviewer from fallback_order (${fallbackOrder.join(', ')}) is available here; `
           + 'not gating on an unlisted reviewer',
@@ -529,6 +518,8 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
       }
     }
   }
+
+  let selected = needsStandIn ? [gateEntry].filter(Boolean) : matched;
 
   // First use, or detection down with an empty cache: nothing is known about this
   // repo at all. Detection is an enhancement, never a gate — the pre-detection
@@ -541,8 +532,6 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
   // user names a recipe and its trigger goes out this round. Seeding the
   // configured default instead would trigger a different reviewer than the one
   // just asked for, and the same applies to a fresh-repo autopilot descriptor.
-  // `select` is read raw rather than through `wanted`, which the degradation
-  // above may already have cleared.
   //
   // Seed EVERY requested github-bot, not just one: `select=a,b` means "run both",
   // and collapsing it to a single seed would silently halve review coverage on
@@ -643,19 +632,18 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
         `no reviewer has acted on this repo yet; seeding ${seedIds.map((i) => `"${i}"`).join(', ')} `
         + `and gating on "${gateEntry.recipe}" — if it is not installed here, the round simply times out`,
       );
-      // An explicit selection that could not be honoured has to say so, the same
-      // way an unmet --gate does. A local CLI cannot be seeded — its availability
-      // comes from its own gate, never from being asked for — and an unknown id
-      // names nothing at all; either way the caller must not be left believing a
-      // reviewer it listed is running.
-      const dropped = csv(select).filter((id) => !seedIds.includes(recipeFor(id)?.id));
-      if (dropped.length > 0) {
-        warnings.push(
-          `--select ${dropped.map((d) => `"${d}"`).join(', ')} cannot be seeded on a repo with `
-          + 'no history (only github-bot recipes can be); not part of this round',
-        );
-      }
     }
+  }
+
+  // An explicit selection that could not be honoured in full has to say so, the
+  // same way an unmet --gate does, and has to say who runs instead: a reduced round
+  // in silence is indistinguishable from the whole selection. Judged on the final
+  // `selected`, which the stand-in and the seed can each still have changed.
+  const quoted = (ids) => ids.map((id) => `"${id}"`).join(', ');
+  const absent = (wanted ?? []).filter((id) => !selected.some((r) => r.recipe === id || r.id === id));
+  if (absent.length > 0) {
+    warnings.push(`--select ${quoted(absent)} cannot run here; this round runs ${
+      quoted(selected.map((r) => r.recipe ?? r.id)) || 'nobody'}`);
   }
 
   // Deferred from the --gate block above: warn only if the request genuinely did
@@ -731,9 +719,9 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
   //   independent recipe — so it is KEPT, and keeps `every` false on purpose.
   //
   // Collapsing the two is how one of them always ends up misrouted.
-  // Read what the caller ACTUALLY asked for, not `wanted` — the total-miss
-  // branch above sets `wanted` to null so the round can still run something, and
-  // that erases the very fact this classification needs. `--select claude-cli`
+  // Read what the caller ACTUALLY asked for, not who runs — a stand-in runs in
+  // place of a selection that matched nobody, and judging by it would lose the
+  // very fact this classification needs. `--select claude-cli`
   // (or `--gate claude-cli`) on a host where the CLI is momentarily
   // unauthenticated still authorizes an independent reviewer: restoring it
   // recovers the run, so that is `unavailable` (retryable), never an authority
@@ -761,7 +749,7 @@ function resolve({ bots, repoKey, fallbackOrder, cliAvailable, select, gate, hos
   } else if (ladderIds.length > 0) {
     authorized = ladderIds;
   } else {
-    authorized = [...selected.map((r) => r.recipe), ...marked.map((m) => m.recipe), 'codex-bot'];
+    authorized = [...pool.map((r) => r.recipe), ...marked.map((m) => m.recipe), 'codex-bot'];
   }
   const gateBlock = gateEntry !== null ? null
     : (authorized.length > 0 && authorized.every((id) => recipeFor(id) && !independent(id))
@@ -822,7 +810,8 @@ async function main() {
       fallbackOrder: csv(flags['fallback-order']),
       cliAvailable: csv(flags['cli-available']),
       select: flags.select,
-      gate: flags.gate,
+      // Canonical, as `resolve` reads `select`. An id nobody knows stays as typed.
+      gate: recipeFor(flags.gate)?.id ?? flags.gate,
       hostFamily: hostFamilyOf(flags['host-family']),
     }));
   }

@@ -7,6 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,6 +86,42 @@ test('no loop depends on the shell splitting an unquoted expansion', () => {
     .filter(([, line]) => /^\s*for\s+\w+\s+in\s+\$[\w{]/.test(line)));
   assert.deepEqual(offenders, [],
     'use `while IFS= read -r x; do … done <<< "$list"` instead of `for x in $list`');
+});
+
+test('no instruction compares a PR with a hard-coded main', () => {
+  // A PR is compared with the branch it targets, as GitHub has it now — which is
+  // what scripts/pr-range.mjs works out. Local `main` is neither: measured
+  // 2026-12-24, it was far enough behind to size a one-file PR on 7,575 files, and
+  // most PRs in that repository do not target `main` at all.
+  const offenders = instructionFiles.flatMap(([name, text]) => text.split('\n')
+    .map((line, i) => [`${name}:${i + 1}`, line])
+    .filter(([, line]) => /\bmain\.{2,3}HEAD\b|--base main\b|merge-base (?:HEAD )?main\b/.test(line))
+    .map(([at]) => at));
+  assert.deepEqual(offenders, [], 'use the baseSha that scripts/pr-range.mjs prints');
+});
+
+test('the grok probe runs for every name a caller can give it', () => {
+  // `resolve` turns an alias into its recipe, but admits a local CLI only when the
+  // probe before it ran. A name the probe misses gets another reviewer instead.
+  const line = md.match(/^case .*\$SELECTED_RECIPES.*\)$/m)?.[0];
+  const probed = (name) => spawnSync('bash', ['-c', `${line} echo probed;; esac`],
+    { env: { PATH: process.env.PATH, SELECTED_RECIPES: name }, encoding: 'utf8' }).stdout.trim() === 'probed';
+  for (const name of ['grok-cli', 'Grok', ...RECIPES['grok-cli'].aliases.filter((a) => !a.includes(' '))]) {
+    assert.ok(probed(name), name);
+  }
+  assert.ok(!probed('codex-cli'));
+});
+
+test('an accepted gate is remembered by its recipe id, however it was typed', () => {
+  // The next run looks fallback_order up by id: an entry saved as typed would be
+  // skipped without a word.
+  const block = md.match(/^```bash\n(CURRENT=\$\(read_solopreneur_config greenlight\)[\s\S]*?)^```/m)?.[1];
+  const { stdout } = spawnSync('bash', ['-c', `
+    read_solopreneur_config() { echo '{"fallback_order":["codex-bot","coderabbit"]}'; }
+    write_solopreneur_repo_config() { printf '%s' "$2"; }
+    GATE_RECIPE=CodeRabbit; RESOLVED='{"gate":{"recipe":"coderabbit"}}'
+    ${block}`], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(stdout).fallback_order, ['coderabbit', 'codex-bot']);
 });
 
 test('every references/ file an instruction file points at exists, and none is orphaned', () => {

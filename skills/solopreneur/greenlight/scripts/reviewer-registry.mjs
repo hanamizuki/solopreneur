@@ -123,12 +123,10 @@ export const RECIPES = {
   // by hand: argv+env is bounded by ARG_MAX, which is why agy carries
   // AGY_MAX_DIFF_BYTES and degrades on a large diff. A pipe has no such ceiling.
   //
-  // `main`, not `origin/main`: every other base ref in this loop is the LOCAL
-  // base branch (`codex review --base main`, agy's `git diff main...HEAD`, the
-  // size cascade's `main...HEAD`), and `origin/main` is absent on a repo whose
-  // remote is named differently or unfetched — where the reviewer would error
-  // out, emit neither `[P*]` nor the clean sentence, and be read as an invocation
-  // failure that cannot close the round.
+  // No base in here, and none to add: the caller takes the diff from the commit
+  // `pr-range.mjs` resolved, the same one sizing and every other reviewer use. A
+  // branch name would be wrong or missing on some repos, and the reviewer cannot
+  // tell — it would review whatever diff that gives.
   'claude-cli': {
     aliases: ['claude cli'],
     kind: 'local-cli',

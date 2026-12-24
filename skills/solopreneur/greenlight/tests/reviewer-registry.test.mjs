@@ -87,9 +87,9 @@ test('the claude-cli gate never bypasses tool permissions', () => {
   // available, so an operator whose settings pre-authorize Bash would hand
   // injected diff text a live shell. `--tools ""` is what removes them.
   assert.ok(trigger.includes('--tools ""'), 'claude-cli must disable tools outright');
-  // Never a remote ref either: `origin/main` is absent on a repo whose remote is
-  // named differently or unfetched, and the rest of the loop uses local `main`.
-  assert.ok(!trigger.includes('origin/'), 'claude-cli must review against the LOCAL base branch');
+  // Nor does it name a base: the diff piped in was taken from the commit
+  // pr-range.mjs resolved, and a second opinion on that here could only disagree.
+  assert.ok(!/\bmain\b|origin\//.test(trigger), 'the claude-cli recipe must not name a base');
 });
 
 test('grok-cli is the xai-family opt-in local reviewer', () => {

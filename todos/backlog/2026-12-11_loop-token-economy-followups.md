@@ -31,9 +31,11 @@
 4. In the main session, tool calls sent in one message ran one after another,
    so a foreground local-CLI review held the gate poll back by its full
    duration. Start the CLI review as a background command, or the poll first.
-5. PR mode assumes the base is `main` throughout (Phase 1's diff range, the
-   CLI reviewers' `--base main`, sizing). A stacked PR is reviewed against the
-   wrong base.
+5. Greenlight compares a PR with the branch it targets, but two places next to
+   it still assume `main`: `/specialist-review` run on its own on a branch with no
+   PR (`git diff main...HEAD`), and Codex Autopilot V1, whose preflight refuses
+   any other base because Greenlight used to size against `main`. That reason is
+   gone; lifting the refusal needs its own check of the rest of that flow.
 6. `/specialist-review` still pastes the diff into each reviewer's prompt;
    greenlight's Phase 1 now hands over the diff command instead.
 7. Autopilot's review agent prefixes every command with `cd <worktree>`; a

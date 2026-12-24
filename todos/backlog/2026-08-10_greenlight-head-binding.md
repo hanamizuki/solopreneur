@@ -73,8 +73,12 @@ verified live against `hanamizuki/solopreneur`.
   last time", not "the PR through `H` is clean". Either require gate recipes to
   use their full-review trigger, or record review scope per recipe.
 
-## Open
+## The base side
 
-Should the base OID be frozen alongside the head? A base branch that advances,
-or a PR whose base is re-pointed, changes the effective diff without changing
-`H`. Cheap to add; unclear whether it earns its keep at V1.
+Done separately: `scripts/pr-range.mjs` resolves where the PR's diff starts from
+its real target branch, every round and again before acting on its result, so a
+base that is re-pointed starts the run over. It also halts on a `HEAD` that is not
+the PR's head on GitHub, which covers the local CLI rule above. What is left here
+is binding a verdict to the commit it is about, and to the range: a bot reads the
+diff on the PR page, which can start from an older merge base than the one resolved
+here (1 of 494 open PRs, measured 2026-12-24).
