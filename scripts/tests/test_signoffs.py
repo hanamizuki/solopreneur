@@ -341,6 +341,24 @@ class PageChecks(Base):
                                   ('<section data-item="1" data-choices="%s"></section>' % choices).encode(), False, EN)
         signoff.check_content('<section data-item="1" data-choices="Approve - with changes|Approve—fast"></section>'.encode(), False, EN)
 
+    def test_editable_text_whose_edits_would_be_lost_is_refused(self):
+        def item(body):
+            return ('<section data-item="1">%s</section>' % body).encode()
+        cell = '<table><tr><td><textarea data-copy-cell="%s">x</textarea></td></tr></table>'
+        source = "<textarea data-copy-source>x</textarea>"
+        cases = [("not read inside a table", item("<table><tr><td>%s</td></tr></table>" % source)),
+                 ("only read on a <textarea>", (cell % "a").encode()),
+                 ("only read on a <textarea>", item("x") + (cell % "a").encode()),  # after the item, not in it
+                 ("only read on a <textarea>", item('<table><tr><td data-copy-cell="a">x</td></tr></table>')),
+                 ("has no label", item(cell % " ")),
+                 ("repeat within an item: a (item 1)", item(cell % "a" + cell % "\ufeffa ")),
+                 ("both data-copy-source and data-copy-cell: 1", item(source + cell % "a"))]
+        for needle, page in cases:
+            with self.subTest(page):
+                self.expect_error(needle, signoff.check_content, page, False, EN)
+        signoff.check_content(item(cell % "a" + cell % "b") + item(cell % "a").replace(b'"1"', b'"2"'), False, EN)
+        signoff.check_content(item(cell.replace("data-copy-cell=\"%s\"", "") + source), False, EN)  # a source after a table
+
     def test_unparsable_markup_is_reported_not_raised(self):
         # Python 3.9-3.12 stop at an unknown "<![" keyword; 3.13 and later read it as a comment.
         for check in (lambda: signoff.collect(self.page("decl", "<![foo]><p>x</p>")),
@@ -386,7 +404,6 @@ const assert = require("node:assert/strict");
 const meta = { id: "review-abc", revision: 2 };
 const S = { notChosen: "no choice", pending: "Pending: ", listSep: ", ", overall: "Overall: " };
 const items = ["1", "2", "3"].map(id => ({ getAttribute: () => id }));
-const copyEditors = new Map();
 const state = { items: {
   1: { c: "Revise", n: "  First line\r\n\r\nPending: still part of the note\u2028  More detail\n" },
   2: { n: "Note only\nSecond line" },
@@ -407,6 +424,29 @@ assert.equal(compose(), [
 ].join("\n"));
 """
         subprocess.run(["node", "-"], input=compose + assertions, encoding="utf-8", check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to compose a browser reply")
+    def test_the_reply_carries_a_whole_text_or_only_the_changed_cells(self):
+        page = Path(signoff.PAGE_TEMPLATE).read_text(encoding="utf-8")
+        cells = page[page.index("  function cellLabel("):page.index("  function buildCells(")]
+        compose = page[page.index("  function compose()"):page.index("  function manualCopy(")]
+        assertions = r"""
+const assert = require("node:assert/strict");
+const cell = (label, defaultValue, value) => ({ defaultValue, value, getAttribute: () => label });
+assert.equal(cellEdits([cell("Save", "Save", "Save")]), undefined);
+const meta = { id: "copy-abc", revision: 1 };
+const S = { copyEdits: "Revisions: ", pending: "Pending: ", listSep: ", " };
+const items = ["1", "2", "3"].map(id => ({ getAttribute: () => id }));
+const state = { items: {
+  1: { c: "Approve", copy: "Whole\ntext" },
+  2: { c: "Approve", copy: cellEdits([cell(" Save ", "Save", "Save\nall"), cell("Quit", "Quit", "Quit"),
+                                      cell("Hint", "Tap", ""), cell("__proto__", "a", "b")]) },
+  3: { c: "Approve" },
+}, overall: "" };
+const line = compose().split("\n").find(l => l.startsWith("Revisions: "));
+assert.equal(line, 'Revisions: {"1":"Whole\\ntext","2":{"Save":"Save\\nall","Hint":"","__proto__":"b"}}');
+"""
+        subprocess.run(["node", "-"], input=cells + compose + assertions, encoding="utf-8", check=True)
 
     def test_the_wrapper_fills_every_token_in_both_languages(self):
         for lang in signoff.LANGS:

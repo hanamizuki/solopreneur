@@ -48,7 +48,9 @@
     "diffLabel": "Changes",
     "copyEdits": "Revisions: ",
     "zoomImage": "Toggle image zoom",
-    "imageLoadError": "This image could not be loaded."
+    "imageLoadError": "This image could not be loaded.",
+    "cellHint": "Tap the text in the table to edit it.",
+    "originalLabel": "Original: "
   },
   "zh-Hant": {
     "choices": [
@@ -99,6 +101,8 @@
     "diffLabel": "修改差異",
     "copyEdits": "修訂文案：",
     "zoomImage": "切換圖片縮放",
-    "imageLoadError": "無法載入這張圖片。"
+    "imageLoadError": "無法載入這張圖片。",
+    "cellHint": "點表格裡的文字就能直接改。",
+    "originalLabel": "原本："
   }
 }

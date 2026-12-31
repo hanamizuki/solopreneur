@@ -440,12 +440,15 @@ class _Tags(html.parser.HTMLParser):
     <script> and <style> hold no tags. Also the CSS a page carries: <style>
     elements and style attributes, never its prose, where "URL(s)" is just a word.
     And whether it is a whole document: a doctype, or an html, head or body tag.
-    A <base href> is kept apart from the links: it moves where they all resolve."""
+    A <base href> is kept apart from the links: it moves where they all resolve.
+    Each editable copy field is kept with the item and the table it sits in."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.refs, self.items, self.css, self.choices, self.bases = [], [], [], [], []
+        self.copy_fields = []  # (attribute, its value, tag, index of the enclosing item or None, inside a table)
         self._in_style = False
+        self._sections, self._tables = [], 0
         self.document = False
 
     def handle_decl(self, decl):  # <!doctype …>, the only declaration that arrives here
@@ -456,11 +459,18 @@ class _Tags(html.parser.HTMLParser):
             self._in_style = True
         elif tag in ("html", "head", "body"):
             self.document = True
+        elif tag == "table":
+            self._tables += 1
+        elif tag == "section":  # its item, or the one around it; attributes are read below, so this is the next index
+            outer = self._sections[-1] if self._sections else None
+            self._sections.append(len(self.items) if any(n == "data-item" for n, _ in attrs) else outer)
         for name, value in attrs:
             if tag == "base" and name == "href":
                 self.bases.append(value or "")
             elif name == "data-item":
                 self.items.append((tag, value or ""))  # a bare data-item is an empty id
+            elif name in ("data-copy-source", "data-copy-cell"):
+                self.copy_fields.append((name, value or "", tag, self._sections[-1] if self._sections else None, self._tables > 0))
             elif value and name == "data-choices":
                 self.choices.append(value)
             elif value and name in REF_ATTRS:
@@ -473,6 +483,10 @@ class _Tags(html.parser.HTMLParser):
     def handle_endtag(self, tag):
         if tag == "style":
             self._in_style = False
+        elif tag == "table":
+            self._tables = max(0, self._tables - 1)
+        elif tag == "section" and self._sections:
+            self._sections.pop()
 
     def handle_data(self, data):
         if self._in_style:
@@ -603,6 +617,33 @@ def collect(src, raw=False):
     return files, warnings
 
 
+def _trim(value):
+    """As the page's String.prototype.trim() does: Python's strip() keeps U+FEFF."""
+    return re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", value)
+
+
+def check_copy_fields(fields, ids):
+    """Every field here would otherwise look editable while its edits never reach the reply."""
+    if any(name == "data-copy-source" and in_table for name, _, _, _, in_table in fields):
+        raise PublishError("data-copy-source is not read inside a table",
+                           'use <textarea data-copy-cell="label"> for text in a table')
+    cells = [(item, _trim(label), tag) for name, label, tag, item, _ in fields if name == "data-copy-cell"]
+    if any(tag != "textarea" or item is None for item, _, tag in cells):
+        raise PublishError("data-copy-cell is only read on a <textarea> inside a <section data-item>",
+                           'write <td><textarea data-copy-cell="label">text</textarea></td> inside an item')
+    if any(not label for _, label, _ in cells):
+        raise PublishError("a data-copy-cell has no label", "name each cell, for example after its row: the reply lists edits by label")
+    keys = [(item, label) for item, label, _ in cells]
+    dups = sorted({"%s (item %s)" % (label, ids[item]) for item, label in keys if keys.count((item, label)) > 1})
+    if dups:
+        raise PublishError("data-copy-cell labels repeat within an item: %s" % ", ".join(dups),
+                           "the reply lists edits by label, so each must be unique in its item")
+    both = {item for item, _ in keys} & {item for name, _, _, item, _ in fields if name == "data-copy-source"}
+    if both:
+        raise PublishError("an item has both data-copy-source and data-copy-cell: %s" % ", ".join(ids[i] for i in sorted(both)),
+                           "put the full text and the table in separate items")
+
+
 def check_content(index, raw, strings):
     """A content page is a fragment; the publisher supplies the document around it.
     `strings` is the page language's dictionary, which holds the reply's own markers."""
@@ -623,8 +664,7 @@ def check_content(index, raw, strings):
         # The page builds controls for section[data-item] only: any other element would drop out of the reply.
         raise PublishError("data-item is only read on <section> elements, not on <%s>" % ">, <".join(others),
                            'wrap each item in <section data-item="id">')
-    # Trimmed as the page's String.prototype.trim() does: Python's strip() keeps U+FEFF.
-    ids = [re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", value) for _, value in items]
+    ids = [_trim(value) for _, value in items]
     if any(not i for i in ids):
         raise PublishError("a <section data-item> has an empty id", "give every item a short unique id, such as 1, 2, A3")
     spaced = [i for i in ids if len(i.split()) > 1]  # a reply line starts with the id: it must end at the first space
@@ -642,6 +682,7 @@ def check_content(index, raw, strings):
     dups = sorted({i for i in ids if ids.count(i) > 1})
     if dups:
         raise PublishError("item ids repeat: %s" % ", ".join(dups), "replies name items by id, so each id must be unique")
+    check_copy_fields(tags.copy_fields, ids)
     # A reply line is "<id> <choice> — <note>": a label holding " — " reads as a choice
     # and a note. Folded as page.html folds it (JavaScript's \s also counts U+FEFF), then
     # padded: the label sits between the space after the id and the " — " before a note.
