@@ -617,9 +617,9 @@ def collect(src, raw=False):
     return files, warnings
 
 
-def _trim(value):
-    """As the page's String.prototype.trim() does: Python's strip() keeps U+FEFF."""
-    return re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", value)
+def _one_line(label):
+    """Folded as page.html's oneLine() folds it: JavaScript's \\s also counts U+FEFF."""
+    return re.sub(r"[\s\ufeff]+", " ", label).strip()
 
 
 def check_copy_fields(fields, ids):
@@ -635,7 +635,7 @@ def check_copy_fields(fields, ids):
     sources = [item for name, _, _, item, _ in fields if name == "data-copy-source"]
     if len(set(sources)) < len(sources):
         raise PublishError("an item has more than one data-copy-source", "put each full text in an item of its own")
-    cells = [(item, _trim(label)) for name, label, _, item, _ in fields if name == "data-copy-cell"]
+    cells = [(item, _one_line(label)) for name, label, _, item, _ in fields if name == "data-copy-cell"]
     if any(not label for _, label in cells):
         raise PublishError("a data-copy-cell has no label", "name each cell, for example after its row: the reply lists edits by label")
     dups = sorted({"%s (item %s)" % (label, ids[item]) for item, label in cells if cells.count((item, label)) > 1})
@@ -668,7 +668,8 @@ def check_content(index, raw, strings):
         # The page builds controls for section[data-item] only: any other element would drop out of the reply.
         raise PublishError("data-item is only read on <section> elements, not on <%s>" % ">, <".join(others),
                            'wrap each item in <section data-item="id">')
-    ids = [_trim(value) for _, value in items]
+    # Trimmed as the page's String.prototype.trim() does: Python's strip() keeps U+FEFF.
+    ids = [re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", value) for _, value in items]
     if any(not i for i in ids):
         raise PublishError("a <section data-item> has an empty id", "give every item a short unique id, such as 1, 2, A3")
     spaced = [i for i in ids if len(i.split()) > 1]  # a reply line starts with the id: it must end at the first space
@@ -688,9 +689,9 @@ def check_content(index, raw, strings):
         raise PublishError("item ids repeat: %s" % ", ".join(dups), "replies name items by id, so each id must be unique")
     check_copy_fields(tags.copy_fields, ids)
     # A reply line is "<id> <choice> — <note>": a label holding " — " reads as a choice
-    # and a note. Folded as page.html folds it (JavaScript's \s also counts U+FEFF), then
-    # padded: the label sits between the space after the id and the " — " before a note.
-    labels = [re.sub(r"[\s\ufeff]+", " ", c).strip() for v in tags.choices for c in v.split("|")]
+    # and a note. Folded, then padded: the label sits between the space after the id and
+    # the " — " before a note.
+    labels = [_one_line(c) for v in tags.choices for c in v.split("|")]
     dashed = [c for c in labels if " — " in " %s " % c]
     if dashed:
         raise PublishError("choice labels cannot contain \" — \", which starts the note in a reply line: %s"

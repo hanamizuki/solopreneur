@@ -355,6 +355,7 @@ class PageChecks(Base):
                  ("more than one data-copy-source", item(source + source)),
                  ("has no label", item(cell % " ")),
                  ("repeat within an item: a (item 1)", item(cell % "a" + cell % "\ufeffa ")),
+                 ("repeat within an item: a b (item 1)", item(cell % "a\r\n b" + cell % "a&#10;b")),  # folded alike
                  ("both data-copy-source and data-copy-cell: 1", item(source + cell % "a"))]
         for needle, page in cases:
             with self.subTest(page):
@@ -431,7 +432,8 @@ assert.equal(compose(), [
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to compose a browser reply")
     def test_the_reply_carries_a_whole_text_or_only_the_changed_cells(self):
         page = Path(signoff.PAGE_TEMPLATE).read_text(encoding="utf-8")
-        cells = page[page.index("  function cellLabel("):page.index("  function buildCells(")]
+        cells = (page[page.index("  function oneLine("):page.index("  function renderHead(")]
+                 + page[page.index("  function cellLabel("):page.index("  function buildCells(")])
         compose = page[page.index("  function compose()"):page.index("  function manualCopy(")]
         assertions = r"""
 const assert = require("node:assert/strict");
@@ -443,11 +445,11 @@ const items = ["1", "2", "3"].map(id => ({ getAttribute: () => id }));
 const state = { items: {
   1: { c: "Approve", copy: "Whole\ntext" },
   2: { c: "Approve", copy: cellEdits([cell(" Save ", "Save", "Save\nall"), cell("Quit", "Quit", "Quit"),
-                                      cell("Hint", "Tap", ""), cell("__proto__", "a", "b")]) },
+                                      cell("Hint", "Tap", ""), cell("Two\n  lines", "a", "b"), cell("__proto__", "a", "b")]) },
   3: { c: "Approve" },
 }, overall: "" };
 const line = compose().split("\n").find(l => l.startsWith("Revisions: "));
-assert.equal(line, 'Revisions: {"1":"Whole\\ntext","2":{"Save":"Save\\nall","Hint":"","__proto__":"b"}}');
+assert.equal(line, 'Revisions: {"1":"Whole\\ntext","2":{"Save":"Save\\nall","Hint":"","Two lines":"b","__proto__":"b"}}');
 """
         subprocess.run(["node", "-"], input=cells + compose + assertions, encoding="utf-8", check=True)
 
