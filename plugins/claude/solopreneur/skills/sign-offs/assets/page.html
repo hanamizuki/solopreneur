@@ -62,9 +62,9 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
 .so-cell-hint{font-size:14px;color:var(--muted)}
 .so-cells{table-layout:fixed}
 .so-cells tr>:first-child{width:31%}
-.so-cell textarea{display:block;width:100%;font:inherit;font-size:16px;line-height:1.5;padding:2px;border:0;border-radius:4px;background:transparent;color:inherit;resize:none;overflow:hidden}
-.so-cell textarea:focus{outline:2px solid var(--accent)}
-.so-cell.changed{background:rgba(74,140,255,.12)}
+.so-cells textarea{display:block;width:100%;font:inherit;font-size:16px;line-height:1.5;padding:2px;border:0;border-radius:4px;background:transparent;color:inherit;resize:none;overflow:hidden}
+.so-cells textarea:focus{outline:2px solid var(--accent)}
+.so-cells :is(th,td):has(textarea.changed){background:rgba(74,140,255,.12)}
 .so-original{margin-top:6px;font-size:13px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
 /* Phones: a label and one more column share a line; any further column wraps to a full line of its own. */
 @media (max-width:560px){
@@ -293,11 +293,17 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     var k = s.getAttribute('data-item').trim();
     if (seen[k] && dups.indexOf(k) < 0) dups.push(k);
     seen[k] = true;
-    var editor = s.querySelector(':scope > textarea[data-copy-source]');
-    var cells = Array.prototype.slice.call(s.querySelectorAll('textarea[data-copy-cell]'));
+    // An item nested in this one keeps its own fields.
+    function own(selector) {
+      return Array.prototype.filter.call(s.querySelectorAll(selector), function (field) {
+        return field.closest('section[data-item]') === s;
+      });
+    }
+    var editor = own('textarea[data-copy-source]')[0], cells = own('textarea[data-copy-cell]');
     cells.concat(editor || []).forEach(function (field) {
       field.defaultValue = field.defaultValue.replace(/\r\n?/g, '\n');
       field.readOnly = true;
+      field.autocomplete = 'off';  // or going back refills an older revision's edits that the reply would not list
     });
     if (editor) copyEditors.set(k, editor);
     copyCells.set(k, cells);
@@ -420,14 +426,12 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     var tip = document.createElement('p');
     tip.className = 'so-cell-hint';
     tip.textContent = S.cellHint;
-    (cells[0].closest('table') || cells[0]).before(tip);
+    cells[0].closest('table').before(tip);
     cells.forEach(function (cell) {
-      var label = cellLabel(cell), holder = cell.parentElement, table = cell.closest('table');
-      var original = document.createElement('div');
+      var label = cellLabel(cell), original = document.createElement('div');
       original.className = 'so-original';
       original.textContent = S.originalLabel + cell.defaultValue;
-      if (table) table.classList.add('so-cells');
-      holder.classList.add('so-cell');
+      cell.closest('table').classList.add('so-cells');
       cell.after(original);
       cell.rows = 1;
       cell.setAttribute('aria-label', label);
@@ -436,7 +440,7 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
       function fit() { cell.style.height = 'auto'; cell.style.height = cell.scrollHeight + 'px'; }
       function mark() {
         original.hidden = cell.value === cell.defaultValue;
-        holder.classList.toggle('changed', !original.hidden);
+        cell.classList.toggle('changed', !original.hidden);
         fit();
       }
       cell.addEventListener('input', function () { mark(); entry(k).copy = cellEdits(cells); save(); });

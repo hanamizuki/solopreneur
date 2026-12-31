@@ -153,7 +153,7 @@ one.
 
 ### Full text
 
-Put one direct-child `<textarea data-copy-source>` in the item and fill it with
+Put one `<textarea data-copy-source>` in the item and fill it with
 the exact wording under review. Put separate texts or languages in separate
 items if they need independent review.
 

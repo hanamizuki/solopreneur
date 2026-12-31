@@ -627,18 +627,22 @@ def check_copy_fields(fields, ids):
     if any(name == "data-copy-source" and in_table for name, _, _, _, in_table in fields):
         raise PublishError("data-copy-source is not read inside a table",
                            'use <textarea data-copy-cell="label"> for text in a table')
-    cells = [(item, _trim(label), tag) for name, label, tag, item, _ in fields if name == "data-copy-cell"]
-    if any(tag != "textarea" or item is None for item, _, tag in cells):
-        raise PublishError("data-copy-cell is only read on a <textarea> inside a <section data-item>",
-                           'write <td><textarea data-copy-cell="label">text</textarea></td> inside an item')
-    if any(not label for _, label, _ in cells):
+    if any(name == "data-copy-cell" and not in_table for name, _, _, _, in_table in fields):
+        raise PublishError("data-copy-cell is only read inside a table", "use <textarea data-copy-source> for a text of its own")
+    if any(tag != "textarea" or item is None for _, _, tag, item, _ in fields):
+        raise PublishError("data-copy-source and data-copy-cell are only read on a <textarea> inside a <section data-item>",
+                           "move the attribute to a <textarea> inside an item")
+    sources = [item for name, _, _, item, _ in fields if name == "data-copy-source"]
+    if len(set(sources)) < len(sources):
+        raise PublishError("an item has more than one data-copy-source", "put each full text in an item of its own")
+    cells = [(item, _trim(label)) for name, label, _, item, _ in fields if name == "data-copy-cell"]
+    if any(not label for _, label in cells):
         raise PublishError("a data-copy-cell has no label", "name each cell, for example after its row: the reply lists edits by label")
-    keys = [(item, label) for item, label, _ in cells]
-    dups = sorted({"%s (item %s)" % (label, ids[item]) for item, label in keys if keys.count((item, label)) > 1})
+    dups = sorted({"%s (item %s)" % (label, ids[item]) for item, label in cells if cells.count((item, label)) > 1})
     if dups:
         raise PublishError("data-copy-cell labels repeat within an item: %s" % ", ".join(dups),
                            "the reply lists edits by label, so each must be unique in its item")
-    both = {item for item, _ in keys} & {item for name, _, _, item, _ in fields if name == "data-copy-source"}
+    both = {item for item, _ in cells} & set(sources)
     if both:
         raise PublishError("an item has both data-copy-source and data-copy-cell: %s" % ", ".join(ids[i] for i in sorted(both)),
                            "put the full text and the table in separate items")

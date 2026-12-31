@@ -350,6 +350,9 @@ class PageChecks(Base):
                  ("only read on a <textarea>", (cell % "a").encode()),
                  ("only read on a <textarea>", item("x") + (cell % "a").encode()),  # after the item, not in it
                  ("only read on a <textarea>", item('<table><tr><td data-copy-cell="a">x</td></tr></table>')),
+                 ("only read on a <textarea>", item("x") + source.encode()),
+                 ("only read inside a table", item('<textarea data-copy-cell="a">x</textarea>')),
+                 ("more than one data-copy-source", item(source + source)),
                  ("has no label", item(cell % " ")),
                  ("repeat within an item: a (item 1)", item(cell % "a" + cell % "\ufeffa ")),
                  ("both data-copy-source and data-copy-cell: 1", item(source + cell % "a"))]
