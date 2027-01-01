@@ -8,6 +8,13 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2027-01-01 — Sign-off pages catch misplaced table texts
+
+### solopreneur 0.6.13 → 0.6.14
+
+Publishing a `/sign-offs` page now stops when an editable text, or a whole review item, sits between the cells of a table, and it names the text to move. Before, that text could turn out read-only on the page, or one edit could replace another in the copied reply. Tables written the usual way work as before.
+(#237)
+
 ## 2027-01-01 — Design, iOS and Android skill updates
 
 ### designer 0.1.14 → 0.1.15
