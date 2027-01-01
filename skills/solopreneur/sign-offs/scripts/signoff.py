@@ -448,12 +448,14 @@ class _Tags(html.parser.HTMLParser):
     A <base href> is kept apart from the links: it moves where they all resolve.
     Each editable copy field is kept with its item and its place in a table: None
     outside one, True in a cell, False where a browser moves it out of its table or item."""
+    CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")  # older Pythons read a textarea's text as tags
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.refs, self.items, self.css, self.choices, self.bases = [], [], [], [], []
         self.copy_fields = []  # (attribute, its value, tag, index of the enclosing item or None, place in a table)
-        self._in_style = self._in_textarea = False
+        self._in_style = False
+        self._templates = 0  # open ones: their content is no part of the page around them
         self._sections = []  # per open section: its item, and whether that item stays where it was written
         self._tables = []  # per open table: [how many sections were open around it or its last cell, its open cell's tag]
         self.document = False
@@ -468,14 +470,14 @@ class _Tags(html.parser.HTMLParser):
         self.document = True
 
     def handle_starttag(self, tag, attrs):  # self-closing tags arrive here too
-        if self._in_textarea:  # its text, which older Pythons read as tags
-            return
         if tag == "style":
             self._in_style = True
-        elif tag == "textarea":
-            self._in_textarea = True
         elif tag in ("html", "head", "body"):
             self.document = True
+        elif tag == "template":
+            self._templates += 1
+        elif self._templates:
+            pass
         elif tag == "table":
             if self._tables and not self._tables[-1][1]:  # opened between the cells of another, it ends that one
                 self._tables.pop()
@@ -493,7 +495,7 @@ class _Tags(html.parser.HTMLParser):
                 self.bases.append(value or "")
             elif name == "data-item":
                 self.items.append((tag, value or ""))  # a bare data-item is an empty id
-            elif name in ("data-copy-source", "data-copy-cell"):
+            elif name in ("data-copy-source", "data-copy-cell") and not self._templates:
                 item, stays = self._sections[-1] if self._sections else (None, True)
                 place = self._tables[-1][1] is not None and stays if self._tables else None
                 self.copy_fields.append((name, value or "", tag, item, place))
@@ -507,12 +509,12 @@ class _Tags(html.parser.HTMLParser):
                 self.css.append(value)
 
     def handle_endtag(self, tag):
-        if tag == "textarea":
-            self._in_textarea = False
-        elif self._in_textarea:
-            return
-        elif tag == "style":
+        if tag == "style":
             self._in_style = False
+        elif tag == "template":
+            self._templates = max(0, self._templates - 1)
+        elif self._templates:
+            pass
         elif tag in TABLE_ROWS or self._tables and tag == self._tables[-1][1]:
             self._end_cell()
         elif tag == "table" and self._tables:
