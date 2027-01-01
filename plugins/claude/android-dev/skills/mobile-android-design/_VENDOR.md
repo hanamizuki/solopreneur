@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/wshobson/agents
 - **Source path**: `plugins/ui-design/skills/mobile-android-design`
-- **Pinned commit**: dcc9d9131f7005a1b21e215919c591c916f7900f
-- **Synced at**: 2026-12-24T05:47:12Z
+- **Pinned commit**: 6bd882757248cbe78282d8625b61fec169bf3045
+- **Synced at**: 2027-01-01T11:45:31Z
 - **License**: see `../../vendor/LICENSES/wshobson-agents-LICENSE` (source repo: `src/android-dev/vendor/LICENSES/wshobson-agents-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied

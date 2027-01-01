@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/neo4j-contrib/neo4j-skills
 - **Source path**: `neo4j-migration-skill`
-- **Pinned commit**: a2e03cdfd21361e2e424555603d29ac894aaeb8f
-- **Synced at**: 2026-12-24T05:47:25Z
+- **Pinned commit**: 021e77a7809563d5df79ebb04fa801be52942026
+- **Synced at**: 2027-01-01T11:45:22Z
 - **License**: see `../../vendor/LICENSES/neo4j-skills-LICENSE` (source repo: `src/neo4j-dev/vendor/LICENSES/neo4j-skills-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
