@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/alirezarezvani/claude-skills
 - **Source path**: `engineering-team/skills/senior-prompt-engineer`
-- **Pinned commit**: 40b19f35dbeb989f87fae219f700cbc7af635a61
-- **Synced at**: 2026-12-24T05:47:08Z
+- **Pinned commit**: 7c0ac67af0f9f4043685519f9913c84b31fc658e
+- **Synced at**: 2027-01-01T11:45:20Z
 - **License**: see `../../vendor/LICENSES/claude-skills-LICENSE` (source repo: `src/ai-engineer/vendor/LICENSES/claude-skills-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
