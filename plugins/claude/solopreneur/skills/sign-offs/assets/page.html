@@ -59,6 +59,21 @@ th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-alig
 .so-copy-diff del{background:rgba(215,45,60,.22);text-decoration:line-through}
 .so-copy-diff ins{background:rgba(35,150,86,.25);text-decoration:underline}
 @media (max-width:560px){.so-copy{grid-template-columns:1fr}.so-copy textarea,.so-copy-diff{min-height:0}}
+.so-cell-hint{font-size:14px;color:var(--muted)}
+.so-cells{table-layout:fixed}
+.so-cells tr>:first-child{width:31%}
+.so-cells :is(th,td){overflow-wrap:anywhere}
+.so-cells textarea{display:block;width:100%;font:inherit;font-size:16px;line-height:1.5;padding:2px;border:0;border-radius:4px;background:transparent;color:inherit;resize:none;overflow:hidden}
+.so-cells textarea:focus{outline:2px solid var(--accent)}
+.so-cells :is(th,td):has(textarea.changed){background:rgba(74,140,255,.12)}
+.so-original{margin-top:6px;font-size:13px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+/* Phones: a label and one more column share a line; any further column wraps to a full line of its own. */
+@media (max-width:560px){
+.so-cells,.so-cells :is(thead,tbody){display:block}
+.so-cells tr{display:flex;flex-wrap:wrap;border:1px solid var(--line);margin-top:-1px}
+.so-cells :is(th,td){flex:1 1 60%;min-width:0;border:0}
+.so-cells tr>:first-child{flex:0 0 31%}
+}
 #so-out{margin-top:8px;font:14px/1.5 ui-monospace,Menlo,monospace;min-height:6em;max-height:35vh}
 .so-foot{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
 .so-foot .row{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:12px}
@@ -273,18 +288,28 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     if (event.key === 'Escape') cancelPendingGallery();
   });
 
-  var copyEditors = new Map();
+  var copyEditors = new Map(), copyCells = new Map();
+  // Locked until an item takes the field: one that broken markup put outside its item or
+  // table, where the publisher cannot tell, must not accept edits the reply would lose.
+  document.querySelectorAll('textarea[data-copy-source],textarea[data-copy-cell]').forEach(function (field) {
+    field.defaultValue = field.defaultValue.replace(/\r\n?/g, '\n');
+    field.readOnly = true;
+    field.autocomplete = 'off';  // or going back refills an older revision's edits that the reply would not list
+  });
   var seen = Object.create(null), dups = [];
   items.forEach(function (s) {
     var k = s.getAttribute('data-item').trim();
     if (seen[k] && dups.indexOf(k) < 0) dups.push(k);
     seen[k] = true;
-    var editor = s.querySelector(':scope > textarea[data-copy-source]');
-    if (editor) {
-      editor.defaultValue = editor.defaultValue.replace(/\r\n?/g, '\n');
-      editor.readOnly = true;
-      copyEditors.set(k, editor);
+    // An item nested in this one keeps its own fields.
+    function own(selector) {
+      return Array.prototype.filter.call(s.querySelectorAll(selector), function (field) {
+        return field.closest('section[data-item]') === s;
+      });
     }
+    var editor = own('textarea[data-copy-source]')[0];
+    if (editor) copyEditors.set(k, editor);
+    copyCells.set(k, own('table textarea[data-copy-cell]'));
   });
 
   function fmt(text, vars) {
@@ -389,6 +414,46 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     if (suffix) panel.append(before.slice(-suffix).join(''));
   }
 
+  function cellLabel(cell) { return oneLine(cell.getAttribute('data-copy-cell')); }
+
+  // Only the cells that differ from what was published, or undefined when none does.
+  function cellEdits(cells) {
+    var edits = Object.create(null);
+    cells.forEach(function (cell) { if (cell.value !== cell.defaultValue) edits[cellLabel(cell)] = cell.value; });
+    return Object.keys(edits).length ? edits : undefined;
+  }
+
+  function buildCells(k, cells) {
+    if (!cells.length) return;
+    var saved = (state.items[k] || {}).copy || {};
+    var tip = document.createElement('p');
+    tip.className = 'so-cell-hint';
+    tip.textContent = S.cellHint;
+    cells[0].closest('table').before(tip);
+    cells.forEach(function (cell) {
+      var label = cellLabel(cell), original = document.createElement('div');
+      original.className = 'so-original';
+      original.textContent = S.originalLabel + cell.defaultValue;
+      cell.closest('table').classList.add('so-cells');
+      cell.after(original);
+      cell.rows = 1;
+      cell.setAttribute('aria-label', label);
+      cell.readOnly = false;
+      if (Object.prototype.hasOwnProperty.call(saved, label)) cell.value = saved[label];
+      function fit() { cell.style.height = 'auto'; cell.style.height = cell.scrollHeight + 'px'; }
+      function mark() {
+        original.hidden = cell.value === cell.defaultValue;
+        cell.classList.toggle('changed', !original.hidden);
+        fit();
+      }
+      cell.addEventListener('input', function () { mark(); entry(k).copy = cellEdits(cells); save(); });
+      mark();
+      // Refits after a rotation, or once a closed <details> opens. The frame's delay keeps the
+      // height change out of the observer's own delivery, which browsers report as a loop.
+      new ResizeObserver(function () { requestAnimationFrame(fit); }).observe(cell);
+    });
+  }
+
   function build() {
     items.forEach(function (s) {
       var k = s.getAttribute('data-item').trim();
@@ -437,6 +502,7 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
           save();
         });
       }
+      buildCells(k, copyCells.get(k));
       function paint() {
         var st = state.items[k] || {};
         buttons.forEach(function (b) {
@@ -460,8 +526,8 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     items.forEach(function (s) {
       var k = s.getAttribute('data-item').trim();
       var st = state.items[k] || {};
-      var editor = copyEditors.get(k);
-      if (editor && typeof st.copy === 'string' && st.copy !== editor.defaultValue) drafts[k] = st.copy;
+      // The whole text from an editor, or { label: text } from table cells; unset while nothing differs.
+      if (st.copy !== undefined) drafts[k] = st.copy;
       // Indent continuation lines so a note cannot look like another decision or reply field.
       var note = (st.n || '').replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n');
       note = note.trim() ? note.replace(/\n/g, '\n  ') : '';

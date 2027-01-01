@@ -1,6 +1,6 @@
 ---
 name: sign-offs
-description: Publish a temporary review page when a decision needs the reader to look at screenshots, compare designs, or rule on several items one by one. Each item gets approve / revise / reject (or custom) buttons and a note, copy review items can offer inline editing with a live diff, and the page builds one structured reply the reader pastes back. Pages expire after 7 days by default. Publishes to a local folder until configured, to a folder an existing web server serves, or to the bundled server behind Tailscale Serve or any reverse proxy. Use for e2e test results, screenshot comparisons, copy or design sign-off, and batches of trade-offs. A choice that fits in plain text needs no page, and documents meant to last belong in preview.
+description: Publish a temporary review page when a decision needs the reader to look at screenshots, compare designs, or rule on several items one by one. Each item gets approve / revise / reject (or custom) buttons and a note, wording can be edited right on the page (a whole text with a live diff, or short texts in a table), and the page builds one structured reply the reader pastes back. Pages expire after 7 days by default. Publishes to a local folder until configured, to a folder an existing web server serves, or to the bundled server behind Tailscale Serve or any reverse proxy. Use for e2e test results, screenshot comparisons, copy or design sign-off, and batches of trade-offs. A choice that fits in plain text needs no page, and documents meant to last belong in preview.
 ---
 
 # sign-offs
@@ -14,7 +14,7 @@ to you.
 | Situation | Use |
 |---|---|
 | The reader must see screenshots, compare screens, or rule item by item | **this skill** |
-| The reader may want to supply the exact final wording of existing copy | **this skill**, with an editable diff |
+| The reader reviews wording: an article, interface strings, translations, a clause, a caption | **this skill**, with the text editable (see Review editable copy) |
 | The reader only needs to approve, choose between fixed alternatives, or leave feedback | Standard item choices and a note |
 | Two to four options that plain text explains | ask in the conversation, no page |
 | A proposal, plan or document meant to last | `preview` |
@@ -134,18 +134,28 @@ the publisher adds the header, buttons, reply builder and styles:
 
 ## Review editable copy
 
-Use an editable diff when there is already a draft and the reader may want to
-supply final wording directly, for example an app prompt, announcement or
-caption. Use the normal choices and note for approval, comments, and choosing
-between fixed variants. Include screenshots alongside the editor when the
-reader also needs to see where the wording appears.
+Whenever the reader is judging wording, make the wording itself editable, so they
+can fix it in place instead of describing the fix in a note. Pick the form by how
+the text is read:
 
-Put one direct-child `<textarea data-copy-source>` in each item that needs a
-diff and fill it with the exact wording under review. Put separate copies or
-languages in separate items if they need independent review. Escape `&` and
-`<` as HTML entities and keep the original line breaks inside the field.
-If the copy starts with a newline, add one extra newline after the opening
-tag because the browser skips the first one.
+| The text is | Use |
+|---|---|
+| One piece read from start to end: an article, a post, an announcement, an app prompt | the full-text editor, `data-copy-source` |
+| Separate short texts, each with its own place or explanation: interface strings, translations, single clauses, titles, captions, A/B wordings | the editable table, `data-copy-cell` |
+
+Text shown only for reference stays plain. Include screenshots in the item when
+the reader also needs to see where the wording appears. Both forms save edits
+with the other review input, and both keep line breaks. Editing alone records a
+wording suggestion, and the reviewer can still choose a decision for the item.
+In both, escape `&` and `<` as HTML entities; if the text starts with a newline,
+add one extra newline after the opening tag because the browser skips the first
+one.
+
+### Full text
+
+Put one `<textarea data-copy-source>` in the item and fill it with
+the exact wording under review. Put separate texts or languages in separate
+items if they need independent review.
 
 ```html
 <section data-item="welcome">
@@ -156,9 +166,34 @@ Your records are ready to view.</textarea>
 ```
 
 The editor and live changes sit side by side on wide screens and stack on
-phones. The page saves edits with the other review input. The reply includes
-the full revised copy with its line breaks. Editing alone records a wording
-suggestion, and the reviewer can still choose a decision for the item.
+phones. The reply includes the full revised text.
+
+### Table of short texts
+
+Write an ordinary table and put a `<textarea data-copy-cell="label">` in each
+cell the reader may edit. The first column says where the text appears; add a
+column for the explanation or the source text when the reader needs it to judge.
+
+```html
+<section data-item="4" data-choices="Use these|Use my edits|Rework">
+  <h2>4. Japanese strings for the export screen</h2>
+  <table>
+    <tr><th>Where</th><th>English</th><th>Japanese</th></tr>
+    <tr><th>Save button</th><td>Save</td><td><textarea data-copy-cell="Save button">保存</textarea></td></tr>
+    <tr><th>Empty state</th><td>Nothing to export yet</td><td><textarea data-copy-cell="Empty state">書き出すデータがありません</textarea></td></tr>
+  </table>
+</section>
+```
+
+- The page adds the rest: a line saying the text can be edited, cells that grow
+  with the text, a highlight and the original wording under each changed cell.
+- The label names the cell in the reply, so use the words the reader sees on that
+  row. Each is unique within its item. With several editable columns, add the
+  column: `Save button / ja`.
+- For A/B wordings, put both in one table with the variant in the label
+  (`A: button`, `B: button`) and one choice per variant, plus one for the
+  reader's own edits.
+- One item holds either a full text or a table, not both.
 
 ## Publish
 
@@ -173,7 +208,7 @@ folder or a `<base href>` moving them, symlinks, pipes and other special files, 
 heavy images, duplicate item ids or ids with spaces, ids that read as the
 reply's own lines (`sign-off`, or starting with `Pending:`, `Overall:` or `Revisions:`) and
 choices named `no choice` (these words follow `lang`), `data-item` outside a
-`<section>`, and the title length (120 characters). The slug is lowercase letters, digits and
+`<section>`, editable text whose edits would not reach the reply, and the title length (120 characters). The slug is lowercase letters, digits and
 hyphens, at most 12 characters; the page id adds a random suffix (`e2e-sync-k3f`).
 
 | Exit | Meaning |
@@ -199,7 +234,7 @@ sign-off e2e-sync-k3f r2
 A2 Fold into existing
 4 no choice — check the mobile version
   The title needs more room.
-Revisions: {"2":"Welcome back.\nYour records are ready to view."}
+Revisions: {"2":"Welcome back.\nYour records are ready to view.","4":{"Save button":"Save changes"}}
 Pending: 4, 5
 Overall: …
 ```
@@ -211,10 +246,12 @@ Overall: …
   grows with line breaks up to five visible rows. In the reply, lines indented
   by two spaces continue the preceding item's note. Remove the two-space prefix
   to recover the text, including blank lines and any additional indentation.
-- `Revisions:` is a JSON object keyed by item id with the complete revised
-  text for each edited item. Read the JSON string value to preserve newlines
-  and an intentional empty replacement. Use the accompanying choice, if any,
-  to determine whether the revision was approved or proposed.
+- `Revisions:` is a JSON object keyed by item id. An edited full text comes back
+  as one string, the complete revised text. An edited table comes back as an
+  object of label to complete revised text, holding only the cells the reader
+  changed: every other cell stands as published. Read the JSON string values to
+  preserve newlines and an intentional empty replacement. Use the accompanying
+  choice, if any, to determine whether the revision was approved or proposed.
 - `Pending:` lists undecided ids; everything after `Overall:` is the overall
   comment and may span lines.
 - With `"lang": "zh-Hant"` the keywords are `未選`, `修訂文案：`, `未批：` and `整體：`, and ids
