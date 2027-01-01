@@ -468,6 +468,10 @@ class _Tags(html.parser.HTMLParser):
     def handle_decl(self, decl):  # <!doctype …>, the only declaration that arrives here
         self.document = True
 
+    def handle_startendtag(self, tag, attrs):  # a browser ignores the slash in <td/>; only an SVG <style/> ends here
+        self.handle_starttag(tag, attrs)
+        self._in_style = self._in_style and tag != "style"
+
     def handle_starttag(self, tag, attrs):  # self-closing tags arrive here too
         if tag == "style":
             self._in_style = True

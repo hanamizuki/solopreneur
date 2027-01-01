@@ -385,6 +385,7 @@ class PageChecks(Base):
                 "<caption>%s</caption>" % field("a") + row % "x",
                 row % ("<table>%s</table>%s" % (row % field("a"), field("b"))),
                 row % (field("a") + inner % ("<table>%s</table>" % (row % field("a")))),
+                "<tr><td/>%s</td></tr>" % field("a"),  # a browser ignores that slash
                 "<section>x</section>" + row % field("a"), "<tr><td></th></col></thead>%s</td></tr>" % field("a"),  # strays close nothing
                 row % ("<template></section><tr><td>%s</td></tr></template>%s" % (field("a"), field("a"))),  # a template is apart
                 row % '<section data-item="2">' + row % field("a"),  # the cell's end closes item 2
