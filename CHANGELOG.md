@@ -8,6 +8,23 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2027-01-01 — Design, iOS and Android skill updates
+
+### designer 0.1.14 → 0.1.15
+
+`/impeccable critique` now writes its report in plain words, without issue codes. It lists every problem it found under Fix first, Worth fixing, or Polish, and ends by offering to fix them. A page with a serious problem is rated Acceptable at best. When a site gets a new visual direction, you pick it on the decision page before any code is written.
+(#236)
+
+### ios-dev 0.4.15 → 0.4.16
+
+The `asc-*` App Store Connect skills cover `asc` 7.27.0: move a provisioning profile to a new certificate, copy TestFlight notes from an earlier build, and calculate regional prices from one base price. Two instructions are corrected. Setting a privacy policy URL no longer changes the app's primary language, and App Review screenshots are no longer uploaded as promotional images. The ASO audit works with any keyword research tool you have connected. `apple-design` keeps text readable in dark mode when reduced transparency is on.
+(#236)
+
+### android-dev 0.4.15 → 0.4.16
+
+`r8-analyzer` reads the R8 report in one step and shows which classes each rule keeps and which file to edit. Compose setup uses Kotlin 2.5.0, and the links in the Navigation 3 deep link recipe work again.
+(#236)
+
 ## 2027-01-01 — Edit short texts in a table on sign-off pages
 
 ### solopreneur 0.6.12 → 0.6.13
