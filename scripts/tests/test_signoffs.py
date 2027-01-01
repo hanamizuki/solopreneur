@@ -363,6 +363,48 @@ class PageChecks(Base):
         signoff.check_content(item(cell % "a" + cell % "b") + item(cell % "a").replace(b'"1"', b'"2"'), False, EN)
         signoff.check_content(item(cell.replace("data-copy-cell=\"%s\"", "") + source), False, EN)  # a source after a table
 
+    def test_editable_cells_a_browser_would_move_are_refused(self):
+        # A browser takes whatever sits between a table's cells out of the table, and ends a
+        # table at another one opened there; the same markup inside a cell stays put.
+        def field(label):
+            return '<textarea data-copy-cell="%s">x</textarea>' % label
+        row = "<tr><td>%s</td></tr>"
+        inner = '<section data-item="2">%s</section>'
+        moved = [field("a"), "<tr>%s</tr>" % field("a"), "<tbody>%s</tbody>" % field("a"),
+                 "<tr><td>x</td>%s</tr>" % field("a"), "<tr><td>x<tr>%s" % field("a"),
+                 "<tr><td>x</tr>%s" % field("a"),
+                 row % field("b") + inner % (row % field("a")),  # item 2's row stays behind, in item 1
+                 inner % ("<table>%s</table>" % (row % field("a")))]
+        for body in moved:
+            with self.subTest(body):
+                self.expect_error("moves it out of its table or item: a", signoff.check_content,
+                                  ('<section data-item="1"><table>%s</table></section>' % body).encode(), False, EN)
+        self.expect_error("only read inside a table", signoff.check_content, (
+            '<section data-item="1"><table><table>%s</table>%s</table></section>' % (row % "x", row % field("a"))).encode(), False, EN)
+        kept = [row % ("<div>%s</div>" % field("a")), "<tr><th>x<td>%s<tr><th>x<td>%s" % (field("a"), field("b")),  # end tags left out
+                "<caption>%s</caption>" % field("a") + row % "x",
+                row % ("<table>%s</table>%s" % (row % field("a"), field("b"))),
+                row % (field("a") + inner % ("<table>%s</table>" % (row % field("a")))),
+                "<tr><td/>%s</td></tr>" % field("a"),  # a browser ignores that slash
+                "<section>x</section>" + row % field("a"), "<tr><td></th></col></thead>%s</td></tr>" % field("a"),  # strays close nothing
+                row % ("<template></section><tr><td>%s</td></tr></template>%s" % (field("a"), field("a"))),  # a template is apart
+                row % '<section data-item="2">' + row % field("a"),  # the cell's end closes item 2
+                row % '<section data-item="2">' + "</section>" + row % field("a"),  # and a late </section> closes nothing
+                row % ("<textarea>Example: </td></tr></section><table></textarea>" + field("a"))]  # text, not tags
+        for body in kept:
+            with self.subTest(body):
+                signoff.check_content(('<section data-item="1"><table>%s</table></section>' % body).encode(), False, EN)
+
+    def test_checks_resume_after_the_text_of_a_textarea(self):
+        # Older Pythons read that text as tags: an unfinished one would swallow the </textarea>.
+        text = '<textarea>Write <b>, <section data-item="1"> or <input</textarea>'
+        self.expect_error("missing.png", signoff.collect, self.page("text", text + '<img src="missing.png">'))
+        item = '<section data-item="1">%s</section>' % text
+        signoff.check_content(item.encode(), False, EN)
+        self.expect_error("1", signoff.check_content, (item + item).encode(), False, EN)
+        if "xmp" in signoff.html.parser.HTMLParser.CDATA_CONTENT_ELEMENTS:  # what a newer Python knows stays known
+            signoff.collect(self.page("xmp", '<xmp><img src="example.png"></xmp>'))
+
     def test_unparsable_markup_is_reported_not_raised(self):
         # Python 3.9-3.12 stop at an unknown "<![" keyword; 3.13 and later read it as a comment.
         for check in (lambda: signoff.collect(self.page("decl", "<![foo]><p>x</p>")),
@@ -452,6 +494,31 @@ const line = compose().split("\n").find(l => l.startsWith("Revisions: "));
 assert.equal(line, 'Revisions: {"1":"Whole\\ntext","2":{"Save":"Save\\nall","Hint":"","Two lines":"b","__proto__":"b"}}');
 """
         subprocess.run(["node", "-"], input=cells + compose + assertions, encoding="utf-8", check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to collect a page's editable fields")
+    def test_fields_whose_edits_would_replace_each_other_stay_locked(self):
+        # What a browser can make of markup the publisher could not see through.
+        page = Path(signoff.PAGE_TEMPLATE).read_text(encoding="utf-8")
+        collect = (page[page.index("  function oneLine("):page.index("  function renderHead(")]
+                   + page[page.index("  function cellLabel("):page.index("  // Only the cells that differ")]
+                   + page[page.index("  var copyEditors ="):page.index("  // Locked until an item")]
+                   + page[page.index("  var seen ="):page.index("  function fmt(")])
+        setup = r"""
+const assert = require("node:assert/strict");
+function item(id, labels, sources) {
+  const s = { getAttribute: () => id };
+  const field = label => ({ label, getAttribute: () => label, closest: () => s });
+  const cells = labels.map(field), full = sources.map(field);
+  s.querySelectorAll = selector => selector.includes("data-copy-cell") ? cells : full;
+  return s;
+}
+const items = [item("1", ["a", "b", " a\n"], []), item("2", ["a"], ["whole"]), item("3", ["a", "b"], [])];
+"""
+        assertions = r"""
+assert.deepEqual([...copyCells].map(([k, cells]) => [k, cells.map(c => c.label)]), [["1", ["b"]], ["2", []], ["3", ["a", "b"]]]);
+assert.deepEqual([...copyEditors].map(([k, editor]) => [k, editor.label]), [["2", "whole"]]);
+"""
+        subprocess.run(["node", "-"], input=setup + collect + assertions, encoding="utf-8", check=True)
 
     def test_the_wrapper_fills_every_token_in_both_languages(self):
         for lang in signoff.LANGS:
