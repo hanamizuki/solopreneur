@@ -385,7 +385,7 @@ class PageChecks(Base):
                 "<caption>%s</caption>" % field("a") + row % "x",
                 row % ("<table>%s</table>%s" % (row % field("a"), field("b"))),
                 row % (field("a") + inner % ("<table>%s</table>" % (row % field("a")))),
-                "<section>x</section>" + row % field("a"), "<tr><td></th></col>%s</td></tr>" % field("a"),  # strays close nothing
+                "<section>x</section>" + row % field("a"), "<tr><td></th></col></thead>%s</td></tr>" % field("a"),  # strays close nothing
                 row % ("<template></section><tr><td>%s</td></tr></template>%s" % (field("a"), field("a"))),  # a template is apart
                 row % '<section data-item="2">' + row % field("a"),  # the cell's end closes item 2
                 row % '<section data-item="2">' + "</section>" + row % field("a"),  # and a late </section> closes nothing
@@ -401,6 +401,8 @@ class PageChecks(Base):
         item = '<section data-item="1">%s</section>' % text
         signoff.check_content(item.encode(), False, EN)
         self.expect_error("1", signoff.check_content, (item + item).encode(), False, EN)
+        if "xmp" in signoff.html.parser.HTMLParser.CDATA_CONTENT_ELEMENTS:  # what a newer Python knows stays known
+            signoff.collect(self.page("xmp", '<xmp><img src="example.png"></xmp>'))
 
     def test_unparsable_markup_is_reported_not_raised(self):
         # Python 3.9-3.12 stop at an unknown "<![" keyword; 3.13 and later read it as a comment.

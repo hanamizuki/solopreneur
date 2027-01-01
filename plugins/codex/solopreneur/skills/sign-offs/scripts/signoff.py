@@ -435,8 +435,7 @@ def _srcset_urls(value):
 
 
 TABLE_CELLS = ("td", "th", "caption")
-TABLE_ROWS = ("tr", "thead", "tbody", "tfoot")
-TABLE_PARTS = TABLE_CELLS + TABLE_ROWS + ("colgroup", "col")
+TABLE_PARTS = TABLE_CELLS + ("tr", "thead", "tbody", "tfoot", "colgroup", "col")
 
 
 class _Tags(html.parser.HTMLParser):
@@ -448,7 +447,7 @@ class _Tags(html.parser.HTMLParser):
     A <base href> is kept apart from the links: it moves where they all resolve.
     Each editable copy field is kept with its item and its place in a table: None
     outside one, True in a cell, False where a browser moves it out of its table or item."""
-    CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")  # older Pythons read a textarea's text as tags
+    CDATA_CONTENT_ELEMENTS = html.parser.HTMLParser.CDATA_CONTENT_ELEMENTS + ("textarea",)  # older Pythons read its text as tags
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -515,7 +514,7 @@ class _Tags(html.parser.HTMLParser):
             self._templates = max(0, self._templates - 1)
         elif self._templates:
             pass
-        elif tag in TABLE_ROWS or self._tables and tag == self._tables[-1][1]:
+        elif tag == "tr" or self._tables and tag == self._tables[-1][1]:  # a browser ignores most others here
             self._end_cell()
         elif tag == "table" and self._tables:
             del self._sections[self._tables.pop()[0]:]
