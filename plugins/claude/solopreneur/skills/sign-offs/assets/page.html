@@ -289,8 +289,8 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
   });
 
   var copyEditors = new Map(), copyCells = new Map();
-  // Locked until an item takes the field: one that broken markup put outside its item or
-  // table, where the publisher cannot tell, must not accept edits the reply would lose.
+  // Locked until an item takes the field: one that broken markup moved, where the
+  // publisher cannot tell, must not accept edits the reply would lose.
   document.querySelectorAll('textarea[data-copy-source],textarea[data-copy-cell]').forEach(function (field) {
     field.defaultValue = field.defaultValue.replace(/\r\n?/g, '\n');
     field.readOnly = true;
@@ -309,7 +309,12 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     }
     var editor = own('textarea[data-copy-source]')[0];
     if (editor) copyEditors.set(k, editor);
-    copyCells.set(k, own('table textarea[data-copy-cell]'));
+    // The reply has room for one full text or one edit per label: with both, or with a
+    // label moved here from another item, one edit would silently replace another.
+    var cells = editor ? [] : own('table textarea[data-copy-cell]');
+    copyCells.set(k, cells.filter(function (cell) {
+      return cells.every(function (other) { return other === cell || cellLabel(other) !== cellLabel(cell); });
+    }));
   });
 
   function fmt(text, vars) {

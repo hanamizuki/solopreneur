@@ -434,6 +434,10 @@ def _srcset_urls(value):
         urls.append(url)
 
 
+TABLE_CELLS = ("td", "th", "caption")
+TABLE_PARTS = TABLE_CELLS + ("tr", "thead", "tbody", "tfoot", "colgroup", "col")
+
+
 class _Tags(html.parser.HTMLParser):
     """Attribute values as a browser reads them (quoted or not, character references
     decoded), from start and self-closing tags only: comments and the text of
@@ -441,15 +445,23 @@ class _Tags(html.parser.HTMLParser):
     elements and style attributes, never its prose, where "URL(s)" is just a word.
     And whether it is a whole document: a doctype, or an html, head or body tag.
     A <base href> is kept apart from the links: it moves where they all resolve.
-    Each editable copy field is kept with the item and the table it sits in."""
+    Each editable copy field is kept with its item and its place in a table: None
+    outside one, True in a cell, False where a browser moves it out of its table or item."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.refs, self.items, self.css, self.choices, self.bases = [], [], [], [], []
-        self.copy_fields = []  # (attribute, its value, tag, index of the enclosing item or None, inside a table)
+        self.copy_fields = []  # (attribute, its value, tag, index of the enclosing item or None, place in a table)
         self._in_style = False
-        self._sections, self._tables = [], 0
+        self._sections = []  # per open section: its item, and whether that item stays where it was written
+        self._tables = []  # per open table: how many sections were open around its open cell, None between cells
         self.document = False
+
+    def _end_cell(self):
+        """As a browser ends it: at any row, group or cell tag, with the sections left open inside."""
+        if self._tables and self._tables[-1] is not None:
+            del self._sections[self._tables[-1]:]
+            self._tables[-1] = None
 
     def handle_decl(self, decl):  # <!doctype …>, the only declaration that arrives here
         self.document = True
@@ -460,17 +472,26 @@ class _Tags(html.parser.HTMLParser):
         elif tag in ("html", "head", "body"):
             self.document = True
         elif tag == "table":
-            self._tables += 1
+            if self._tables and self._tables[-1] is None:  # opened between the cells of another, it ends that one
+                self._tables.pop()
+            self._tables.append(None)
+        elif tag in TABLE_PARTS:
+            self._end_cell()
+            if self._tables and tag in TABLE_CELLS:
+                self._tables[-1] = len(self._sections)
         elif tag == "section":  # its item, or the one around it; attributes are read below, so this is the next index
-            outer = self._sections[-1] if self._sections else None
-            self._sections.append(len(self.items) if any(n == "data-item" for n, _ in attrs) else outer)
+            outer = self._sections[-1] if self._sections else (None, True)
+            stays = not self._tables or self._tables[-1] is not None
+            self._sections.append((len(self.items), stays) if any(n == "data-item" for n, _ in attrs) else outer)
         for name, value in attrs:
             if tag == "base" and name == "href":
                 self.bases.append(value or "")
             elif name == "data-item":
                 self.items.append((tag, value or ""))  # a bare data-item is an empty id
             elif name in ("data-copy-source", "data-copy-cell"):
-                self.copy_fields.append((name, value or "", tag, self._sections[-1] if self._sections else None, self._tables > 0))
+                item, stays = self._sections[-1] if self._sections else (None, True)
+                place = self._tables[-1] is not None and stays if self._tables else None
+                self.copy_fields.append((name, value or "", tag, item, place))
             elif value and name == "data-choices":
                 self.choices.append(value)
             elif value and name in REF_ATTRS:
@@ -483,8 +504,11 @@ class _Tags(html.parser.HTMLParser):
     def handle_endtag(self, tag):
         if tag == "style":
             self._in_style = False
-        elif tag == "table":
-            self._tables = max(0, self._tables - 1)
+        elif tag in TABLE_PARTS:
+            self._end_cell()
+        elif tag == "table" and self._tables:
+            self._end_cell()
+            self._tables.pop()
         elif tag == "section" and self._sections:
             self._sections.pop()
 
@@ -624,14 +648,18 @@ def _one_line(label):
 
 def check_copy_fields(fields, ids):
     """Every field here would otherwise look editable while its edits never reach the reply."""
-    if any(name == "data-copy-source" and in_table for name, _, _, _, in_table in fields):
+    if any(name == "data-copy-source" and place is not None for name, _, _, _, place in fields):
         raise PublishError("data-copy-source is not read inside a table",
                            'use <textarea data-copy-cell="label"> for text in a table')
-    if any(name == "data-copy-cell" and not in_table for name, _, _, _, in_table in fields):
+    if any(name == "data-copy-cell" and place is None for name, _, _, _, place in fields):
         raise PublishError("data-copy-cell is only read inside a table", "use <textarea data-copy-source> for a text of its own")
     if any(tag != "textarea" or item is None for _, _, tag, item, _ in fields):
         raise PublishError("data-copy-source and data-copy-cell are only read on a <textarea> inside a <section data-item>",
                            "move the attribute to a <textarea> inside an item")
+    moved = [_one_line(label) for _, label, _, _, place in fields if place is False]
+    if moved:
+        raise PublishError("a data-copy-cell sits where a browser moves it out of its table or item: %s" % ", ".join(moved),
+                           "put each <textarea> inside a <td> or <th>, and each item around its whole table or inside one cell")
     sources = [item for name, _, _, item, _ in fields if name == "data-copy-source"]
     if len(set(sources)) < len(sources):
         raise PublishError("an item has more than one data-copy-source", "put each full text in an item of its own")
