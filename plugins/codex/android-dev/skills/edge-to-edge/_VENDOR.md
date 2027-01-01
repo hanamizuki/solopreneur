@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/android/skills
 - **Source path**: `system/edge-to-edge`
-- **Pinned commit**: 8e780adf75c24cefcd8d0f239c4b9cd0a4227724
-- **Synced at**: 2026-12-24T05:47:14Z
+- **Pinned commit**: c3391a1fd07434c7d4e4b34838cbca26e5f569d0
+- **Synced at**: 2027-01-01T11:45:35Z
 - **License**: see `../../vendor/LICENSES/android-skills-LICENSE.txt` (source repo: `src/android-dev/vendor/LICENSES/android-skills-LICENSE.txt`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
