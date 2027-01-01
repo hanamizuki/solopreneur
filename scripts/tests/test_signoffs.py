@@ -385,8 +385,10 @@ class PageChecks(Base):
                 "<caption>%s</caption>" % field("a") + row % "x",
                 row % ("<table>%s</table>%s" % (row % field("a"), field("b"))),
                 row % (field("a") + inner % ("<table>%s</table>" % (row % field("a")))),
-                "<section>x</section>" + row % field("a"),
-                row % '<section data-item="2">' + row % field("a")]  # the cell's end closes item 2
+                "<section>x</section>" + row % field("a"), "<tr><td></th></col>%s</td></tr>" % field("a"),  # strays close nothing
+                row % '<section data-item="2">' + row % field("a"),  # the cell's end closes item 2
+                row % '<section data-item="2">' + "</section>" + row % field("a"),  # and a late </section> closes nothing
+                row % ("<textarea>Example: </td></tr></section><table></textarea>" + field("a"))]  # text, not tags
         for body in kept:
             with self.subTest(body):
                 signoff.check_content(('<section data-item="1"><table>%s</table></section>' % body).encode(), False, EN)

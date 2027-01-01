@@ -311,10 +311,9 @@ var SignoffPhotoSwipe = window.PhotoSwipe;
     if (editor) copyEditors.set(k, editor);
     // The reply has room for one full text or one edit per label: with both, or with a
     // label moved here from another item, one edit would silently replace another.
-    var cells = editor ? [] : own('table textarea[data-copy-cell]');
-    copyCells.set(k, cells.filter(function (cell) {
-      return cells.every(function (other) { return other === cell || cellLabel(other) !== cellLabel(cell); });
-    }));
+    var cells = editor ? [] : own('table textarea[data-copy-cell]'), uses = Object.create(null);
+    cells.forEach(function (cell) { var label = cellLabel(cell); uses[label] = (uses[label] || 0) + 1; });
+    copyCells.set(k, cells.filter(function (cell) { return uses[cellLabel(cell)] === 1; }));
   });
 
   function fmt(text, vars) {

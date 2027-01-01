@@ -435,7 +435,8 @@ def _srcset_urls(value):
 
 
 TABLE_CELLS = ("td", "th", "caption")
-TABLE_PARTS = TABLE_CELLS + ("tr", "thead", "tbody", "tfoot", "colgroup", "col")
+TABLE_ROWS = ("tr", "thead", "tbody", "tfoot")
+TABLE_PARTS = TABLE_CELLS + TABLE_ROWS + ("colgroup", "col")
 
 
 class _Tags(html.parser.HTMLParser):
@@ -452,36 +453,40 @@ class _Tags(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.refs, self.items, self.css, self.choices, self.bases = [], [], [], [], []
         self.copy_fields = []  # (attribute, its value, tag, index of the enclosing item or None, place in a table)
-        self._in_style = False
+        self._in_style = self._in_textarea = False
         self._sections = []  # per open section: its item, and whether that item stays where it was written
-        self._tables = []  # per open table: how many sections were open around its open cell, None between cells
+        self._tables = []  # per open table: [how many sections were open around it or its last cell, its open cell's tag]
         self.document = False
 
     def _end_cell(self):
-        """As a browser ends it: at any row, group or cell tag, with the sections left open inside."""
-        if self._tables and self._tables[-1] is not None:
-            del self._sections[self._tables[-1]:]
-            self._tables[-1] = None
+        """As a browser ends it: with the sections left open inside."""
+        if self._tables and self._tables[-1][1]:
+            del self._sections[self._tables[-1][0]:]
+            self._tables[-1][1] = None
 
     def handle_decl(self, decl):  # <!doctype …>, the only declaration that arrives here
         self.document = True
 
     def handle_starttag(self, tag, attrs):  # self-closing tags arrive here too
+        if self._in_textarea:  # its text, which older Pythons read as tags
+            return
         if tag == "style":
             self._in_style = True
+        elif tag == "textarea":
+            self._in_textarea = True
         elif tag in ("html", "head", "body"):
             self.document = True
         elif tag == "table":
-            if self._tables and self._tables[-1] is None:  # opened between the cells of another, it ends that one
+            if self._tables and not self._tables[-1][1]:  # opened between the cells of another, it ends that one
                 self._tables.pop()
-            self._tables.append(None)
+            self._tables.append([len(self._sections), None])
         elif tag in TABLE_PARTS:
             self._end_cell()
             if self._tables and tag in TABLE_CELLS:
-                self._tables[-1] = len(self._sections)
+                self._tables[-1] = [len(self._sections), tag]
         elif tag == "section":  # its item, or the one around it; attributes are read below, so this is the next index
             outer = self._sections[-1] if self._sections else (None, True)
-            stays = not self._tables or self._tables[-1] is not None
+            stays = not self._tables or self._tables[-1][1] is not None
             self._sections.append((len(self.items), stays) if any(n == "data-item" for n, _ in attrs) else outer)
         for name, value in attrs:
             if tag == "base" and name == "href":
@@ -490,7 +495,7 @@ class _Tags(html.parser.HTMLParser):
                 self.items.append((tag, value or ""))  # a bare data-item is an empty id
             elif name in ("data-copy-source", "data-copy-cell"):
                 item, stays = self._sections[-1] if self._sections else (None, True)
-                place = self._tables[-1] is not None and stays if self._tables else None
+                place = self._tables[-1][1] is not None and stays if self._tables else None
                 self.copy_fields.append((name, value or "", tag, item, place))
             elif value and name == "data-choices":
                 self.choices.append(value)
@@ -502,15 +507,18 @@ class _Tags(html.parser.HTMLParser):
                 self.css.append(value)
 
     def handle_endtag(self, tag):
-        if tag == "style":
+        if tag == "textarea":
+            self._in_textarea = False
+        elif self._in_textarea:
+            return
+        elif tag == "style":
             self._in_style = False
-        elif tag in TABLE_PARTS:
+        elif tag in TABLE_ROWS or self._tables and tag == self._tables[-1][1]:
             self._end_cell()
         elif tag == "table" and self._tables:
-            self._end_cell()
-            self._tables.pop()
-        elif tag == "section" and self._sections:
-            self._sections.pop()
+            del self._sections[self._tables.pop()[0]:]
+        elif tag == "section" and len(self._sections) > (self._tables[-1][0] if self._tables else 0):
+            self._sections.pop()  # never one opened around this table or cell: a browser ignores that end tag
 
     def handle_data(self, data):
         if self._in_style:
