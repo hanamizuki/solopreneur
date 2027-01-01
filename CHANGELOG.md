@@ -8,6 +8,15 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2027-01-01 — Edit short texts in a table on sign-off pages
+
+### solopreneur 0.6.12 → 0.6.13
+
+`/sign-offs` pages can now show interface strings, translations, clauses, and captions in a table, next to where each one appears or what it means. Tap a text to edit it. A changed cell is highlighted with the original wording below it, and the copied reply lists only the cells you changed. Articles and announcements keep the full-text editor with its live comparison.
+
+Publishing now stops when an edit on the page could not reach the reply, for example with two full-text editors in one item.
+(#230)
+
 ## 2026-12-24 — Greenlight compares with the right branch, and skill updates
 
 **On Codex?** Run these two commands once. Codex then downloads only the two
