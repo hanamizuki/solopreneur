@@ -5,8 +5,8 @@
       "name": "app-store-connect-cli-skills",
       "repo": "https://github.com/rorkai/app-store-connect-cli-skills",
       "branch": "main",
-      "rev": "6b09259f4a9dd976fbde810c83c71eec50cf0912",
-      "synced_at": "2026-12-24T05:47:10Z",
+      "rev": "f3008e1c3e2677ffdef7b7497528cdddd99b90df",
+      "synced_at": "2027-01-01T11:45:25Z",
       "license": "MIT",
       "license_path": "LICENSE",
       "license_file": "LICENSES/app-store-connect-cli-skills-LICENSE",
@@ -106,7 +106,7 @@
       "repo": "https://github.com/glittercowboy/taches-cc-resources",
       "branch": "main",
       "rev": "1757615b99ab789a72ff2d02e9f6112af2a15c04",
-      "synced_at": "2026-12-24T05:47:11Z",
+      "synced_at": "2027-01-01T11:45:26Z",
       "license": "MIT",
       "license_path": "LICENSE",
       "license_file": "LICENSES/taches-cc-resources-LICENSE",
@@ -121,7 +121,7 @@
       "name": "emilkowalski-skills",
       "repo": "https://github.com/emilkowalski/skills",
       "branch": "main",
-      "rev": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "rev": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
       "license": "MIT",
       "license_path": "LICENSE",
       "license_file": "LICENSES/emilkowalski-skills-LICENSE",
@@ -131,7 +131,7 @@
           "to": "apple-design"
         }
       ],
-      "synced_at": "2026-12-24T05:47:11Z"
+      "synced_at": "2027-01-01T11:45:27Z"
     }
   ]
 }
