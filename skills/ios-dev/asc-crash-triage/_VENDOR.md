@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/rorkai/app-store-connect-cli-skills
 - **Source path**: `skills/asc-crash-triage`
-- **Pinned commit**: 6b09259f4a9dd976fbde810c83c71eec50cf0912
-- **Synced at**: 2026-12-24T05:47:09Z
+- **Pinned commit**: f3008e1c3e2677ffdef7b7497528cdddd99b90df
+- **Synced at**: 2027-01-01T11:45:24Z
 - **License**: see `../../vendor/LICENSES/app-store-connect-cli-skills-LICENSE` (source repo: `src/ios-dev/vendor/LICENSES/app-store-connect-cli-skills-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
