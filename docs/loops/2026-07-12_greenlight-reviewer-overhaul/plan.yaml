@@ -15,9 +15,7 @@ prs:
       - plugins/solopreneur/skills/greenlight/SKILL.md
       - plugins/solopreneur/shared/config.md
       - plugins/solopreneur/skills/merge-pr/SKILL.md
-      - plugins/solopreneur/skills/todos-babysit/SKILL.md
       - plugins/solopreneur/skills/todos-cleanup/SKILL.md
-      - plugins/solopreneur/skills/worktree-handoff/SKILL.md
       - plugins/solopreneur/skills/preview/SKILL.md
       - README.md
 

@@ -25,8 +25,7 @@ file that neither harness rewrites.
    array guard under `set -u`, `return 0` vs bare `return`, the `${var/://}`
    first-colon rule). Behavior must not change in any other way.
 
-2. **Each of the five consumers** — `greenlight`, `merge-pr`,
-   `worktree-handoff`, `todos-babysit`, `todos-cleanup` — keeps its
+2. **Each of the consumers** — `greenlight`, `merge-pr`, `todos-cleanup` — keeps its
    marker-delimited block, but the block's **function definitions are replaced
    by a source instruction**. The block must end up containing no `()` function
    definition and no `$N` of any form. The instruction resolves
@@ -39,7 +38,7 @@ file that neither harness rewrites.
    "inlined": `# --- solopreneur config helpers (sourced from shared/config.sh) ---`.
    The closing marker text is unchanged. Keep the leading
    `# --- solopreneur config helpers` prefix intact: `config.md` documents a
-   `grep -rl` on exactly that prefix, and it must keep finding all five.
+   `grep -rl` on exactly that prefix, and it must keep finding all of them.
 
    Call sites do not change — every helper keeps its name and signature.
 
@@ -62,7 +61,7 @@ file that neither harness rewrites.
    silent behavior change.
 
 5. **The awk sites outside the marker block** (`merge-pr/SKILL.md` around lines
-   45-47 and 293, `worktree-handoff/SKILL.md` around line 199) carry escaped
+   45-47 and 293) carry escaped
    field refs (`\$0` / `\$1` / `\$2`) and must go. Per site: rewrite without
    positional refs, or move into a small script under that skill's `scripts/`.
    The `git worktree list` parsers are the natural candidates for
@@ -113,10 +112,7 @@ file that neither harness rewrites.
   the `SCRIPTS=` line (~1627) and the pre-flight block around it.
 - `plugins/solopreneur/skills/merge-pr/SKILL.md` — marker block (~124-251) and
   the awk sites (~45, ~293).
-- `plugins/solopreneur/skills/worktree-handoff/SKILL.md` — marker block
-  (~26-153) and the awk site (~199).
-- `plugins/solopreneur/skills/todos-babysit/SKILL.md`,
-  `plugins/solopreneur/skills/todos-cleanup/SKILL.md` — marker blocks.
+- `plugins/solopreneur/skills/todos-cleanup/SKILL.md` — marker block.
 - `plugins/solopreneur/skills/greenlight/scripts/reviewer-state.mjs` —
   `configPath()` and how the tests spawn the CLI with an allowlist env.
 - `plugins/solopreneur/skills/preview/scripts/config-resolve.mjs` — the
@@ -133,7 +129,7 @@ file that neither harness rewrites.
   copy-verbatim instruction.
 - `plugins/solopreneur/shared/tests/config-helpers.test.mjs` — rewritten;
   executes `config.sh`, drift check inverted to "sources, defines nothing".
-- `plugins/solopreneur/skills/{greenlight,merge-pr,worktree-handoff,todos-babysit,todos-cleanup}/SKILL.md`
+- `plugins/solopreneur/skills/{greenlight,merge-pr,todos-cleanup}/SKILL.md`
   — modified; marker block becomes a source instruction.
 - `plugins/solopreneur/skills/greenlight/SKILL.md` — additionally, the
   `SCRIPTS=` path-based fallback wording.
@@ -141,8 +137,7 @@ file that neither harness rewrites.
   `configPath()` harness detection.
 - `plugins/solopreneur/skills/greenlight/tests/reviewer-state.test.mjs` —
   modified; a case for the Codex home branch.
-- Optionally new: a small script under `skills/merge-pr/scripts/` and/or
-  `skills/worktree-handoff/scripts/` if you move an awk one-liner rather than
+- Optionally new: a small script under `skills/merge-pr/scripts/` if you move an awk one-liner rather than
   rewriting it.
 
 ## Acceptance Criteria
@@ -155,7 +150,7 @@ file that neither harness rewrites.
 - [ ] `grep -rE '\\\$[0-9@*{]' plugins/solopreneur/skills/*/SKILL.md` exits
       non-zero with no output.
 - [ ] `bash -n plugins/solopreneur/shared/config.sh` exits 0.
-- [ ] The drift test asserts, for all five consumers, that the marker block
+- [ ] The drift test asserts, for every consumer, that the marker block
       contains a `source` of `config.sh` and **zero** lines matching
       `^[a-z_]+\(\)` — a re-inlined helper fails CI.
 - [ ] **A1 determinism canary, Codex side:** with

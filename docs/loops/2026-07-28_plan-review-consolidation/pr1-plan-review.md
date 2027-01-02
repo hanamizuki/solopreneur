@@ -42,8 +42,6 @@ Constraints:
 - The `description` frontmatter must state all three accepted document types (spec /
   implementation plan / design doc) and must not reclaim the generic triggers that
   caused the collision this PR exists to fix.
-- `todos-review/SKILL.md` gets a **description change only** — do not touch its flow,
-  config discovery, or step structure.
 - This repo is open source: all skill content, comments, commit messages, and PR
   text in English.
 - Do not bump any `plugin.json` version — versioning is `/release`'s job
@@ -56,7 +54,6 @@ Constraints:
 - `plugins/solopreneur/skills/second-opinion/SKILL.md` (stage 3 + resolution source)
 - `plugins/solopreneur/skills/greenlight/SKILL.md` lines 44-48, 810-823 (keyword token
   parsing precedent), line 337 (the stage-1/stage-2 collision rule to reuse)
-- `plugins/solopreneur/skills/todos-review/SKILL.md` (boundary to draw)
 - `/Users/Hana/Agents/claude/builder/plugins/marketplaces/ponytail/skills/ponytail-review/SKILL.md`
   (tag definitions to reuse verbatim — do not redefine them)
 - `MIGRATION.md` (format of prior rename entries)
@@ -67,10 +64,8 @@ Constraints:
 - `plugins/solopreneur/skills/tech-vetting/` → `plugins/solopreneur/skills/plan-review/` — `git mv`, then rewrite `SKILL.md`
 - `plugins/solopreneur/skills/second-opinion/` — delete the directory
 - `plugins/solopreneur/skills/autopilot/references/pr-subagent-template.md` — lines 56-61, switch to `/plan-review internal`
-- `plugins/solopreneur/skills/todos-babysit/SKILL.md` — lines 477-481 (call site) and 478, 481, 552 (headings / wording)
 - `plugins/solopreneur/skills/autopilot/SKILL.md` — lines 47, 357 (skill list, lifecycle), 273, 281 ("Tech Vetting" in output templates)
 - `plugins/solopreneur/skills/autopilot/references/schemas.md` — line 189
-- `plugins/solopreneur/skills/todos-review/SKILL.md` — lines 4-8, description only: drop the generic spec trigger, state the boundary (todos-review = "should we build it", plan-review = "is this the right way to build it")
 - `plugins/solopreneur/skills/rebuild-skill-index/SKILL.md` — line 22
 - `plugins/solopreneur/skills/session-retro/SKILL.md` — line 166
 - `README.md` — line 54 (delete the `/second-opinion` row), 55 (rename), 93, 95, 236-237, 305-307

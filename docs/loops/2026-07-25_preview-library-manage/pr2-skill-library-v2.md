@@ -85,7 +85,6 @@ redacts; still do not put secrets in HTML).
 ### Out of scope
 
 - No script / asset / test changes in this PR (SKILL.md only).
-- No mvp skill (separate PR).
 - No Phase 5 standalone migration guide file.
 
 ## Files to Read
