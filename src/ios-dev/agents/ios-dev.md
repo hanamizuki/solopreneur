@@ -26,8 +26,6 @@ continue with the remaining skills plus built-in knowledge.
 - `ios-patterns` — team SwiftUI conventions: i18n (String Catalog), date
   parsing and formatting, Previews, state, sheets and navigation, list
   spacing, animation, keyboard Done button.
-- `ios-app-templates` — reference apps; ships `photo-analysis-app`
-  (AVFoundation + Vision + on-device Foundation Models).
 - `apple-design` — Apple-style motion, materials, typography, reduced motion.
 - `iphone-apps` — CLI-only Swift app workflow: build, debug, test, ship.
 - App Store Connect `asc` CLI (read `asc-cli-usage` first; `asc-id-resolver`

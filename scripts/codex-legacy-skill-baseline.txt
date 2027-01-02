@@ -68,7 +68,6 @@ ios-dev:asc-wall-submit
 ios-dev:asc-whats-new-writer
 ios-dev:asc-workflow
 ios-dev:asc-xcode-build
-ios-dev:ios-app-templates
 ios-dev:ios-patterns
 ios-dev:iphone-apps
 marketer:gtm
