@@ -313,13 +313,22 @@ while IFS= read -r plugin; do
   fi
 done < <(jq -r '.plugins[].name' "$CLAUDE_MARKETPLACE")
 # `plugin install` exits 0 even when a dependency is missing and the plugin
-# cannot load; only the listing shows it.
-if ! load_errors="$(CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" claude plugin list --json \
-  | jq -r '.[] | select(.errors) | "\(.id): \(.errors | join("; "))"')"; then
+# cannot load. Only the listing shows it, so require every published plugin to
+# be listed, enabled, and free of load errors.
+if ! not_loaded="$(CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" claude plugin list --json \
+  | jq -r --slurpfile marketplace "$CLAUDE_MARKETPLACE" '
+    . as $listed
+    | $marketplace[0]
+    | .name as $source
+    | .plugins[]
+    | "\(.name)@\($source)" as $id
+    | ($listed | map(select(.id == $id)) | first) as $entry
+    | select(($entry.enabled | not) or $entry.errors)
+    | "\($id): \(($entry.errors // ["not listed or not enabled"]) | join("; "))"')"; then
   echo "error: cannot read the Claude plugin listing" >&2
   fail=1
-elif [[ -n "$load_errors" ]]; then
-  printf 'error: installed plugin does not load: %s\n' "$load_errors" >&2
+elif [[ -n "$not_loaded" ]]; then
+  printf 'error: installed plugin does not load: %s\n' "$not_loaded" >&2
   fail=1
 fi
 

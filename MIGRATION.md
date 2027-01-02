@@ -34,7 +34,9 @@ upstream source instead, the `asc` plugin in the `rorkai` marketplace
 
 ```bash
 claude plugin marketplace add rorkai/app-store-connect-cli-skills
+claude plugin marketplace update rorkai   # refreshes a copy you added earlier
 claude plugin install asc@rorkai
+claude plugin update asc@rorkai           # updates a copy you installed earlier
 claude plugin marketplace update solopreneur
 claude plugin update ios-dev@solopreneur
 ```
@@ -43,7 +45,8 @@ Then start a new session.
 
 If you update `ios-dev` first, all of it stops loading, including the `ios-dev`
 agent and `ios-patterns`, and `claude plugin list` shows an error for the
-missing dependency `asc@rorkai`. The first two commands fix it.
+missing dependency `asc@rorkai`. Adding the marketplace and installing
+`asc@rorkai` fixes it.
 
 The Codex `ios-dev` package never included these skills, so nothing changes
 there.

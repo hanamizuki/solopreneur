@@ -387,9 +387,10 @@ claude plugin marketplace update solopreneur
 # Update core
 claude plugin update solopreneur@solopreneur
 
-# ios-dev 0.4.16 or earlier: add its new dependency before updating it
-claude plugin marketplace add rorkai/app-store-connect-cli-skills
-claude plugin install asc@rorkai
+# ios-dev only: update its dependency first. On 0.4.16 or earlier, follow
+# MIGRATION.md instead, or ios-dev stops loading.
+claude plugin marketplace update rorkai
+claude plugin update asc@rorkai
 
 # Repeat for every installed role, for example:
 claude plugin update marketer@solopreneur
