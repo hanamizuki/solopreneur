@@ -316,3 +316,19 @@ test('the result schema the script enforces is the one the template shows the ag
   assert.ok(block, 'RESULT_SCHEMA block not found in the template');
   assert.deepEqual(calls[1].opts.schema, JSON.parse(block[1]));
 });
+
+test('only the commit greenlight passed can reach the merge', () => {
+  // The Review Suffix is the one text both hosts run: Claude Code's review agent
+  // and the single Codex V1 child.
+  const suffix = template.match(/^## Review Suffix\n\n```\n([\s\S]*?)^```$/m)?.[1];
+  assert.ok(suffix, 'Review Suffix block not found in the template');
+  const [review, gate] = suffix.split(/^### [67]\. .*$/m);
+
+  assert.match(review, /^ +REVIEWED_SHA=<headSha>$/m, 'the review step records what was reviewed');
+  // CI and merge are pinned to that value. Reading HEAD again here is how a CI
+  // fix nobody reviewed used to be merged.
+  assert.doesNotMatch(gate, /SHA=\$\(git rev-parse HEAD\)/);
+  assert.match(gate, /must equal\s+`REVIEWED_SHA`/);
+  assert.match(gate, /`\/merge-pr expect-head <REVIEWED_SHA>`/);
+  assert.match(gate, /After pushing the fix,\s+go back to Step 5/);
+});

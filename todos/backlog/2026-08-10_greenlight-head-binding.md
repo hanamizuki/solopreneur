@@ -82,3 +82,19 @@ the PR's head on GitHub, which covers the local CLI rule above. What is left her
 is binding a verdict to the commit it is about, and to the range: a bot reads the
 diff on the PR page, which can start from an older merge base than the one resolved
 here (1 of 494 open PRs, measured 2026-12-24).
+
+## The merge side
+
+Done separately (2027-01-02), one layer outside this todo: once Greenlight has
+passed, the head can no longer change on the way to the merge. Autopilot's
+`Review Suffix`, which both hosts run, records the `headSha` of Greenlight's last
+range check as `REVIEWED_SHA`, pins the CI wait to it, and calls
+`/merge-pr expect-head <REVIEWED_SHA>`. A head that moved after the pass,
+including Autopilot's own CI fix, goes back through Greenlight first. Running out
+of rounds is not a pass.
+
+What is left is everything inside the loop, as described above: `REVIEWED_SHA` is
+the commit Greenlight ended on, not proof that the gate's verdict was about that
+commit. A late verdict on an older commit can still end the loop, and would then
+vouch for the newer one. A person who runs `/greenlight` and then `/merge-pr` by
+hand gets no binding unless they pass `expect-head` themselves.

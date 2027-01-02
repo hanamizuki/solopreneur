@@ -731,11 +731,15 @@ Determine whether to run **PR mode** or **Uncommitted mode** based on current re
 CURRENT_BRANCH=$(git branch --show-current)
 HAS_UNCOMMITTED=$(git status --porcelain | grep -q . && echo yes || echo no)
 # Probe PR existence for current branch (stderr suppressed; no PR → non-zero exit)
-if gh pr view --json number,state >/tmp/gl-pr.json 2>/dev/null; then
+# No file: several runs review different PRs at once, and a shared path would hand
+# one of them another's PR number.
+if PR_INFO=$(gh pr view --json number,state --jq '"\(.number) \(.state)"' 2>/dev/null); then
   PR_EXISTS=yes
-  PR_STATE=$(jq -r .state /tmp/gl-pr.json)
+  PR_NUMBER=${PR_INFO%% *}
+  PR_STATE=${PR_INFO#* }
 else
   PR_EXISTS=no
+  PR_NUMBER=none
   PR_STATE=none
 fi
 # Peek at args (case-insensitive) for the `post-commit` keyword — it forces
@@ -743,7 +747,7 @@ fi
 # RAW_ARGS = the args string from the skill invocation; the orchestrator must
 # export this before evaluating the snippet.
 HAS_POST_COMMIT_ARG=$(echo "$RAW_ARGS" | grep -iq "post-commit" && echo true || echo false)
-echo "BRANCH=$CURRENT_BRANCH UNCOMMITTED=$HAS_UNCOMMITTED PR=$PR_EXISTS/$PR_STATE POST_COMMIT_ARG=$HAS_POST_COMMIT_ARG"
+echo "BRANCH=$CURRENT_BRANCH UNCOMMITTED=$HAS_UNCOMMITTED PR=$PR_EXISTS/$PR_STATE PR_NUMBER=$PR_NUMBER POST_COMMIT_ARG=$HAS_POST_COMMIT_ARG"
 ```
 
 **Override:**
@@ -812,7 +816,7 @@ If `MODE=post-commit`, skip PR-mode pre-flight Step 2 below; do Argument Parsing
 
 ### Step 2: PR mode pre-flight (MODE=pr only)
 
-1. PR info already recorded in Step 1 (`/tmp/gl-pr.json`). Confirm state is `OPEN`; if not, stop.
+1. Step 1 printed the PR number and state. Confirm state is `OPEN`; if not, stop.
 
 2. Confirm working directory is clean:
    ```bash
@@ -820,7 +824,7 @@ If `MODE=post-commit`, skip PR-mode pre-flight Step 2 below; do Argument Parsing
    ```
    If uncommitted changes exist, ask the user whether to commit first.
 
-3. Record the PR number and repo owner/name (from `gh repo view --json owner,name`).
+3. Record the PR number Step 1 printed and the repo owner/name (from `gh repo view --json owner,name`).
 
 4. Read reviewer fallback config:
    ```bash

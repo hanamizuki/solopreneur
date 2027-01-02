@@ -238,45 +238,56 @@ the halt payload) and the payload's path into `error` — the Orchestrator
 matches that literal: it retries `reason_class: transient-dependency` and
 blocks on the others.
 
+Only two endings are a pass: greenlight's clean pass and its push-back exit. The
+moment it reports one, record the commit that was reviewed — the full `headSha`
+its last range check (`pr-range.mjs`) printed:
+
+    REVIEWED_SHA=<headSha>
+
+Do not read `HEAD` or the PR again for it: a commit that arrived since then is
+one nobody reviewed. Write the value out in every later command; shell variables
+do not survive between calls. Any other ending is a halt, and that includes
+running out of rounds right after a fix was pushed: no reviewer saw that fix.
+
 ### 6. CI Check + Merge
-After the final push (greenlight may have pushed fix commits in Step 5),
-capture the exact commit CI must pass for — the pushed head SHA:
-
-    PUSHED_SHA=$(git rev-parse HEAD)
-
-Wait for CI pinned to that SHA, for about 10 minutes. No result is trusted
-until it reflects `PUSHED_SHA` — a just-pushed commit whose CI has not
-registered yet must never inherit an earlier commit's green.
+Only `REVIEWED_SHA` may be merged. Wait for CI pinned to that SHA, for about 10
+minutes. No result is trusted until it reflects `REVIEWED_SHA` — a just-pushed
+commit whose CI has not registered yet must never inherit an earlier commit's
+green.
 
 Poll inside the shell, never one model turn per check: each shell call (on
 Claude Code, set the Bash `timeout` to 170000) loops the
 two reads below every 30 seconds and returns as soon as the outcome is decided
 or after about 150 seconds; call it again while the outcome is still pending —
-at most 4 calls per pushed SHA (the 10 minutes).
+at most 4 calls per `REVIEWED_SHA` (the 10 minutes).
 (Every model turn re-reads your whole context, and Claude Code moves a
 foreground command to the background once it has run for 180 seconds.)
 
     END=$(( $(date +%s) + 150 ))
-    # decided = head caught up AND checks reported AND (a check failed OR none still pending)
+    # decided = the PR head is not REVIEWED_SHA, OR checks reported AND (a check failed OR none still pending)
     until <outcome decided>; do
       LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
       sleep $(( LEFT < 30 ? LEFT : 30 ))
     done
 
-- Confirm the PR head has caught up first:
+- Check the PR head first:
   `gh pr view {PR_NUMBER} --json headRefOid --jq '.headRefOid'` must equal
-  `PUSHED_SHA`. Until it does, keep polling (do not read checks against a stale
-  head SHA).
+  `REVIEWED_SHA`. A read that fails or prints nothing is pending. Any other SHA
+  means the PR moved after the review, whoever pushed: go back to Step 5 and run
+  greenlight again. If that happens a second time, stop — somebody else is
+  working on this branch.
 - Then read `gh pr checks {PR_NUMBER}`. **"No checks reported yet" for
-  `PUSHED_SHA` is treated as pending — keep polling, never as success.**
+  `REVIEWED_SHA` is treated as pending — keep polling, never as success.**
   Absence of checks is never a pass.
-- All checks green for `PUSHED_SHA` → invoke /merge-pr skill (which
-  re-verifies the same head-SHA gate before merging).
+- All checks green for `REVIEWED_SHA` → invoke `/merge-pr expect-head <REVIEWED_SHA>`
+  with the full SHA. It re-verifies CI itself, and stops before changing anything
+  when the PR head is another commit; treat that stop as a moved head, as above.
 - Any check failed (even while others are still running) → read CI log,
-  attempt one fix. After pushing the fix,
-  re-capture `PUSHED_SHA=$(git rev-parse HEAD)` and restart this gate from the
-  headRefOid check — the new commit needs its own CI and must never inherit the
-  old SHA's result. If still failing → stop
+  attempt one fix, once per PR. After pushing the fix,
+  go back to Step 5: run greenlight again with the same arguments, record the
+  new `REVIEWED_SHA`, then restart this gate. The fix is a commit no reviewer has
+  seen, and its CI must never inherit the old SHA's result. This planned return
+  does not count as a moved head. If CI fails again → stop
 - Still pending after the 4th call (about 10 minutes) → stop; do not merge.
 - A repo with **zero CI configured** is indistinguishable from "checks not
   registered yet" at this poll, so autopilot deliberately keeps treating it as
@@ -301,7 +312,7 @@ Result JSON:
   "status": "success | failed | blocked",
   "github_number": <PR number or null>,
   "review_summary": {
-    "rounds": <number of review rounds>,
+    "rounds": <number of review rounds, over every greenlight run of this PR>,
     "fixed": <number of items fixed>,
     "pushed_back": <number of items pushed back>
   },
