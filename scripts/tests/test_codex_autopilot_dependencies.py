@@ -64,6 +64,8 @@ if name == "git":
         print(".git/worktrees/feature")
     elif args[:2] == ["diff", "--quiet"]:
         raise SystemExit(1 if scenario == "dirty" else 0)
+    elif args[:2] == ["remote", "get-url"]:
+        print("https://github.com/acme/widgets.git")
     elif args[0] == "ls-remote":
         print("old-sha\\trefs/heads/feature")
     raise SystemExit(0)
@@ -78,8 +80,8 @@ if args[:2] == ["pr", "view"]:
         print("new-sha" if scenario == "moved" else "old-sha")
     elif field == "state,headRefOid":
         print("MERGED old-sha")
-    elif field == "headRefName,isCrossRepository":
-        print("fork=false feature")
+    elif field == "headRefName,headRepositoryOwner,headRepository":
+        print("acme/widgets feature")
 elif args and args[0] == "api":
     joined = " ".join(args)
     if "check-runs" in joined:

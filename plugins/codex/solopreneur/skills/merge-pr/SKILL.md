@@ -115,8 +115,9 @@ done | while IFS=$'\t' read -r wt br; do
   [[ "$br" = "main" || "$br" = "master" ]] && continue
 
   # One query for every state, so a failed call can never read as "no open PR".
-  PRS=$(gh pr list --state all --head "$br" --limit 1000 --json state,headRefOid,number,isCrossRepository \
-    --jq '.[] | "\(.state) \(.headRefOid) fork=\(.isCrossRepository) #\(.number)"') \
+  PRS=$(gh pr list --state all --head "$br" --limit 1000 \
+    --json state,headRefOid,headRepositoryOwner,headRepository,number \
+    --jq '.[] | "\(.state) \(.headRefOid) \(.headRepositoryOwner.login)/\(.headRepository.name) #\(.number)"') \
     || { echo "Kept $wt ($br): could not list its PRs."; continue; }
   # Still open (possibly a reused branch name), or never merged: not stale.
   [[ "$PRS" == *MERGED* && "$PRS" != *OPEN* ]] || continue
@@ -125,6 +126,7 @@ done | while IFS=$'\t' read -r wt br; do
     || { echo "Kept $wt ($br): could not read its branch tip."; continue; }
   MERGED_PR=$(grep -m 1 "^MERGED $TIP " <<<"$PRS") \
     || { echo "Kept $wt ($br): its tip $TIP is not what was merged."; continue; }
+  read -r _ _ HEAD_REPO PR_REF <<<"$MERGED_PR"
   CHANGES=$(git -C "$wt" status --porcelain --untracked-files=all) \
     || { echo "Kept $wt ($br): could not read its status."; continue; }
   [ -z "$CHANGES" ] \
@@ -136,19 +138,22 @@ done | while IFS=$'\t' read -r wt br; do
     || { echo "Kept $wt ($br): could not list the worktrees."; continue; }
   [[ "$WORKTREES" != *"worktree $wt/"* ]] \
     || { echo "Kept $wt ($br): another worktree lives inside it."; continue; }
-  [ "$(grep -cxF "branch refs/heads/$br" <<<"$WORKTREES")" = 1 ] \
-    || { echo "Kept $wt ($br): another worktree has the same branch checked out."; continue; }
 
-  echo "Cleaning up stale worktree: $wt (branch: $br, PR #${MERGED_PR##*#} merged)"
+  echo "Cleaning up stale worktree: $wt (branch: $br, PR $PR_REF merged)"
   git worktree remove "$wt" \
     || { echo "Kept $wt ($br), at least in part: git stopped with the error above. Its branches stay."; continue; }
+  # `update-ref` deletes a branch even where it is checked out. Asked only now,
+  # because another session may have checked it out during the removal.
+  WORKTREES=$(git worktree list --porcelain) && ! grep -qxF "branch refs/heads/$br" <<<"$WORKTREES" \
+    || { echo "Kept branch $br: it is, or may be, checked out in another worktree."; continue; }
   # Compare-and-delete: a commit another session made since TIP was read survives.
   git update-ref -d "refs/heads/$br" "$TIP" \
     || { echo "Kept branch $br: it moved past $TIP."; continue; }
   git config --remove-section "branch.$br" 2>/dev/null
 
-  [[ "$MERGED_PR" == *" fork=true "* ]] \
-    && { echo "Left origin alone for $br: the PR's branch is in another repository."; continue; }
+  # A branch of that name on origin is not the PR's, even at the same commit.
+  [[ "${PUSH_URL%.git}" == *[/:]"$HEAD_REPO" ]] \
+    || { echo "Left origin alone for $br: the PR's branch is in another repository."; continue; }
   # The lease makes the remote do the same comparison.
   REMOTE_REF=$(git ls-remote --heads "$PUSH_URL" "refs/heads/$br") \
     || { echo "Kept remote branch $br: could not read it."; continue; }
@@ -265,6 +270,7 @@ PLANS_DIR="${PLANS_DIR:-docs/solopreneur/plans}"
 
 BRANCH=$(git branch --show-current)
 PLAN_FILE=""
+MARKER="Plan-Branch: $BRANCH"
 for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
   [ -d "$root" ] || continue
   while IFS= read -r match; do
@@ -276,7 +282,7 @@ for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
     fi
     PLAN_FILE="$match"
     break 2
-  done <<<"$(grep -lxF "Plan-Branch: ${BRANCH}" "$root"/*.md 2>/dev/null)"
+  done <<<"$(grep -lxF -e "$MARKER" -e "$MARKER"$'\r' "$root"/*.md 2>/dev/null)"
 done
 
 if [ -z "$PLAN_FILE" ]; then
@@ -306,7 +312,6 @@ left out of the commit.
 PLAN_COMMIT=""
 
 if [ -n "$PLAN_FILE" ] && [ -f "$PLAN_FILE" ]; then
-  BEFORE=$(git rev-parse HEAD)
   TRACKED=$(git ls-files -- "$PLAN_FILE" 2>/dev/null)
   PLAN_TARGET="$PLAN_FILE"
   if [ -n "$TRACKED" ] && [ -n "$DOING" ] && [ -n "$DONE_DIR" ] && [[ "$PLAN_FILE" == "$DOING"/* ]]; then
@@ -314,8 +319,8 @@ if [ -n "$PLAN_FILE" ] && [ -f "$PLAN_FILE" ]; then
   fi
 
   # Whatever can refuse, refuses before the file is written.
-  if [ -n "$TRACKED" ] && [ -n "$EXPECT_HEAD" ] && [ "$BEFORE" != "$EXPECT_HEAD" ]; then
-    echo "The local branch is at $BEFORE, not at the expected $EXPECT_HEAD, so the plan commit would carry unreviewed commits — stopping, nothing was written."
+  if [ -n "$TRACKED" ] && [ -n "$EXPECT_HEAD" ] && [ "$(git rev-parse HEAD)" != "$EXPECT_HEAD" ]; then
+    echo "The local branch is not at the expected $EXPECT_HEAD, so the plan commit would carry unreviewed commits — stopping, nothing was written."
     exit 1
   fi
   if [ -n "$TRACKED" ] && ! git diff --quiet HEAD -- "$PLAN_FILE"; then
@@ -391,37 +396,28 @@ PYEOF
       git mv -- "$PLAN_FILE" "$PLAN_TARGET" \
         || { echo "Could not move $PLAN_FILE — stopping, nothing was committed."; exit 1; }
     fi
-    SUBJECT="docs: close out the plan of PR #${PR_NUMBER}"
     if ! git diff --quiet HEAD -- "$PLAN_FILE" "$PLAN_TARGET"; then
       # The pathspec keeps anything else that is staged out of the commit.
-      git commit -m "$SUBJECT" -- "$PLAN_FILE" "$PLAN_TARGET" \
+      git commit -m "docs: close out the plan of PR #${PR_NUMBER}" -- "$PLAN_FILE" "$PLAN_TARGET" \
         || { echo "Could not commit the plan — stopping. The edit is still in the working tree."; exit 1; }
       PLAN_COMMIT=$(git rev-parse HEAD)
-      # The lease refuses when the PR branch was rewound after the preflight, where
-      # a plain push would bring the dropped commits back. It cannot rewrite
-      # anything: the check above proved our parent is EXPECT_HEAD.
-      if ! git push ${EXPECT_HEAD:+--force-with-lease="$BRANCH:$EXPECT_HEAD"}; then
-        # Another session may have built on the commit while the push ran.
-        if [ "$(git rev-parse HEAD)" != "$PLAN_COMMIT" ] \
-          || [ -n "$(git status --porcelain --untracked-files=all -- "$PLAN_FILE" "$PLAN_TARGET")" ]; then
-          echo "Could not push the plan commit $PLAN_COMMIT. It is still on the local branch, because there is newer work on top of it — stopping."
-          exit 1
-        fi
-        git reset --quiet --soft "$BEFORE" \
-          && git restore --source="$BEFORE" --staged --worktree -- "$PLAN_FILE" "$PLAN_TARGET" \
-          && echo "Could not push the plan commit — undone locally, stopping." \
-          || echo "Could not push the plan commit, and could not undo it locally either — stopping."
+      # With expect-head, a PR branch rewound since the preflight has to stay so.
+      # git silently ignores a lease that names any ref but the one it updates. This
+      # one rewrites nothing: the check above proved our parent is EXPECT_HEAD.
+      if [ -n "$EXPECT_HEAD" ]; then
+        PUSH_REF=$(git rev-parse --symbolic-full-name '@{push}') \
+          && git push --force-with-lease="${PUSH_REF#refs/remotes/*/}:$EXPECT_HEAD"
+      else
+        git push
+      fi || {
+        echo "Could not push the plan commit $PLAN_COMMIT, which stays on the local branch — stopping. Look into the error above, push the commit, then run /merge-pr again (with expect-head $PLAN_COMMIT if the head is pinned)."
         exit 1
-      fi
+      }
     elif [ -n "$(git log --format=%H '@{push}..HEAD' -- "$PLAN_FILE" 2>/dev/null)" ]; then
-      # An earlier run was cut off between this commit and its push. Unpushed, the
-      # PR would merge without it. Any other unpushed commit would go out with it.
-      if [ "$(git log --format='%P %s' '@{push}..HEAD')" != "$(git rev-parse '@{push}') $SUBJECT" ]; then
-        echo "The branch has unpushed commits besides the plan commit — push or drop them first. Stopping."
-        exit 1
-      fi
-      git push || { echo "Could not push the plan commit this branch already has — stopping."; exit 1; }
-      PLAN_COMMIT=$(git rev-parse HEAD)
+      # Left by a run whose push failed. The PR would merge without it, and a push
+      # from here could take other unpushed commits along.
+      echo "The local branch has unpushed commits with changes to $PLAN_FILE — push or drop them first. Stopping."
+      exit 1
     fi
   fi
 fi
@@ -430,8 +426,8 @@ echo "PLAN_COMMIT=$PLAN_COMMIT"
 
 Once this has pushed a commit, `PLAN_COMMIT` is the PR's head. If a later step
 stops, say so in the report: a plain `/merge-pr` carries on from there, while a
-caller that pins the head has to pass `expect-head <PLAN_COMMIT>`, because the
-old SHA will be refused.
+caller that pins the head has to pass `expect-head <PLAN_COMMIT>`. If the push
+itself failed, report that the commit exists only locally.
 
 ### Step 4: CI gate — merge only when checks for the head SHA are green
 
@@ -598,25 +594,26 @@ for DELAY in 0 5 5; do
   case "$STATE" in "MERGED "*) break ;; esac
 done
 echo "PR state: ${STATE:-unreadable}"
-if [ -z "$STATE" ]; then
-  echo "Outcome unknown: the PR could not be read back, and it may have merged. Look at it before running anything again."
-  exit 1
+# Where a merge queue is required, gh may have enabled auto-merge instead, and that
+# would take whatever head comes later. Failing here is normal: nothing was pending.
+if [[ "$STATE" != "MERGED "* ]] && gh pr merge "$PR_NUMBER" --disable-auto >/dev/null 2>&1; then
+  echo "Switched off the PR's pending auto-merge."
 fi
-if [ "$STATE" != "MERGED $HEAD_SHA" ]; then
-  echo "Not merged at $HEAD_SHA — stopping. With a merge queue, the PR may be waiting in it."
-  exit 1
-fi
+[ -n "$STATE" ] \
+  || { echo "Outcome unknown: the PR could not be read back, and it may have merged. Look at it before running anything again."; exit 1; }
+[ "$STATE" = "MERGED $HEAD_SHA" ] \
+  || { echo "Not merged at $HEAD_SHA — stopping. With a merge queue, the PR may be waiting in it."; exit 1; }
 
 # From here on the merge stands; whatever fails below is cleanup debt.
 # The PR's own name for the branch; the local one can differ.
 REMOTE_BRANCH_STATUS="kept (could not read it — manual cleanup required)"
-PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefName,isCrossRepository --jq '"fork=\(.isCrossRepository) \(.headRefName)"')
+PUSH_URL=$(git remote get-url --push origin)
+PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefName,headRepositoryOwner,headRepository \
+  --jq '"\(.headRepositoryOwner.login)/\(.headRepository.name) \(.headRefName)"')
 PR_BRANCH="${PR_HEAD#* }"
-if [[ "$PR_HEAD" == "fork=true "* ]]; then
-  # A branch of that name on origin is somebody else's, even at the same commit.
+if [ -n "$PR_HEAD" ] && [[ "${PUSH_URL%.git}" != *[/:]"${PR_HEAD%% *}" ]]; then
   REMOTE_BRANCH_STATUS="not ours to delete (the PR's branch is in another repository)"
-elif [ -n "$PR_BRANCH" ] \
-  && REMOTE_REF=$(git ls-remote --heads "$(git remote get-url --push origin)" "refs/heads/$PR_BRANCH"); then
+elif [ -n "$PR_HEAD" ] && REMOTE_REF=$(git ls-remote --heads "$PUSH_URL" "refs/heads/$PR_BRANCH"); then
   case "$REMOTE_REF" in
     "") REMOTE_BRANCH_STATUS="already deleted" ;;
     "$HEAD_SHA"*)

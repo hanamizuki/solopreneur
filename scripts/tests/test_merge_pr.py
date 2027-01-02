@@ -26,11 +26,11 @@ SKILL = REPO_ROOT / "skills/solopreneur/merge-pr/SKILL.md"
 GH_STUB = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys
 
-path = os.environ["GH_STATE"]
-state = json.load(open(path))
 args = sys.argv[1:]
 with open(os.environ["CALL_LOG"], "a") as log:
     log.write(json.dumps(args) + "\n")
+path = os.environ["GH_STATE"]
+state = json.load(open(path))
 
 
 def option(name, default=None):
@@ -56,6 +56,8 @@ elif kind == ["pr", "view"]:
     if not state["prs"]:
         sys.exit("no pull requests found")
     answer(state["prs"][0])
+elif "--disable-auto" in args:
+    sys.exit(0 if state.get("auto") else "Can't disable auto-merge for this pull request")
 elif kind == ["pr", "merge"]:
     state["prs"][0].update(state.get("merge_result", {"state": "MERGED"}))
     json.dump(state, open(path, "w"))
@@ -112,7 +114,7 @@ class MergePrCase:
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.repo = self.root / "repo"
-        self.origin = self.root / "origin.git"
+        self.origin = self.root / "acme/widgets.git"
         stubs = self.root / "bin"
         stubs.mkdir()
         (self.root / "home").mkdir()
@@ -169,11 +171,11 @@ class MergePrCase:
         self.git("push", "-q", "-u", "origin", branch, cwd=path)
         return path, head
 
-    def gh(self, *prs: tuple[int, str, str, str], fork: bool = False, **extra: object) -> None:
+    def gh(self, *prs: tuple[int, str, str, str], head_repo: str = "acme/widgets", **extra: object) -> None:
         keys = ("number", "state", "headRefName", "headRefOid")
-        self.gh_state.write_text(json.dumps(
-            {"prs": [dict(zip(keys, pr)) | {"isCrossRepository": fork} for pr in prs], **extra}
-        ))
+        owner, _, name = head_repo.partition("/")
+        head = {"headRepositoryOwner": {"login": owner}, "headRepository": {"name": name} if name else None}
+        self.gh_state.write_text(json.dumps({"prs": [dict(zip(keys, pr)) | head for pr in prs], **extra}))
 
     def push_to_remote(self, branch: str = "feature") -> str:
         """A commit by somebody else, straight onto the remote branch."""
@@ -300,11 +302,23 @@ class MergePrCase:
         self.assert_kept(path, head, result)
         self.assertIn(f"Kept {path}", result.stdout)
 
-    def test_cleanup_keeps_a_branch_checked_out_twice(self) -> None:
-        path, head = self.worktree()
-        self.git("worktree", "add", "-q", "--force", str(self.root / "second"), "feature")
-        self.gh((7, "MERGED", "feature", head))
-        self.assert_kept(path, head, self.cleanup_run())
+    def test_cleanup_keeps_a_branch_that_is_checked_out_elsewhere(self) -> None:
+        for when in ("from the start", "during the removal"):
+            with self.subTest(checked_out=when):
+                branch = when.split()[0]
+                path, head = self.worktree(branch)
+                second = self.root / f"second {branch}"
+                if when == "from the start":
+                    self.git("worktree", "add", "-q", "--force", str(second), branch)
+                    (second / "notes.txt").write_text("unsaved\n")
+                else:
+                    self.after_git("worktree remove", f"git -C '{self.repo}' worktree add '{second}' {branch}")
+                self.gh((7, "MERGED", branch, head))
+                result = self.cleanup_run()
+                self.assertFalse(path.exists(), result.stdout)
+                self.assertEqual(self.git("rev-parse", "HEAD", cwd=second), head)
+                self.assertEqual((self.local_head(branch), self.remote_head(branch)), (head, head))
+                self.assertIn(f"Kept branch {branch}", result.stdout)
 
     def test_a_branch_that_moves_during_cleanup_survives(self) -> None:
         path, head = self.worktree()
@@ -327,16 +341,19 @@ class MergePrCase:
                 (self.root / "bin/git").unlink()
                 self.assertEqual(self.remote_head(step), theirs)
 
-    def test_a_fork_prs_branch_is_not_looked_for_on_origin(self) -> None:
+    def test_origin_is_left_alone_when_the_pr_branch_lives_elsewhere(self) -> None:
         # origin has a branch of the same name at the same commit; it is not the PR's.
-        for step in ("cleanup", "merge"):
-            with self.subTest(step=step):
-                path, head = self.worktree(step)
-                self.gh((42, "MERGED" if step == "cleanup" else "OPEN", step, head), fork=True)
-                result = self.cleanup_run() if step == "cleanup" else self.merge(path, head)
-                self.assertEqual(self.remote_head(step), head, result.stdout)
-                self.assertIn("another repository", result.stdout)
-                self.assertEqual(path.exists(), step == "merge")
+        # A fork, an upstream that is not origin, a name origin's only ends in, a deleted fork.
+        for at, head_repo in enumerate(("someone/widgets", "acme/upstream", "me/widgets", "acme")):
+            for step in ("cleanup", "merge"):
+                with self.subTest(step=step, head_repo=head_repo):
+                    branch = f"{step}-{at}"
+                    path, head = self.worktree(branch)
+                    self.gh((42, "MERGED" if step == "cleanup" else "OPEN", branch, head), head_repo=head_repo)
+                    result = self.cleanup_run() if step == "cleanup" else self.merge(path, head)
+                    self.assertEqual(self.remote_head(branch), head, result.stdout)
+                    self.assertIn("another repository", result.stdout)
+                    self.assertEqual(path.exists(), step == "merge")
 
     def test_cleanup_touches_no_branch_when_the_worktree_cannot_be_removed(self) -> None:
         path, head = self.worktree()
@@ -475,7 +492,9 @@ class MergePrCase:
         # Two records of earlier PRs under this branch name, and a longer name.
         self.commit("todos/done/a-old.md", PLAN)
         self.commit("docs/plans/a-old.md", PLAN.replace("in progress", "lands with PR #7"))
-        self.commit("todos/doing/a-other.md", PLAN.replace("Plan-Branch: feature", "Plan-Branch: feature-two"))
+        other = PLAN.replace("Plan-Branch: feature", "Plan-Branch: feature-two")
+        self.commit("todos/doing/a-other.md", other)
+        self.commit("todos/doing/b-other.md", other.replace("\n", "\r\n"))
         self.git("push", "-q", "origin", "main")
         path, head = self.worktree()
         result, commit = self.consolidate(path)
@@ -483,7 +502,8 @@ class MergePrCase:
         self.assertEqual(self.local_head(), head)
         self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
 
-        head = self.commit("todos/doing/plan.md", PLAN, cwd=path)
+        # Found with Windows line endings too.
+        head = self.commit("todos/doing/plan.md", PLAN.replace("\n", "\r\n"), cwd=path)
         result, commit = self.consolidate(path)
         self.assertEqual(
             self.git("diff", "--no-renames", "--name-only", head, commit, cwd=path).split(),
@@ -518,68 +538,51 @@ class MergePrCase:
         self.assertEqual(self.local_head(), head)
         self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
 
-    def test_a_plan_commit_that_never_got_pushed_is_pushed(self) -> None:
+    def test_a_plan_commit_that_could_not_be_pushed_waits_for_the_user(self) -> None:
         path, head = self.plan_worktree()
-        _, commit = self.consolidate(path)
-        # As left by a run that was killed between the commit and its push.
-        self.git("update-ref", "refs/heads/feature", head, cwd=self.origin)
-        self.git("update-ref", "refs/remotes/origin/feature", head)
         self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
-        self.assertNotEqual(self.consolidate(path)[0].returncode, 0)
+        result, _ = self.consolidate(path)
+        commit = self.local_head()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(commit, result.stdout)
+        self.assertEqual(self.git("rev-parse", f"{commit}^@", cwd=path), head)
+        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
 
+        # Whatever else is unpushed would go out with it, so a re-run does not push.
         self.git("remote", "set-url", "--push", "origin", str(self.origin))
-        result, again = self.consolidate(path)
-        self.assertEqual((result.returncode, again), (0, commit), result.stdout + result.stderr)
-        self.assertEqual(self.remote_head(), commit)
-
-    def test_an_unpushed_plan_commit_takes_no_other_commit_along(self) -> None:
-        path, head = self.plan_worktree()
-        self.consolidate(path)
-        self.git("update-ref", "refs/heads/feature", head, cwd=self.origin)
-        self.git("update-ref", "refs/remotes/origin/feature", head)
-        self.commit("unreviewed.txt", "x\n", cwd=path)
         result, _ = self.consolidate(path)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.remote_head(), head)
+        self.assertEqual((self.remote_head(), self.local_head()), (head, commit))
+
+        self.git("push", "-q", cwd=path)
+        result, again = self.consolidate(path)
+        self.assertEqual((result.returncode, again), (0, ""), result.stdout + result.stderr)
+        self.assertEqual(self.remote_head(), commit)
 
     def test_the_plan_push_does_not_undo_a_rewind_under_expect_head(self) -> None:
         path, head = self.plan_worktree()
         rewound = self.git("rev-parse", "HEAD^", cwd=path)
-        self.after_git("commit", f"git -C '{self.origin}' update-ref refs/heads/feature {rewound}")
-        result, _ = self.consolidate(path, expect=head)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual((self.remote_head(), self.local_head()), (rewound, head))
-        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
-
-    def test_undoing_a_failed_push_spares_newer_work(self) -> None:
-        path, head = self.plan_worktree()
-        self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
-        plan = path / "todos/done/plan.md"
-        for newer in ("commit", "edit"):
-            with self.subTest(newer=newer):
+        self.git("config", "push.default", "upstream")
+        for remote_name in ("feature", "their-name"):
+            with self.subTest(remote_branch=remote_name):
                 self.git("reset", "-q", "--hard", head, cwd=path)
+                self.git("push", "-q", "-u", "origin", f"feature:{remote_name}", cwd=path)
                 shutil.rmtree(self.root / "fired", ignore_errors=True)
-                self.after_git("push", {
-                    "commit": f"git -C '{path}' commit -q --allow-empty -m theirs",
-                    "edit": f"cp '{self.repo}/README.md' '{plan}'",
-                }[newer])
-                result, _ = self.consolidate(path)
+                self.after_git("commit", f"git -C '{self.origin}' update-ref refs/heads/{remote_name} {rewound}")
+                result, _ = self.consolidate(path, expect=head)
                 (self.root / "bin/git").unlink()
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("still on the local branch", result.stdout)
-                subjects = self.git("log", "--format=%s", f"{head}..HEAD", cwd=path).split("\n")
-                ours = "docs: close out the plan of PR #42"
-                self.assertEqual(subjects, ["theirs", ours] if newer == "commit" else [ours])
-                if newer == "edit":
-                    self.assertEqual(plan.read_text(), "base\n")
+                self.assertEqual(self.remote_head(remote_name), rewound)
+                self.assertIn(self.local_head(), result.stdout)
 
-    def test_a_failed_push_leaves_nothing_behind(self) -> None:
+    def test_the_plan_push_needs_a_ref_to_guard_under_expect_head(self) -> None:
         path, head = self.plan_worktree()
-        self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
-        result, _ = self.consolidate(path)
+        # git can push this, but cannot say beforehand which ref it will update.
+        self.git("config", "push.default", "current")
+        self.git("config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+        result, _ = self.consolidate(path, expect=head)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.local_head(), head)
-        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+        self.assertEqual(self.remote_head(), head)
 
     def test_consolidation_refuses_to_overwrite_a_finished_plan(self) -> None:
         path, _ = self.plan_worktree()
@@ -647,8 +650,27 @@ class MergePrCase:
         for name, outcome in outcomes.items():
             with self.subTest(outcome=name):
                 self.gh((42, "OPEN", "feature", head), **outcome)
-                self.assertNotEqual(self.merge(path, head).returncode, 0)
+                result = self.merge(path, head)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("auto-merge", result.stdout)
                 self.assertEqual(self.remote_head(), head)
+
+    def test_no_auto_merge_stays_behind_when_the_pr_did_not_merge(self) -> None:
+        path, head = self.worktree()
+        disable = ["pr", "merge", "42", "--disable-auto"]
+        outcomes = {
+            "still open": ({"merge_result": {"state": "OPEN"}, "auto": True}, True),
+            "unreadable": ({"after_merge": f"rm '{self.gh_state}'"}, True),
+            "merged at another head": ({"merge_result": {"headRefOid": "d" * 40, "state": "MERGED"}}, False),
+        }
+        for name, (outcome, expected) in outcomes.items():
+            with self.subTest(outcome=name):
+                self.call_log.unlink(missing_ok=True)
+                self.gh((42, "OPEN", "feature", head), **outcome)
+                result = self.merge(path, head)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(disable in self.calls("pr", "merge"), expected)
+                self.assertEqual("auto-merge" in result.stdout, "auto" in outcome, result.stdout)
 
     def test_an_unreadable_outcome_is_not_called_a_failed_merge(self) -> None:
         path, head = self.worktree()
