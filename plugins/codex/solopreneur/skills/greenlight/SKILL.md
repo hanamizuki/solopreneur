@@ -1791,7 +1791,8 @@ findings arrive next round" promises.
 **The fix subagent pushes, and it does so at the end of the previous round** — so
 "before the push" cannot mean "at the top of this step" for any round after the
 first. Capture the ceilings at the last moment before anything can push: round 1
-here, every later round in [Step 3](#step-3-process-feedback-via-subagent),
+here (unless the caller kept an earlier run's ceilings for it: use those), every
+later round in [Step 3](#step-3-process-feedback-via-subagent),
 immediately **before** dispatching the fix subagent. Re-capturing here on a later
 round would defeat the whole ordering, because the subagent's push already
 happened:
@@ -2454,8 +2455,9 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 - All suggestions this round were already pushed back in previous rounds (same file + same topic)
 - Or all suggestions this round were evaluated as not worth fixing (with solid technical reasoning)
 - Stop fixing — end the loop, but only when this round triggered its reviewers
-  (Step 1), its gate has responded, and nothing was pushed since; otherwise the loop
-  ends on a commit the gate never judged. If only the gate's answer is missing
+  (Step 1), its gate has given a verdict, and nothing was pushed since; otherwise the
+  loop ends on a commit the gate never judged. A quota notice is not a verdict:
+  handle the round as `quota`. If only the gate's answer is missing
   (another reviewer's finding closed the window first), resume this round's wait in
   Step 2 for the rest of its budget. Feedback that was already on the PR before any
   trigger, or a push-back that pushed even a code comment, returns to Step 1
