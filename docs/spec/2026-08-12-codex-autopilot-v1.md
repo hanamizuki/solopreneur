@@ -48,7 +48,7 @@ commit Greenlight ended on, and merges only that commit. It emits only the
 existing result object. The parent rejects malformed output and independently binds the
 reported pull request's `headRefOid` to the exact child worktree head, then
 confirms its head name, base, merged state, merge commit, and remote-base
-ancestry before cleanup. It independently verifies remote-branch deletion on
+ancestry before cleanup. It then deletes the remote branch on
 the same push target with an exact-head lease and
 reports exact cleanup debt without rewriting a verified merge as failure.
 

@@ -249,6 +249,9 @@ every later command; shell variables do not survive between calls. Any other
 ending is a halt: report `blocked`. That includes running out of rounds right
 after a fix was pushed, because no reviewer saw that fix.
 
+Greenlight ends by asking whether to merge the PR. Do not act on that question: the
+merge happens only in Step 6, after CI.
+
 Keep the three cursor ceilings of that run's last round as well. When Step 6 sends
 you back here, the new greenlight run uses them in its first round instead of
 taking new ones: a push wakes the automatic reviewers, and new ceilings would count
@@ -270,7 +273,7 @@ foreground command to the background once it has run for 180 seconds.)
 
     END=$(( $(date +%s) + 150 ))
     # decided = the head read returned another SHA, OR it returned REVIEWED_SHA
-    #           AND checks reported AND (a check failed OR none still pending)
+    #           AND checks reported AND (a check failed or was cancelled OR none still pending)
     until <outcome decided>; do
       LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
       sleep $(( LEFT < 30 ? LEFT : 30 ))
@@ -286,8 +289,9 @@ foreground command to the background once it has run for 180 seconds.)
 - Then read `gh pr checks {PR_NUMBER}`. **"No checks reported yet" for
   `REVIEWED_SHA` is treated as pending — keep polling, never as success.**
   Absence of checks is never a pass.
-- All checks green for `REVIEWED_SHA` (skipped ones count as green) → merge, as below.
-- Any check failed (even while others are still running) → read the PR head again:
+- Every check for `REVIEWED_SHA` passed or was skipped (`gh`'s `pass` and `skipping`
+  buckets) → merge, as below. Nothing else is green.
+- Any check failed or was cancelled (even while others are still running) → read the PR head again:
   if it moved, the failure may be another commit's, so handle the moved head as
   above. Otherwise read the CI log and attempt one fix, once in this run:
   - A code fix. After pushing the fix, go back to Step 5, run greenlight again with
