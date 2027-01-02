@@ -56,14 +56,14 @@ elif kind == ["pr", "view"]:
     if not state["prs"]:
         sys.exit("no pull requests found")
     answer(state["prs"][0])
-elif "--disable-auto" in args:
-    sys.exit(0 if state.get("auto") else "Can't disable auto-merge for this pull request")
 elif kind == ["pr", "merge"]:
     state["prs"][0].update(state.get("merge_result", {"state": "MERGED"}))
     json.dump(state, open(path, "w"))
     if "after_merge" in state:
         subprocess.run(state["after_merge"], shell=True, check=True, capture_output=True)
     sys.exit(state.get("merge_exit", 0))
+elif kind == ["api", "graphql"]:
+    answer({"data": {"repository": {"pullRequest": {"isMergeQueueEnabled": state.get("queue", False)}}}})
 elif args[0] == "api" and "check-runs" in " ".join(args):
     print('[{"total_count":1,"check_runs":[{"status":"completed","conclusion":"success","name":"unit"}]}]')
 elif args[0] == "api":
@@ -193,14 +193,18 @@ class MergePrCase:
             capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
         )
 
-    def after_git(self, subcommand: str, then: str) -> None:
-        """Run `then` once, right after git first runs `subcommand`: a concurrent session."""
+    def race_git(self, subcommand: str, then: str, before: bool = False) -> None:
+        """Run `then` once, next to git's first `subcommand` (a regex): a concurrent session."""
         real = shutil.which("git")
         wrapper = self.root / "bin/git"
+        shutil.rmtree(self.root / "fired", ignore_errors=True)
+        race = (
+            f"if grep -qE ' {subcommand} ' <<<\" $* \" && mkdir '{self.root}/fired' 2>/dev/null; then\n"
+            f'  {then.replace("git ", real + " ", 1)} >/dev/null 2>&1\nfi\n'
+        )
+        wrapper.unlink(missing_ok=True)
         wrapper.write_text(
-            f'#!/bin/bash\n"{real}" "$@"; rc=$?\n'
-            f'if [[ " $* " == *" {subcommand} "* ]] && mkdir "{self.root}/fired" 2>/dev/null; then\n'
-            f'  {then.replace("git ", real + " ", 1)} >/dev/null 2>&1\nfi\nexit $rc\n'
+            "#!/bin/bash\n" + (race if before else "") + f'"{real}" "$@"; rc=$?\n' + ("" if before else race) + "exit $rc\n"
         )
         wrapper.chmod(0o755)
 
@@ -303,7 +307,7 @@ class MergePrCase:
         self.assertIn(f"Kept {path}", result.stdout)
 
     def test_cleanup_keeps_a_branch_that_is_checked_out_elsewhere(self) -> None:
-        for when in ("from the start", "during the removal"):
+        for when in ("from the start", "right before the deletion"):
             with self.subTest(checked_out=when):
                 branch = when.split()[0]
                 path, head = self.worktree(branch)
@@ -312,7 +316,8 @@ class MergePrCase:
                     self.git("worktree", "add", "-q", "--force", str(second), branch)
                     (second / "notes.txt").write_text("unsaved\n")
                 else:
-                    self.after_git("worktree remove", f"git -C '{self.repo}' worktree add '{second}' {branch}")
+                    checkout = f"git -C '{self.repo}' worktree add '{second}' {branch}"
+                    self.race_git("update-ref -d", checkout, before=True)
                 self.gh((7, "MERGED", branch, head))
                 result = self.cleanup_run()
                 self.assertFalse(path.exists(), result.stdout)
@@ -320,11 +325,23 @@ class MergePrCase:
                 self.assertEqual((self.local_head(branch), self.remote_head(branch)), (head, head))
                 self.assertIn(f"Kept branch {branch}", result.stdout)
 
+    def test_cleanup_keeps_a_branch_when_it_cannot_tell_who_has_it(self) -> None:
+        path, head = self.worktree()
+        self.gh((7, "MERGED", "feature", head))
+        broken = self.root / "broken-git"
+        broken.write_text(f'#!/bin/bash\n[ "$1 $2" = "worktree list" ] && exit 1\nexec "{shutil.which("git")}" "$@"\n')
+        broken.chmod(0o755)
+        self.race_git("worktree remove", f"mv '{broken}' '{self.root}/bin/git'")
+        result = self.cleanup_run()
+        (self.root / "bin/git").unlink()
+        self.assertEqual((self.local_head(), self.remote_head()), (head, head), result.stdout)
+        self.assertIn("Kept branch feature", result.stdout)
+
     def test_a_branch_that_moves_during_cleanup_survives(self) -> None:
         path, head = self.worktree()
         self.gh((7, "MERGED", "feature", head))
         later = self.commit("later.txt", "later\n")
-        self.after_git("worktree remove", f"git -C '{self.repo}' update-ref refs/heads/feature {later}")
+        self.race_git("worktree remove", f"git -C '{self.repo}' update-ref refs/heads/feature {later}")
         self.cleanup_run()
         self.assertEqual(self.local_head(), later)
 
@@ -334,9 +351,8 @@ class MergePrCase:
                 path, head = self.worktree(step)
                 theirs = self.push_to_remote(step)
                 self.git("update-ref", f"refs/heads/{step}", head, cwd=self.origin)
-                shutil.rmtree(self.root / "fired", ignore_errors=True)
                 self.gh((42, "MERGED" if step == "cleanup" else "OPEN", step, head))
-                self.after_git("ls-remote", f"git -C '{self.origin}' update-ref refs/heads/{step} {theirs}")
+                self.race_git("ls-remote", f"git -C '{self.origin}' update-ref refs/heads/{step} {theirs}")
                 self.cleanup_run() if step == "cleanup" else self.merge(path, head)
                 (self.root / "bin/git").unlink()
                 self.assertEqual(self.remote_head(step), theirs)
@@ -400,6 +416,16 @@ class MergePrCase:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("nothing was changed", result.stdout)
 
+        # Nothing pins the commit that a merge queue, or the auto-merge gh turns on there, lands.
+        for answer in ({"queue": True}, {"queue": None}, {"fail": ["api graphql"]}):
+            with self.subTest(merge_queue=answer):
+                self.gh((42, "OPEN", "feature", head), **answer)
+                self.assertEqual(self.preflight("").returncode, 0)
+                result = self.preflight(head)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("nothing was changed", result.stdout)
+        self.assertIn("pr=42", self.calls("api", "graphql")[-1])
+
         self.gh((42, "MERGED", "feature", head))
         self.assertNotEqual(self.preflight(head).returncode, 0)
         self.gh(fail=["pr view"])
@@ -426,7 +452,9 @@ class MergePrCase:
 
     def plan_worktree(self) -> tuple[Path, str]:
         self.configure()
-        return self.worktree(files={"todos/doing/plan.md": PLAN, "work.txt": "done\n"})
+        path, head = self.worktree(files={"todos/doing/plan.md": PLAN, "work.txt": "done\n"})
+        self.gh((42, "OPEN", "feature", head))
+        return path, head
 
     def consolidate(self, path: Path, expect: str = "", pr: str = "42") -> tuple[subprocess.CompletedProcess[str], str]:
         """Step 3 block by block, handing on only what each block printed."""
@@ -540,46 +568,78 @@ class MergePrCase:
 
     def test_a_plan_commit_that_could_not_be_pushed_waits_for_the_user(self) -> None:
         path, head = self.plan_worktree()
-        self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
-        result, _ = self.consolidate(path)
-        commit = self.local_head()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(commit, result.stdout)
-        self.assertEqual(self.git("rev-parse", f"{commit}^@", cwd=path), head)
-        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+        for reason in ("unreachable remote", "no upstream"):
+            with self.subTest(reason=reason):
+                self.git("reset", "-q", "--hard", head, cwd=path)
+                if reason == "no upstream":
+                    self.git("branch", "--unset-upstream", "feature")
+                else:
+                    self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
+                result, _ = self.consolidate(path)
+                commit = self.local_head()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(commit, result.stdout)
+                self.assertEqual(self.git("rev-parse", f"{commit}^@", cwd=path), head)
+                self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
 
-        # Whatever else is unpushed would go out with it, so a re-run does not push.
-        self.git("remote", "set-url", "--push", "origin", str(self.origin))
-        result, _ = self.consolidate(path)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual((self.remote_head(), self.local_head()), (head, commit))
+                # Whatever else is unpushed would go out with it, so a re-run does not push.
+                self.git("remote", "set-url", "--push", "origin", str(self.origin))
+                result, _ = self.consolidate(path)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((self.remote_head(), self.local_head()), (head, commit))
 
-        self.git("push", "-q", cwd=path)
+        self.git("push", "-q", "origin", "feature", cwd=path)
+        # A single-branch clone has no tracking ref for it; the PR's own head counts too.
+        self.git("update-ref", "-d", "refs/remotes/origin/feature")
+        self.gh((42, "OPEN", "feature", commit))
         result, again = self.consolidate(path)
         self.assertEqual((result.returncode, again), (0, ""), result.stdout + result.stderr)
         self.assertEqual(self.remote_head(), commit)
+
+        self.gh((42, "OPEN", "feature", commit), fail=["pr view"])
+        self.assertNotEqual(self.consolidate(path)[0].returncode, 0)
 
     def test_the_plan_push_does_not_undo_a_rewind_under_expect_head(self) -> None:
         path, head = self.plan_worktree()
         rewound = self.git("rev-parse", "HEAD^", cwd=path)
         self.git("config", "push.default", "upstream")
-        for remote_name in ("feature", "their-name"):
-            with self.subTest(remote_branch=remote_name):
+        # The tracking ref says "feature", "feature" and "pr/third" for these.
+        for remote_name, tracking in (("feature", ""), ("their-name", ""), ("third", "pr/")):
+            with self.subTest(remote_branch=remote_name, tracking=tracking):
+                self.git("config", "remote.origin.fetch", f"+refs/heads/*:refs/remotes/origin/{tracking}*")
                 self.git("reset", "-q", "--hard", head, cwd=path)
                 self.git("push", "-q", "-u", "origin", f"feature:{remote_name}", cwd=path)
-                shutil.rmtree(self.root / "fired", ignore_errors=True)
-                self.after_git("commit", f"git -C '{self.origin}' update-ref refs/heads/{remote_name} {rewound}")
+                self.gh((42, "OPEN", remote_name, head))
+                self.race_git("commit", f"git -C '{self.origin}' update-ref refs/heads/{remote_name} {rewound}")
                 result, _ = self.consolidate(path, expect=head)
                 (self.root / "bin/git").unlink()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.remote_head(remote_name), rewound)
                 self.assertIn(self.local_head(), result.stdout)
 
-    def test_the_plan_push_needs_a_ref_to_guard_under_expect_head(self) -> None:
+    def test_the_plan_push_publishes_no_other_commit_under_expect_head(self) -> None:
         path, head = self.plan_worktree()
-        # git can push this, but cannot say beforehand which ref it will update.
-        self.git("config", "push.default", "current")
-        self.git("config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+        theirs = f"git -C '{path}' commit -q --allow-empty -m theirs"
+        for when, subcommand in (
+            ("before our commit", "diff --quiet .*"), ("right after it", "commit"), ("before the push", r"rev-parse .*\^@"),
+        ):
+            with self.subTest(they_commit=when):
+                self.git("reset", "-q", "--hard", head, cwd=path)
+                self.race_git(subcommand, theirs)
+                result, commit = self.consolidate(path, expect=head)
+                (self.root / "bin/git").unlink()
+                self.assertIn("theirs", self.git("log", "--format=%s", f"{head}..HEAD", cwd=path).split("\n"))
+                if when == "before the push":
+                    self.assertEqual((result.returncode, self.remote_head()), (0, commit), result.stdout + result.stderr)
+                    self.assertEqual(self.git("rev-parse", f"{commit}^@", cwd=path), head)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("another session committed", result.stdout)
+                    self.assertEqual(self.remote_head(), head)
+
+    def test_the_plan_push_needs_the_prs_branch_name_under_expect_head(self) -> None:
+        path, head = self.plan_worktree()
+        self.gh((42, "OPEN", "feature", head), fail=["pr view"])
         result, _ = self.consolidate(path, expect=head)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.remote_head(), head)
@@ -650,27 +710,8 @@ class MergePrCase:
         for name, outcome in outcomes.items():
             with self.subTest(outcome=name):
                 self.gh((42, "OPEN", "feature", head), **outcome)
-                result = self.merge(path, head)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("auto-merge", result.stdout)
+                self.assertNotEqual(self.merge(path, head).returncode, 0)
                 self.assertEqual(self.remote_head(), head)
-
-    def test_no_auto_merge_stays_behind_when_the_pr_did_not_merge(self) -> None:
-        path, head = self.worktree()
-        disable = ["pr", "merge", "42", "--disable-auto"]
-        outcomes = {
-            "still open": ({"merge_result": {"state": "OPEN"}, "auto": True}, True),
-            "unreadable": ({"after_merge": f"rm '{self.gh_state}'"}, True),
-            "merged at another head": ({"merge_result": {"headRefOid": "d" * 40, "state": "MERGED"}}, False),
-        }
-        for name, (outcome, expected) in outcomes.items():
-            with self.subTest(outcome=name):
-                self.call_log.unlink(missing_ok=True)
-                self.gh((42, "OPEN", "feature", head), **outcome)
-                result = self.merge(path, head)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(disable in self.calls("pr", "merge"), expected)
-                self.assertEqual("auto-merge" in result.stdout, "auto" in outcome, result.stdout)
 
     def test_an_unreadable_outcome_is_not_called_a_failed_merge(self) -> None:
         path, head = self.worktree()

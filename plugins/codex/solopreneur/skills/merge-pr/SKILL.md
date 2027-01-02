@@ -33,8 +33,9 @@ Both hosts merge the same way, in Step 5.
 caller had reviewed. Any other PR head stops the run before it changes anything.
 The one commit allowed on top is the plan commit Step 3 makes in the same run.
 `expect-head` with no SHA after it, or a short one, is an error: stop, do not run
-as if it had not been given. Without `expect-head`, the PR's current head is what
-gets gated and merged.
+as if it had not been given. So is a base branch that requires a merge queue:
+nothing pins the commit that a queue, or auto-merge, lands. Without `expect-head`,
+the PR's current head is what gets gated and merged.
 
 ## Core Design: Why the Current Session's Own Worktree Cannot Be Deleted
 
@@ -67,9 +68,16 @@ SHA that followed `expect-head` between the first pair of quotes.
 EXPECT_HEAD=""
 
 if [ -n "$EXPECT_HEAD" ]; then
-  PR_NOW=$(gh pr view --json state,headRefOid --jq '"\(.state) \(.headRefOid)"')
-  if [ "$PR_NOW" != "OPEN $EXPECT_HEAD" ]; then
+  PR_NOW=$(gh pr view --json state,headRefOid,number --jq '"\(.state) \(.headRefOid) \(.number)"')
+  if [ "${PR_NOW% *}" != "OPEN $EXPECT_HEAD" ]; then
     echo "expect-head wants an open PR at exactly $EXPECT_HEAD (a full SHA), found '${PR_NOW:-no readable PR}' — stopping, nothing was changed."
+    exit 1
+  fi
+  MERGE_QUEUE=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr="${PR_NOW##* }" \
+    -f query='query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){isMergeQueueEnabled}}}' \
+    --jq '.data.repository.pullRequest.isMergeQueueEnabled')
+  if [ "$MERGE_QUEUE" != false ]; then
+    echo "expect-head needs a base branch without a merge queue, and this one has one or could not be checked (${MERGE_QUEUE:-no answer}) — stopping, nothing was changed."
     exit 1
   fi
 fi
@@ -142,13 +150,17 @@ done | while IFS=$'\t' read -r wt br; do
   echo "Cleaning up stale worktree: $wt (branch: $br, PR $PR_REF merged)"
   git worktree remove "$wt" \
     || { echo "Kept $wt ($br), at least in part: git stopped with the error above. Its branches stay."; continue; }
-  # `update-ref` deletes a branch even where it is checked out. Asked only now,
-  # because another session may have checked it out during the removal.
-  WORKTREES=$(git worktree list --porcelain) && ! grep -qxF "branch refs/heads/$br" <<<"$WORKTREES" \
-    || { echo "Kept branch $br: it is, or may be, checked out in another worktree."; continue; }
   # Compare-and-delete: a commit another session made since TIP was read survives.
   git update-ref -d "refs/heads/$br" "$TIP" \
     || { echo "Kept branch $br: it moved past $TIP."; continue; }
+  # `update-ref` deletes a branch even where it is checked out. Looked up after the
+  # deletion, because nobody can check out a branch that is gone; before it, a
+  # checkout could still slip in between. git lists the branch without its ref too.
+  if ! WORKTREES=$(git worktree list --porcelain) || grep -qxF "branch refs/heads/$br" <<<"$WORKTREES"; then
+    git update-ref "refs/heads/$br" "$TIP" ""
+    echo "Kept branch $br at $TIP: it is, or may be, checked out in another worktree."
+    continue
+  fi
   git config --remove-section "branch.$br" 2>/dev/null
 
   # A branch of that name on origin is not the PR's, even at the same commit.
@@ -401,23 +413,33 @@ PYEOF
       git commit -m "docs: close out the plan of PR #${PR_NUMBER}" -- "$PLAN_FILE" "$PLAN_TARGET" \
         || { echo "Could not commit the plan — stopping. The edit is still in the working tree."; exit 1; }
       PLAN_COMMIT=$(git rev-parse HEAD)
-      # With expect-head, a PR branch rewound since the preflight has to stay so.
-      # git silently ignores a lease that names any ref but the one it updates. This
-      # one rewrites nothing: the check above proved our parent is EXPECT_HEAD.
       if [ -n "$EXPECT_HEAD" ]; then
-        PUSH_REF=$(git rev-parse --symbolic-full-name '@{push}') \
-          && git push --force-with-lease="${PUSH_REF#refs/remotes/*/}:$EXPECT_HEAD"
+        # Exactly our commit onto exactly that head: no other session's commit goes
+        # out with it, and a PR branch rewound since the preflight stays rewound.
+        # The lease rewrites nothing, because our parent is the commit it names.
+        # Keep the braces: zsh takes the `:r` in an unbraced `NAME:refs` as a modifier.
+        PR_BRANCH=$(gh pr view "$PR_NUMBER" --json headRefName --jq '.headRefName') && [ -n "$PR_BRANCH" ] \
+          && { [ "$(git rev-parse "$PLAN_COMMIT^@")" = "$EXPECT_HEAD" ] \
+            || { echo "$PLAN_COMMIT is not directly on $EXPECT_HEAD: another session committed here meanwhile."; false; }; } \
+          && git push --force-with-lease="refs/heads/${PR_BRANCH}:${EXPECT_HEAD}" origin "${PLAN_COMMIT}:refs/heads/${PR_BRANCH}"
       else
         git push
       fi || {
-        echo "Could not push the plan commit $PLAN_COMMIT, which stays on the local branch — stopping. Look into the error above, push the commit, then run /merge-pr again (with expect-head $PLAN_COMMIT if the head is pinned)."
+        echo "Could not push the plan commit $PLAN_COMMIT, which stays on the local branch — stopping. Look into the reason above, push the commit, then run /merge-pr again (with expect-head $PLAN_COMMIT if the head is pinned)."
         exit 1
       }
-    elif [ -n "$(git log --format=%H '@{push}..HEAD' -- "$PLAN_FILE" 2>/dev/null)" ]; then
-      # Left by a run whose push failed. The PR would merge without it, and a push
-      # from here could take other unpushed commits along.
-      echo "The local branch has unpushed commits with changes to $PLAN_FILE — push or drop them first. Stopping."
-      exit 1
+    else
+      # A run whose push failed leaves its commit here. The PR would merge without it,
+      # and a push from here could take other unpushed commits along. Both the PR's
+      # head and the tracking refs count as pushed: a single-branch clone has no
+      # tracking ref, and a head somebody else pushed may be missing here.
+      PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefOid --jq '.headRefOid')
+      UNPUSHED=$(git log --ignore-missing --format=%H HEAD --not --remotes "$PR_HEAD" -- "$PLAN_FILE") \
+        || { echo "Could not tell whether the plan is pushed — stopping."; exit 1; }
+      if [ -n "$UNPUSHED" ]; then
+        echo "The local branch has unpushed commits with changes to $PLAN_FILE — push or drop them first. Stopping."
+        exit 1
+      fi
     fi
   fi
 fi
@@ -594,15 +616,10 @@ for DELAY in 0 5 5; do
   case "$STATE" in "MERGED "*) break ;; esac
 done
 echo "PR state: ${STATE:-unreadable}"
-# Where a merge queue is required, gh may have enabled auto-merge instead, and that
-# would take whatever head comes later. Failing here is normal: nothing was pending.
-if [[ "$STATE" != "MERGED "* ]] && gh pr merge "$PR_NUMBER" --disable-auto >/dev/null 2>&1; then
-  echo "Switched off the PR's pending auto-merge."
-fi
 [ -n "$STATE" ] \
   || { echo "Outcome unknown: the PR could not be read back, and it may have merged. Look at it before running anything again."; exit 1; }
 [ "$STATE" = "MERGED $HEAD_SHA" ] \
-  || { echo "Not merged at $HEAD_SHA — stopping. With a merge queue, the PR may be waiting in it."; exit 1; }
+  || { echo "Not merged at $HEAD_SHA — stopping. Where the base needs a merge queue, the PR may be waiting in it, or auto-merge may now be on."; exit 1; }
 
 # From here on the merge stands; whatever fails below is cleanup debt.
 # The PR's own name for the branch; the local one can differ.
