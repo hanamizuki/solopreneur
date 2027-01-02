@@ -238,9 +238,9 @@ the halt payload) and the payload's path into `error` — the Orchestrator
 matches that literal: it retries `reason_class: transient-dependency` and
 blocks on the others.
 
-Only two endings are a pass: greenlight's clean pass, with nothing left over from
-its closing sweep, and its push-back exit. The moment it reports one, record the
-commit that was reviewed — the full `headSha` its closing range check
+Only two endings are a pass, each with nothing left over from its closing sweep:
+greenlight's clean pass and its push-back exit. The moment it reports one, record
+the commit that was reviewed — the full `headSha` its closing range check
 (`pr-range.mjs`) printed, which its report names:
 
     REVIEWED_SHA=<headSha>

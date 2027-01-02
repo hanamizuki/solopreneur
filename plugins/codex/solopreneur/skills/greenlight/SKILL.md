@@ -68,7 +68,8 @@ LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
      push wakes the auto reviewers, so a ceiling captured after it sits above
      their response and that feedback is lost for good. Note that the fix
      subagent pushes at the END of the previous round, so:
-       round 1      → capture here, at loop start
+       round 1      → capture here, at loop start (or use the ceilings the
+                      caller kept from an earlier run)
        later rounds → captured in Step 3 of the previous round, immediately
                       before the fix subagent was dispatched
   2. (The previous round's fix push has already happened by this point.)
@@ -2457,9 +2458,12 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 - Stop fixing — end the loop, but only when this round triggered its reviewers
   (Step 1), its gate has given a verdict, and nothing was pushed since; otherwise the
   loop ends on a commit the gate never judged. A quota notice is not a verdict:
-  handle the round as `quota`. Feedback that was already on the PR before any
-  trigger, a window another reviewer's finding closed before the gate answered, or a
-  push-back that pushed even a code comment returns to Step 1
+  handle the round as `quota`, and as `timeout` when the gate stayed silent for its
+  whole window. Feedback that was already on the PR before any trigger, a window
+  another reviewer's finding closed before the gate answered, or a push-back that
+  pushed even a code comment returns to Step 1
+- Before ending, do the same final sweep as exit 1: what arrived during the push-back
+  has no next round to catch it
 
 ### 3. Maximum round protection
 - Max **`SIZE_MAX_ROUNDS` rounds** — **S 3 / M 5 / L 10** by effective size (see [Sizing](#sizing-sml-risk-profile)). If exceeded, stop and notify user, let them decide whether to continue
