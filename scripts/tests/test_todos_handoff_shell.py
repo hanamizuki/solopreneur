@@ -404,19 +404,23 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(self.remote(repo), tip)
 
     @each_shell()
-    def test_does_not_publish_what_is_committed_right_before_the_rebase(self, repo: Repo, shell: str) -> None:
+    def test_does_not_publish_what_is_committed_around_the_rebase(self, repo: Repo, shell: str) -> None:
         tree, tip = repo.branch("fix/a")
         self.advance_main(repo)
-        repo.prs((1, "OPEN", "fix/a", tip))
         real, wrapper = shutil.which("git"), repo.box / "bin" / "git"
-        wrapper.write_text(f'''#!/bin/sh
-case " $* " in *" rebase origin/main "*) "{real}" -C "{tree}" commit -q --allow-empty -m "not pushed yet" ;; esac
+        commit = f'"{real}" -C "{tree}" commit -q --allow-empty -m "not pushed yet"'
+        for race in (f'{commit}; "{real}" "$@"', f'"{real}" "$@"; {commit}'):
+            repo.git("reset", "-q", "--hard", tip, cwd=tree)
+            repo.prs((1, "OPEN", "fix/a", tip))
+            wrapper.write_text(f'''#!/bin/sh
+case " $* " in *" rebase origin/main "*) {race}; exit ;; esac
 exec "{real}" "$@"
 ''')
-        wrapper.chmod(0o755)
-        self.assertRegex(self.maintain(repo, shell), "KEPT .*nothing was pushed")
-        self.assertEqual(self.remote(repo), tip)
-        self.assertIn("not pushed yet", repo.git("log", "--format=%s", "fix/a"))
+            wrapper.chmod(0o755)
+            self.assertRegex(self.maintain(repo, shell), "KEPT .*nothing was pushed")
+            self.assertEqual(self.remote(repo), tip)
+            wrapper.unlink()
+            self.assertIn("not pushed yet", repo.git("log", "--format=%s", "fix/a"))
 
     @each_shell()
     def test_does_not_touch_what_it_cannot_judge(self, repo: Repo, shell: str) -> None:
@@ -499,8 +503,15 @@ class TodoMoves(unittest.TestCase):
         self.assertIn("KEPT", self.commit(repo, shell))
         self.assertEqual(repo.git("rev-parse", "HEAD", "origin/main").split(), [head, head])
 
-        # Staged only after the check has passed.
+        # A commit another session has not pushed is not published.
         repo.git("restore", "--staged", "plans/backlog/theirs.md")
+        held = repo.git("commit-tree", "-p", head, "-m", "held back", f"{head}^{{tree}}")
+        repo.git("update-ref", "refs/heads/main", held)
+        self.assertRegex(self.commit(repo, shell), "KEPT.*differ")
+        self.assertEqual(repo.git("rev-parse", "HEAD", "origin/main").split(), [held, head])
+        repo.git("update-ref", "refs/heads/main", head)
+
+        # Staged only after the check has passed.
         hook = repo.main / ".git/hooks/pre-commit"
         hook.write_text("#!/bin/sh\ngit add plans/backlog/theirs.md\n")
         hook.chmod(0o755)

@@ -381,9 +381,10 @@ if [ "$WANT" = OPEN ]; then
   grep -q "^OPEN $TIP main " <<<"$PRS" || keep "its PR is not based on main"
   # With updateRefs in the user's config, a rebase also moves other branches on the way.
   if git -C "$WT" -c rebase.updateRefs=false rebase origin/main; then
-    NEW=$(git -C "$WT" rev-parse HEAD)
-    # ORIG_HEAD is where the rebase started; git sets it only if there was something to do.
-    [ "$NEW" = "$TIP" ] || [ "$(git -C "$WT" rev-parse ORIG_HEAD)" = "$TIP" ] \
+    # The branch's log tells whether its newest commit is from the rebase, and ORIG_HEAD
+    # where that started. Git sets neither if there was nothing to do.
+    IFS=' ' read -r NEW HOW <<<"$(git log -g -1 --format='%H %gs' "refs/heads/$BRANCH")"
+    [ "$NEW" = "$TIP" ] || [ "${HOW%% *} $(git -C "$WT" rev-parse ORIG_HEAD)" = "rebase $TIP" ] \
       || keep "someone committed to it during this check, nothing was pushed"
     # The lease names the commit that was checked. A bare lease compares with the last
     # fetch, and a fetch that saw someone's new commit lets this push overwrite it.
@@ -453,12 +454,15 @@ PATHS=$(sort -u <<<'{old and new path of each moved todo and path of each edited
 files() { git -c core.quotePath=false diff --name-only --no-renames "$@" | sort; }
 BEFORE=$(git rev-parse HEAD)
 if [ "$(git branch --show-current)" != main ]; then echo "KEPT: this checkout is not on main"
+# A push would publish commits that are waiting here, and someone may hold them back.
+elif [ "$(git rev-parse origin/main)" != "$BEFORE" ]; then echo "KEPT: main and origin/main differ"
 elif [ "$(files --cached)" != "$PATHS" ]; then echo "KEPT: something else is staged"
 elif ! git commit -m "{message}"; then echo "KEPT: git refused the commit"
-elif [ "$(files "$BEFORE" HEAD)" = "$PATHS" ]; then git push
+elif OURS=$(git rev-parse HEAD); [ "$(files "$BEFORE" "$OURS")" = "$PATHS" ]; then
+  git push origin "${OURS}:refs/heads/main"
 # Another session staged or committed something meanwhile. Take back only this run's own
 # commit, which is the one on top of $BEFORE, and only while it is still the newest.
-elif OURS=$(git rev-parse HEAD) && [ "$(git rev-parse "$OURS^")" = "$BEFORE" ] \
+elif [ "$(git rev-parse "$OURS^")" = "$BEFORE" ] \
   && git update-ref refs/heads/main "$BEFORE" "$OURS"; then
   echo "KEPT: something else was staged meanwhile, the commit is taken back"
 else echo "NOT PUSHED: another session committed to main meanwhile"; fi
@@ -467,7 +471,8 @@ else echo "NOT PUSHED: another session committed to main meanwhile"; fi
 The message is `chore: babysit — move completed/stale todos` here and
 `chore: move {filename} to {done|later}/` in Phase 8. After `KEPT`, take back this run's
 own moves and edits, so that nobody else's commit picks them up. After that, `NOT PUSHED` or
-a rejected push, report it and move, link or claim nothing more in this run.
+a rejected push, report it and move, link or claim nothing more in this run. Commits that
+were waiting on `main` are for the user to push or hold back.
 
 If the user asked for a move and it was `KEPT` because of uncommitted changes, as with a new
 todo nobody has committed, ask whether to commit that file first.
@@ -623,7 +628,7 @@ git for-each-ref --format='%(refname) %(worktreepath)' "refs/heads/{branch}" "re
 | State | Action |
 |-------|--------|
 | Linked, with an open PR | Update it as in Phase 4, item 3, then enter its worktree and continue. Stop and report if it was `KEPT` or the push failed |
-| Linked, without any PR | Continue on it, in its worktree or a new one. Stop and report if that worktree has uncommitted changes: another session is at work there |
+| Linked, without any PR | Continue on it, in its worktree or a new one. If origin has the branch, run `git merge --ff-only origin/{branch}` there first. Stop and report if that fails or the worktree has uncommitted changes: another session is at work on it |
 | Not linked, and no PR or branch has that name | Claim the todo, then create branch + worktree |
 | Anything else | Auto: notify and stop. Interactive: say what exists and ask. Then claim the todo with that branch, or with a free name, which is `{branch}` from then on |
 
