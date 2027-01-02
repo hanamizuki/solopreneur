@@ -169,8 +169,10 @@ state of its PR:
 
 ```bash
 [ -n "$BACKLOG" ] && [ -n "$DOING" ] && git ls-files -- "$BACKLOG" "$DOING" ${DONE:+"$DONE"} >/dev/null \
-  || { echo "HALT: the todo directories are not set or not in this repo"; exit 1; }
-git fetch --quiet --prune origin \
+  && { [ -d "$BACKLOG" ] || [ -d "$DOING" ]; } \
+  || { echo "HALT: the todo directories are not set, not in this repo, or both missing"; exit 1; }
+# All branches by name, because a single-branch clone fetches only its own by default.
+git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' \
   || { echo "HALT: could not fetch, so work that is already under way cannot be seen"; exit 1; }
 
 # The marker counts only inside the comment that opens the file; a todo may mention it.
@@ -181,7 +183,7 @@ MARKERS='NR == 1 && !/^<!--/ { exit } /-->/ { exit }
 # PR. Until the merge, only that branch's copy of the todo has it. git grep exits with 1
 # when it finds nothing. The sed only narrows down what to open; the loop compares the
 # whole name. Copies match by file name, because a handoff moves the file to $DOING.
-FOUND=$(git -c core.quotePath=false grep -F 'Plan-Branch: ' \
+FOUND=$(git -c core.quotePath=false grep --no-color --no-line-number --no-column -F 'Plan-Branch: ' \
     $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin) -- "$BACKLOG" "$DOING" ${DONE:+"$DONE"}) \
   || [ $? -eq 1 ] || { echo "HALT: the branches could not be searched for markers"; exit 1; }
 BRANCH_COPIES=$(sed -n 's|^\(refs/[^:]*/\([^:]*\):.*\):Plan-Branch: \2[[:space:]]*$|\1|p' <<<"$FOUND" |
@@ -190,7 +192,8 @@ BRANCH_COPIES=$(sed -n 's|^\(refs/[^:]*/\([^:]*\):.*\):Plan-Branch: \2[[:space:]
     git show "$copy" | awk "$MARKERS" | grep -qxF -- "$br" && printf '%s\t%s\n' "$br" "$(basename "$copy")"
   done | sort -u)
 
-find "$BACKLOG" "$DOING" -maxdepth 1 -name '*.md' 2>/dev/null | sort | while IFS= read -r todo; do
+# git keeps no empty directory, so one that is missing is an empty queue; find names it.
+find "$BACKLOG" "$DOING" -maxdepth 1 -name '*.md' | sort | while IFS= read -r todo; do
   HERE=$(awk -v ORS='\there\n' "$MARKERS" "$todo")
   LINKS=$(
     [ -z "$HERE" ] || printf '%s\n' "$HERE"
@@ -419,8 +422,10 @@ else git mv "$TODO" "$DEST/"; fi
 
 **To link a todo to a branch**, add the line to the comment that opens the file, or put
 the comment there if it has none. It takes the place of a branch whose PR was closed
-without a merge, or the todo could never count as merged. Do this after the move, or on a
-file without uncommitted changes, then `git add -- {its path}`:
+without a merge, or the todo could never count as merged. A todo that goes back to
+`$BACKLOG` to start over loses such lines too, or it is never reviewed again. Edit the file
+after the move, or while it has no uncommitted changes, then `git add -- {its path}` unless
+git ignores it:
 
 ```markdown
 <!--
@@ -595,7 +600,7 @@ git for-each-ref --format='%(refname) %(worktreepath)' "refs/heads/{branch}" "re
 | State | Action |
 |-------|--------|
 | Linked, with an open PR | Update it as in Phase 4, item 3, then enter its worktree and continue. Stop and report if it was `KEPT` or the push failed |
-| Linked, without any PR | Continue on it, in its worktree or a new one |
+| Linked, without any PR | Continue on it, in its worktree or a new one. Stop and report if that worktree has uncommitted changes: another session is at work there |
 | Not linked, and no PR or branch has that name | Claim the todo, then create branch + worktree |
 | Anything else | Auto: notify and stop. Interactive: say what exists and ask. Then claim the todo with that branch, or with a free name, which is `{branch}` from then on |
 
@@ -616,7 +621,7 @@ Enter the worktree using `EnterWorktree`, implement the feature, then stage the 
 you created, changed or deleted by name (`git status --short` lists them; leave out
 what is not part of the feature):
 ```bash
-git add -- {files} && git commit -m "feat: {description}"
+git add -- {files} && git commit -m "feat: {description}" -- {files}
 git push -u origin {branch}
 gh pr create --title "{short description}" --body "Implements {todo filename}"
 ```

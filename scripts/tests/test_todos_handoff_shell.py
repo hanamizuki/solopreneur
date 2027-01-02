@@ -153,7 +153,8 @@ class LinkCheck(unittest.TestCase):
     def links(self, repo: Repo, shell: str) -> dict[str, list[str]]:
         done = repo.run(shell, self.CHECK)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(done.stderr, "")
+        # find names a directory that is missing; nothing else may complain.
+        self.assertEqual([e for e in done.stderr.splitlines() if "No such file" not in e], [])
         found: dict[str, list[str]] = {}
         for line in done.stdout.splitlines():
             todo, *rest = line.split("\t")
@@ -175,6 +176,9 @@ class LinkCheck(unittest.TestCase):
 
     @each_shell({"plans/backlog/同步.md": "# S\n", "plans/backlog/other.md": "# O\n"})
     def test_a_marker_that_only_the_feature_branch_has(self, repo: Repo, shell: str) -> None:
+        for setting in ("grep.lineNumber", "grep.column"):
+            repo.git("config", setting, "true")
+        repo.git("config", "color.grep", "always")
         _, tip = repo.branch("fix/a", {"plans/doing/同步.md": marked("fix/a")})
         repo.branch("fix/ab", {"plans/doing/other.md": marked("fix/abc", "ab")})
         found = self.links(repo, shell)
@@ -187,6 +191,14 @@ class LinkCheck(unittest.TestCase):
     @each_shell({"plans/backlog/a.md": "# A\n"})
     def test_a_marker_on_a_branch_that_was_never_pushed(self, repo: Repo, shell: str) -> None:
         repo.branch("fix/a", {"plans/doing/a.md": marked("fix/a")}, push=False)
+        self.assertEqual(self.links(repo, shell)["a.md"], ["fix/a branch NONE"])
+
+    @each_shell({"plans/backlog/a.md": "# A\n"})
+    def test_a_marker_that_a_single_branch_clone_does_not_fetch(self, repo: Repo, shell: str) -> None:
+        repo.branch("fix/a", {"plans/doing/a.md": marked("fix/a")})
+        origin = str(repo.box / "origin.git")
+        repo.main = repo.box / "single"
+        repo.git("clone", "-q", "--single-branch", origin, str(repo.main), cwd=repo.box)
         self.assertEqual(self.links(repo, shell)["a.md"], ["fix/a branch NONE"])
 
     @each_shell({"plans/doing/a.md": marked("fix/a")})
@@ -227,6 +239,9 @@ class LinkCheck(unittest.TestCase):
             done = repo.run(shell, self.CHECK.replace(old, new))
             self.assertNotEqual(done.returncode, 0)
             self.assertIn("HALT", done.stdout)
+        done = repo.run(shell, self.CHECK.replace("plans/", "typo/"))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("HALT", done.stdout)
         repo.git("remote", "set-url", "origin", "/nowhere")
         done = repo.run(shell, self.CHECK)
         self.assertNotEqual(done.returncode, 0)
