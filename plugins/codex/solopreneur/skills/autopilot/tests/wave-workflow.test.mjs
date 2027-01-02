@@ -332,12 +332,13 @@ test('only the commit greenlight passed can reach the merge', () => {
   // gh files a cancelled check apart from a failed one; neither may pass the gate.
   assert.match(gate, /Every check for `REVIEWED_SHA` passed or was skipped/);
   assert.match(gate, /Any check failed or was cancelled/);
-  // Exactly two `gh pr merge` calls: the pinned merge, and the one that takes back
-  // an auto-merge. gh exits 0 when it only queued the PR, so the state is read back.
-  assert.deepEqual(gate.match(/gh pr merge [^`\n]*/g), [
+  // One merge command, pinned, and never on a base with a merge queue: there gh
+  // only schedules the PR and exits 0.
+  assert.deepEqual(gate.match(/gh pr merge \{[^`\n]*/g), [
     'gh pr merge {PR_NUMBER} --squash --match-head-commit <REVIEWED_SHA>',
-    'gh pr merge {PR_NUMBER} --disable-auto',
   ]);
+  assert.ok(gate.indexOf('{isMergeQueueEnabled}') !== -1
+    && gate.indexOf('{isMergeQueueEnabled}') < gate.indexOf('gh pr merge {'));
   assert.match(gate, /`MERGED` with `headRefOid` equal to `REVIEWED_SHA` → `success`/);
   assert.match(gate, /After pushing the fix,\s+go back to Step 5/);
 });

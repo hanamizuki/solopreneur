@@ -671,7 +671,7 @@ On block:
    pr: #<github_number>                        (only when the result carries a number)
    worktree: <worktree_path>                   (only when one was reported)
    spec: docs/loops/<YYYY-MM-DD>_<short-name>/pr1-<short>.md
-   recovery: an open PR is finished in that worktree (/greenlight, then merge it by hand);
+   recovery: an open PR is finished in that worktree (/greenlight, then merge it by hand once CI is green);
              re-run /autopilot only when no PR was opened
 ```
 

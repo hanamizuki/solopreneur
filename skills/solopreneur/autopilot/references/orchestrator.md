@@ -184,7 +184,7 @@ For each executable PR, run its two stages as two Agent calls:
    this PR: its final result is `failed`, with the hand-off's `github_number`
    and `worktree_path` and an `error` saying what happened and to check the PR
    (if it is still open, it can be finished with `/greenlight` and a merge by
-   hand) — the row the wave script reports.
+   hand once CI is green) — the row the wave script reports.
 
 Dispatch every PR's implement agent first — as background agents
 (`run_in_background: true`) where the Agent tool offers that, otherwise together

@@ -389,7 +389,7 @@ async function runPr(pr) {
     // rather than asserting it is still open.
     return result("failed", impl.github_number, null,
       "review agent " + reviewDied + "; check PR #" + impl.github_number +
-      " — if it is still open, finish it with /greenlight and merge it by hand");
+      " — if it is still open, finish it with /greenlight and merge it by hand once CI is green");
   }
   // The PR number is the implement stage's: it opened the PR, and a
   // model-reported copy from the review stage could drift. But a success that

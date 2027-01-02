@@ -310,8 +310,18 @@ foreground command to the background once it has run for 180 seconds.)
   user can merge the PR by hand.
 
 **Merge.** First run `git diff --quiet HEAD` in the PR's worktree: a tracked
-change left there is work the merge would not contain, so stop. Then run exactly
-this, once, with the full SHA:
+change left there is work the merge would not contain, so stop. Then ask whether
+the base branch has a merge queue:
+
+    gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr={PR_NUMBER} -f query='
+      query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){
+        pullRequest(number:$pr){isMergeQueueEnabled}}}' \
+      --jq .data.repository.pullRequest.isMergeQueueEnabled
+
+(`{owner}` and `{repo}` stay as written; `gh` fills them in.) Anything but `false`
+→ stop: with a queue, `gh pr merge` only schedules the PR, and it could merge later,
+at a commit pushed after the review. On `false`, run exactly this, once, with the
+full SHA:
 
     gh pr merge {PR_NUMBER} --squash --match-head-commit <REVIEWED_SHA>
 
@@ -320,18 +330,15 @@ GitHub refuses it when the PR head is any other commit. Add no other flag:
 worktree after the merge went through.
 
 Whatever it printed or returned, read the PR back:
-`gh pr view {PR_NUMBER} --json state,headRefOid`. Exit status 0 is not proof — with
-a merge queue, `gh` exits 0 having only queued the PR or switched on auto-merge.
+`gh pr view {PR_NUMBER} --json state,headRefOid`. Exit status 0 is not proof —
+`gh` also exits 0 when somebody else already merged the PR, at whatever commit.
 If the read fails, or still says `OPEN` after an exit 0, repeat the read (never the
 merge) up to 5 times, 10 seconds apart.
 - `MERGED` with `headRefOid` equal to `REVIEWED_SHA` → `success`.
 - Anything else → `blocked`, with `gh`'s own message in `error`. This covers a moved
-  head, a conflict, a merge queue, missing permission, and a repo that does not
-  allow squash merges. Do not retry, rebase, or merge another way. If the
-  command exited 0 but the PR is still open, run
-  `gh pr merge {PR_NUMBER} --disable-auto` and ignore its result: auto-merge left on
-  could land a later push nobody reviewed. Say in `error` that the PR may still be
-  in the merge queue. If no read succeeded, say that the outcome is unknown.
+  head, a conflict, missing permission, and a repo that does not
+  allow squash merges. Do not retry, rebase, or merge another way. If no
+  read succeeded, say in `error` that the outcome is unknown.
 
 ### 7. Cleanup
 - Claude Code: do not remove the worktree or any branch. The Orchestrator's next
