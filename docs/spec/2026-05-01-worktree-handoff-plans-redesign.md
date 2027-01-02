@@ -222,16 +222,28 @@ digraph handoff {
 
 1. **Resolve mode and paths.** Read `.todos` and `.plans.dir` via cascade
    helper. State-machine if `.todos.backlog` and `.todos.doing` both present;
-   else flat with `.plans.dir` (default `docs/solopreneur/plans`).
+   else flat with `.plans.dir` (default `docs/solopreneur/plans`). Directories
+   are handled relative to the repo root: a configured absolute path inside the
+   main checkout means the same directory in the worktree. A directory outside
+   the repo cannot be committed to the branch, so it counts as not configured and
+   the user is told.
 
-2. **Create the worktree.** Unchanged from current flow (`git worktree add
-   .worktrees/<slug> -b <branch>`).
+2. **Create the worktree** at `.worktrees/<slug>` under the main repo, on a new
+   branch cut from the `HEAD` of the checkout the session is in.
+
+   Creating it does not move the session, which usually still sits in the main
+   checkout on `main`. Every later step is therefore bound to the worktree: files
+   are written by their path inside it, git commands name it, and the original
+   checkout is only read. Nothing is edited, moved, staged or committed there.
 
 3. **Copy gitignored env config.** Unchanged (`.env`, `*.xcconfig`, etc.).
 
 4. **Discover candidate plan files.** List existing `*.md` in:
    - State-machine: `<backlog>/` and `<doing>/`
    - Flat: `<plans.dir>/`
+
+   The list covers the worktree and the original checkout together, so a plan
+   nobody has committed yet can still be picked.
 
    Show the candidates to the user with index numbers and ask:
 
@@ -244,8 +256,16 @@ digraph handoff {
    ("healthkit-dedup-strategy") — false matches would silently corrupt the
    wrong plan.
 
-5. **If user picked an existing plan in `<backlog>/`:** `git mv` it to
-   `<doing>/` (state-machine mode only). In flat mode this step is skipped.
+5. **Prepare an existing plan in the worktree.** If the picked plan is untracked
+   or edited in the original checkout, the branch has no copy or an old one. The
+   uncommitted version is then copied into the worktree and becomes part of the
+   handoff commit; it is never committed on `main` to get it across. The original
+   stays as it was, and the final message tells the user to remove it after
+   checking the branch, because it would block a later pull or linger in the
+   backlog as a duplicate.
+
+   A plan in `<backlog>/` is then moved to `<doing>/` on the branch (state-machine
+   mode only). In flat mode it stays in place.
 
 6. **Append handoff section.** Open the chosen file (or create a new one with
    filename `<YYYY-MM-DD>-<branch-slug>.md` per S2). For new files, write a
@@ -282,14 +302,26 @@ digraph handoff {
    by `merge-pr`. One plan can list multiple branches (when the same plan
    spans several PRs).
 
+   `todos-babysit` reads the same marker, as the only proof that a PR belongs to
+   a todo, and writes it when it starts work on a todo itself. Because the
+   marker reaches `main` only with the merge, it also looks for it in the
+   same-named file on the pushed branches. Without a marker it may point out a
+   PR that looks related, but it does not close the todo, remove a worktree or
+   rewrite a branch on that basis. Even with one, a worktree is removed or
+   rebased only when it is clean, untracked files included, and its branch tip
+   is the head of that PR. Anything else, or anything it cannot find out, leaves
+   the worktree as it is and is reported.
+
    The `## Handoff Context (<date>, branch: <branch>)` heading is a
    secondary marker for matching specific handoff sections within a
    multi-branch plan — date for ordering, branch name for scoping. Date
    format `YYYY-MM-DD`.
 
-7. **Commit and push.** Single commit:
-   `docs(handoff): context for <branch-name>`. Push so the doc is visible to
-   the next session and to PR reviewers.
+7. **Commit and push.** Single commit in the worktree:
+   `docs(handoff): context for <branch-name>`. Before committing, the worktree
+   must be on the feature branch; otherwise the step stops with nothing
+   committed. Push so the doc is visible to the next session and to PR
+   reviewers.
 
 8. **Output the handoff message.** Same shape as today, with the plan file
    path stated explicitly so the next session doesn't have to discover it:

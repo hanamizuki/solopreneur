@@ -58,19 +58,35 @@ SOLO_CONFIG_SH="$SOLO_SKILL_DIR/../../shared/config.sh"
 source "$SOLO_CONFIG_SH"
 # --- end solopreneur config helpers ---
 
+# SRC is the checkout this session is in: the new branch starts from its HEAD, so
+# its uncommitted plans are exactly what the branch will lack. The main repo is
+# the first worktree; `--porcelain` puts the path on its own `worktree <path>`
+# line, so a path containing spaces survives — and no `$N` lands in a skill body
+# (see ../../shared/config.sh for why that matters).
+SRC="$(git rev-parse --show-toplevel)"
+MAIN_REPO="$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -1)"
+
 TODOS_CONFIG=$(read_solopreneur_config todos)
 PLANS_CONFIG=$(read_solopreneur_config plans)
 
-BACKLOG=$(echo "${TODOS_CONFIG:-{}}" | jq -r '.backlog // empty')
-DOING=$(echo "${TODOS_CONFIG:-{}}" | jq -r '.doing  // empty')
-PLANS_DIR=$(echo "${PLANS_CONFIG:-{}}" | jq -r '.dir // empty')
-PLANS_DIR="${PLANS_DIR:-docs/solopreneur/plans}"  # default
+# Repo-relative, because later steps look for the same path under the worktree.
+# An absolute path in the config names the main checkout's copy: cut its root off.
+BACKLOG=$(jq -r --arg root "$MAIN_REPO/" '.backlog // empty | ltrimstr($root)' <<<"$TODOS_CONFIG")
+DOING=$(jq -r --arg root "$MAIN_REPO/" '.doing // empty | ltrimstr($root)' <<<"$TODOS_CONFIG")
+PLANS_DIR=$(jq -r --arg root "$MAIN_REPO/" '.dir // empty | ltrimstr($root)' <<<"$PLANS_CONFIG")
+# Still absolute means outside this repo, where no commit on the branch can reach.
+case "$BACKLOG" in /*) BACKLOG="" ;; esac
+case "$DOING" in /*) DOING="" ;; esac
+case "$PLANS_DIR" in "" | /*) PLANS_DIR="docs/solopreneur/plans" ;; esac  # default
 MODE=$([ -n "$BACKLOG" ] && [ -n "$DOING" ] && echo "state-machine" || echo "flat")
 ```
 
 **Mode decision:**
 - **State-machine mode**: `$BACKLOG` and `$DOING` are both non-empty
 - **Flat mode**: otherwise — uses `$PLANS_DIR`
+
+If a configured directory was dropped because it lies outside this repo, tell the
+user which one and that the default is used instead.
 
 ### Step 2: Decide Worktree Name and Branch
 
@@ -87,44 +103,44 @@ Worktree directory name = branch name slug (strip prefix, use `-` separators).
 
 ### Step 3: Create Worktree
 
-**Always place worktrees under `.worktrees/`:**
+**Always place worktrees under `.worktrees/` of the main repo:**
 
 ```bash
-git worktree add .worktrees/<slug> -b <branch-name>
+WT="$MAIN_REPO/.worktrees/<slug>"
+git worktree add "$WT" -b <branch-name>
 ```
 
 **Prohibited:** operating on main, placing worktrees outside `.worktrees/`.
 
+**From here on, all work happens in `$WT`.** Creating a worktree does not move the
+session: it is still in `$SRC`, usually on `main`, where a relative path or a bare
+`git` command edits and commits the wrong checkout. So every later step names
+`$WT`, and every file is written by its absolute path under it. In `$SRC` only
+read: never edit, move, stage or commit there. Shell variables do not survive
+between Bash calls, so set the ones a block uses again at its top.
+
 ### Step 4: Copy Environment Config Files (gitignored secrets/config)
 
 Worktrees are separate directories — gitignored files don't carry over automatically.
-Check `.gitignore` for config/secret patterns, find matching files in the main repo,
-copy them to the same relative paths in the worktree. Never copy build artifacts.
+Check `.gitignore` for config/secret patterns, find matching files in `$MAIN_REPO`,
+copy them to the same relative paths in `$WT`. Never copy build artifacts.
 
-```bash
-# The main repo is the first worktree. `--porcelain` puts the path on its own
-# `worktree <path>` line, so a path containing spaces survives — and no `$N`
-# lands in a skill body (see ../../shared/config.sh for why that matters).
-MAIN_REPO="$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -1)"
-WORKTREE=".worktrees/<slug>"
-
-# Find gitignored config files that exist in the main repo
-# Common patterns: .env, *.xcconfig, local.properties, secrets.json
-# Copy any that are relevant to this project to the worktree's corresponding paths
-```
+Common patterns: `.env`, `*.xcconfig`, `local.properties`, `secrets.json`. Copy the
+ones that are relevant to this project.
 
 ### Step 5: Discover Candidate Plan Files + Context-Aware Picker
 
-**Collect all plan files:**
+**Collect all plan files**, as paths relative to the repo root:
 
 ```bash
-# State-machine mode: collect from backlog + doing
-if [ "$MODE" = "state-machine" ]; then
-  ALL_FILES=$(find "$BACKLOG" "$DOING" -maxdepth 1 -name "*.md" 2>/dev/null)
-else
-  mkdir -p "$PLANS_DIR"
-  ALL_FILES=$(find "$PLANS_DIR" -maxdepth 1 -name "*.md" 2>/dev/null)
-fi
+# $WT has the committed plans; $SRC may also hold ones nobody has committed yet.
+ALL_FILES=$(for root in "$WT" "$SRC"; do
+  if [ "$MODE" = "state-machine" ]; then
+    (cd "$root" && find "$BACKLOG" "$DOING" -maxdepth 1 -name "*.md" 2>/dev/null)
+  else
+    (cd "$root" && find "$PLANS_DIR" -maxdepth 1 -name "*.md" 2>/dev/null)
+  fi
+done | sort -u)
 ```
 
 **Context matching — before prompting the user:**
@@ -142,7 +158,8 @@ TERMS="<term1>\|<term2>\|<term3>"  # replace with actual key terms
 CANDIDATES=""
 while IFS= read -r f; do
   [ -z "$f" ] && continue
-  score=$(head -20 "$f" | grep -i -c "$TERMS" 2>/dev/null); score=${score:-0}
+  file="$SRC/$f"; [ -f "$file" ] || file="$WT/$f"
+  score=$(head -20 "$file" | grep -i -c "$TERMS" 2>/dev/null); score=${score:-0}
   name_score=$(basename "$f" | grep -i -c "$TERMS" 2>/dev/null); name_score=${name_score:-0}
   total=$((score + name_score * 2))
   [ "$total" -gt 0 ] && CANDIDATES="$CANDIDATES\n$total $f"
@@ -171,11 +188,15 @@ MATCH_COUNT=$([ -n "$CANDIDATES" ] && printf '%b' "$CANDIDATES" | grep -c . || e
 
 ### Step 6: Prepare the Plan File
 
+`$PLAN_REL` is the plan's path relative to the repo root, `$PLAN_FILE` the absolute
+path of its copy in the worktree (`$WT/$PLAN_REL`). Only ever write to `$PLAN_FILE`.
+
 #### If user picked 'new' (or no plans exist)
 
-Create a new file:
-- State-machine mode: `<doing>/<YYYY-MM-DD>-<branch-slug>.md`
-- Flat mode: `<plans-dir>/<YYYY-MM-DD>-<branch-slug>.md`
+Create a new file in the worktree, with `mkdir -p` for its directory (git does not
+carry empty directories into a worktree):
+- State-machine mode: `$WT/$DOING/<YYYY-MM-DD>-<branch-slug>.md`
+- Flat mode: `$WT/$PLANS_DIR/<YYYY-MM-DD>-<branch-slug>.md`
 
 Where `<branch-slug>` = branch name with `/` replaced by `-`
 (e.g., `fix/sleep-calculation` → `fix-sleep-calculation`).
@@ -210,15 +231,35 @@ Fill in the five sections based on context from the current conversation.
 
 #### If user picked an existing file
 
-1. **Move from backlog to doing (state-machine mode only):**
-   If the selected file is in `$BACKLOG`, move it:
+1. **Bring over a plan that is not committed yet.** A plan that is untracked or
+   edited in `$SRC` is missing from the new branch, or there in its old form. Copy
+   it into the worktree; do not commit it in `$SRC` to get it across.
    ```bash
-   git mv "$BACKLOG/<filename>" "$DOING/<filename>"
-   PLAN_FILE="$DOING/<filename>"
+   PLAN_REL="<path from Step 5>"
+   # The branch was just cut from $SRC's HEAD, so any difference is uncommitted work.
+   if [ -f "$SRC/$PLAN_REL" ] && ! cmp -s "$SRC/$PLAN_REL" "$WT/$PLAN_REL"; then
+     mkdir -p "$(dirname "$WT/$PLAN_REL")"
+     cp "$SRC/$PLAN_REL" "$WT/$PLAN_REL" && git -C "$WT" add -- "$PLAN_REL" \
+       || { echo "HALT: could not bring $PLAN_REL onto the branch"; exit 1; }
+     echo "Copied $PLAN_REL: it was not committed in $SRC. The original is still there."
+   fi
+   PLAN_FILE="$WT/$PLAN_REL"
    ```
-   In flat mode, skip this step — the file stays in place.
+   When it copies, repeat this in Step 8: the original stays in `$SRC` as it was, and
+   the user should delete or revert it once they have checked the branch's copy. Left
+   there it blocks a later `git pull`, or stays in the backlog as a duplicate.
 
-2. **Ensure the `Plan-Branch:` marker block exists at the top of the file.**
+2. **Move from backlog to doing (only when `PLAN_SOURCE=backlog`):**
+   ```bash
+   mkdir -p "$WT/$DOING"
+   git -C "$WT" mv "$PLAN_REL" "$DOING/$(basename "$PLAN_REL")" \
+     || { echo "HALT: could not move $PLAN_REL"; exit 1; }
+   PLAN_REL="$DOING/$(basename "$PLAN_REL")"
+   PLAN_FILE="$WT/$PLAN_REL"
+   ```
+   Otherwise the file stays in place.
+
+3. **Ensure the `Plan-Branch:` marker block exists at the top of the file.**
    If the file already starts with an HTML comment block containing at least one
    `Plan-Branch:` line, check whether `Plan-Branch: <branch-name>` is already
    present. If it is absent, append the line inside the existing comment block:
@@ -240,7 +281,7 @@ with open(path, 'w') as f: f.write(content)
    -->
    ```
 
-3. **Append the handoff section at the end of the file:**
+4. **Append the handoff section at the end of the file:**
    ```markdown
 
    ## Handoff Context (<YYYY-MM-DD>, branch: <branch-name>)
@@ -271,14 +312,19 @@ with open(path, 'w') as f: f.write(content)
 ### Step 7: Commit and Push
 
 ```bash
-git add <plan-file-path>
-# Also stage the git mv result if the file moved from backlog to doing
-git commit -m "docs(handoff): context for <branch-name>"
-git push -u origin <branch-name>
+(
+  cd "$WT" || exit 1
+  [ "$(git branch --show-current)" = "<branch-name>" ] \
+    || { echo "HALT: $WT is not on <branch-name> — nothing committed"; exit 1; }
+  # A move from backlog is already staged by `git mv`.
+  git add -- "$PLAN_REL" \
+    && git commit -m "docs(handoff): context for <branch-name>" \
+    && git push -u origin <branch-name>
+)
 ```
 
-Single commit. Push immediately so the doc is visible to the next session and to
-PR reviewers.
+Single commit, on the feature branch. Push immediately so the doc is visible to the
+next session and to PR reviewers.
 
 ### Step 8: Output the Next-Session Pickup Message
 
@@ -303,11 +349,11 @@ User says: "Open a worktree to fix the sleep calculation — the issue is duplic
 sources from HealthKit"
 
 ```bash
-git worktree add .worktrees/fix-sleep-calculation -b fix/sleep-calculation
+git worktree add "$MAIN_REPO/.worktrees/fix-sleep-calculation" -b fix/sleep-calculation
 ```
 
 Plan file discovery: user picks existing `2026-04-10-sleep-tracking.md` from
-backlog (state-machine mode). File is `git mv`'d to doing, `Plan-Branch:
+backlog (state-machine mode). In the worktree the file is `git mv`'d to doing, `Plan-Branch:
 fix/sleep-calculation` is added to the marker block, and the Handoff Context
 section is appended with the HealthKit duplicate-source root cause detail.
 

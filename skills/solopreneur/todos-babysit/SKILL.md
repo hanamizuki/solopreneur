@@ -59,9 +59,15 @@ source "$SOLO_CONFIG_SH"
 
 1. **Check plugin config:**
    ```bash
-   read_solopreneur_config todos
+   TODOS_CONFIG=$(read_solopreneur_config todos)
+   BACKLOG=$(jq -r '.backlog // empty' <<<"$TODOS_CONFIG")
+   DOING=$(jq -r '.doing // empty' <<<"$TODOS_CONFIG")
+   DONE=$(jq -r '.done // empty' <<<"$TODOS_CONFIG")
+   LATER=$(jq -r '.later // empty' <<<"$TODOS_CONFIG")
    read_solopreneur_config discord
    ```
+   Run every block from the repo root. Shell variables do not survive between Bash
+   calls, so set the ones a block uses again at its top.
 
 2. **If no `todos` config** — run the same directory discovery as `/todos-cleanup`:
    scan project for todo directories, confirm with user, save to config.
@@ -75,7 +81,7 @@ source "$SOLO_CONFIG_SH"
 
    # Also check plugin config for custom token path
    DISCORD_CFG=$(read_solopreneur_config discord)
-   TOKEN_PATH=$(echo "${DISCORD_CFG:-{}}" | jq -r '.token_path // empty')
+   TOKEN_PATH=$(jq -r '.token_path // empty' <<<"$DISCORD_CFG")
    if [ -n "$TOKEN_PATH" ] && [ -f "$TOKEN_PATH" ]; then
      source "$TOKEN_PATH"
    fi
@@ -125,13 +131,14 @@ Babysit runs in one of two modes, detected automatically:
 | **Auto** | Running inside `/loop` | Execute safe operations automatically, only notify for risky actions |
 
 **Auto mode safety principle:** only take actions that are safe to do without human
-judgment. Anything that requires a judgment call → notify and stop.
+judgment. Anything that requires a judgment call → notify and stop. Whether a PR
+belongs to a todo is such a call unless a marker links them (Phase 2).
 
 | Action | Interactive | Auto |
 |--------|------------|------|
 | Housekeeping (worktree rebase, merged cleanup) | Confirm first | Auto-execute |
-| Move merged → done | Confirm first | Auto-execute |
-| Move stale doing items | Ask user | Notify only |
+| Move merged (linked) → done | Confirm first | Auto-execute |
+| Move stale items | Ask user | Notify only |
 | Review new backlog items | Execute | Execute |
 | Implement (readiness=Auto) | Ask user "go?" | Auto-implement |
 | Implement (readiness=Needs Discussion) | Ask user | Notify only |
@@ -144,18 +151,78 @@ judgment. Anything that requires a judgment call → notify and stop.
 1. `git pull --rebase` to get latest
 2. List all `.md` files in **both `$BACKLOG` and `$DOING`**
 3. Tag each item with its source directory (`backlog` or `doing`)
-4. Fetch PR status:
-   ```bash
-   gh pr list --state open --json number,title,headRefName,url
-   gh pr list --state closed --json number,title,headRefName,url,mergedAt --limit 20
-   ```
-   Filter closed PRs to last 2 days only (compare `mergedAt`).
 
 ### Phase 2: Status Comparison
 
-For each todo file, extract keywords from the filename (strip date prefix
-`2026-03-15-` and type prefix `feature-request-` / `bug-`), then match against
-PR titles and branch names.
+**A PR belongs to a todo only when a `Plan-Branch: <branch>` marker says so.** It is
+the marker `/worktree-handoff` writes at the top of a plan file and `/merge-pr` looks
+up. This check lists, per todo, each linked branch, where its marker was found, and the
+state of its PR:
+
+```bash
+[ -n "$BACKLOG" ] && [ -n "$DOING" ] && git ls-files -- "$BACKLOG" "$DOING" >/dev/null \
+  || { echo "HALT: the todo directories are not set or not in this repo"; exit 1; }
+git fetch --quiet --prune origin \
+  || { echo "HALT: could not fetch, so work that is already under way cannot be seen"; exit 1; }
+
+# The marker counts only inside the comment that opens the file; a todo may mention it.
+MARKERS='NR == 1 && !/^<!--/ { exit } /-->/ { exit }
+  sub(/^Plan-Branch:[ \t]*/, "") { sub(/[ \t\r]+$/, ""); print }'
+
+# worktree-handoff commits the marker on the feature branch, often before there is a
+# PR. Until the merge, only that branch's copy of the todo has it.
+REMOTE_COPIES=$(git for-each-ref --format='%(refname)' refs/remotes/origin | while IFS= read -r ref; do
+  br="${ref#refs/remotes/origin/}"
+  git -c core.quotePath=false grep -lF "Plan-Branch: $br" "$ref" -- "$BACKLOG" "$DOING" ${DONE:+"$DONE"} |
+    while IFS= read -r copy; do
+      git show "$copy" | awk "$MARKERS" | grep -qxF -- "$br" && printf '%s\t%s\n' "$br" "$(basename "$copy")"
+    done
+done)
+
+find "$BACKLOG" "$DOING" -maxdepth 1 -name '*.md' 2>/dev/null | sort | while IFS= read -r todo; do
+  HERE=$(awk "$MARKERS" "$todo")
+  LINKS=$(
+    [ -z "$HERE" ] || printf '%s\n' "$HERE" | while IFS= read -r br; do printf '%s\there\n' "$br"; done
+    printf '%s\n' "$REMOTE_COPIES" | while IFS=$'\t' read -r br name; do
+      [ "$name" = "$(basename "$todo")" ] && ! grep -qxF -- "$br" <<<"$HERE" && printf '%s\tbranch\n' "$br"
+    done
+  )
+  [ -n "$LINKS" ] || { printf '%s\t-\t-\tUNLINKED\n' "$todo"; continue; }
+  printf '%s\n' "$LINKS" | while IFS=$'\t' read -r br where; do
+    # An open PR wins. Otherwise the newest decides, so an old merged PR cannot speak
+    # for a branch name that was used again. A fork's branch is a different branch.
+    PR=$(gh pr list --state all --head "$br" --limit 100 \
+      --json number,state,headRefOid,isCrossRepository --jq '
+        map(select(.isCrossRepository | not))
+        | (map(select(.state == "OPEN")) + [max_by(.number)])[0]
+        | if . then "\(.state) #\(.number) \(.headRefOid)" else "NONE" end' </dev/null) || PR="UNKNOWN"
+    case "$PR" in "MERGED "*)
+      for ref in "refs/heads/$br" "refs/remotes/origin/$br"; do
+        tip=$(git rev-parse --verify --quiet "$ref") || continue
+        [ "$tip" = "${PR##* }" ] || { PR="CONTINUED ${PR#* }"; break; }
+      done ;;
+    esac
+    printf '%s\t%s\t%s\t%s\n' "$todo" "$br" "$where" "$PR"
+  done
+done
+```
+
+`CONTINUED` means the PR merged but the branch has other commits now. `UNKNOWN` means
+GitHub could not be read: leave that todo alone in this run and say so. If the check
+halts, stop the run and report it.
+
+**Keywords are only a hint.** For `UNLINKED` todos, take keywords from the filename
+(strip the date prefix `2026-03-15-` and the type prefix `feature-request-` / `bug-`)
+and look for PRs that may be related:
+
+```bash
+gh pr list --state all --limit 1000 --json number,state,headRefName,title --jq '
+  .[] | select(.state != "CLOSED") | "#\(.number) \(.state) \(.headRefName) \(.title)"' |
+  grep -iE "{keywords of all unlinked todos, joined with |}"
+```
+
+Show a plausible one as `#42?`. A hint never changes the status, never moves a todo,
+never removes or rebases a worktree, and rules out auto-implementation (Phase 6).
 
 **Classification rules differ by source directory:**
 
@@ -163,10 +230,15 @@ PR titles and branch names.
 
 | Status | Condition | Proposed Action |
 |--------|-----------|-----------------|
-| `merged` | Has a merged PR | Move to `$DONE` + cleanup worktree/branch |
-| `in_progress` | Has an open PR | Move to `$DOING` + maintain worktree |
-| `needs_review` | No matching PR | Run `/todos-review` |
+| `in_progress` | A linked branch is `OPEN` | Maintain worktree; move to `$DOING` only if its marker is `here` |
+| `stale` | Linked, but no branch is `OPEN` | Flag — ask user what to do |
+| `needs_review` | `UNLINKED` | Run `/todos-review` |
 | `unchanged` | Previously reviewed, no status change | Skip |
+
+A marker found only on the `branch` means that branch moves the todo itself. Moving it
+on main as well makes the two conflict. A linked backlog item without an open PR was
+handed off before its PR exists, or reopened after a merge: do not review, implement
+or close it.
 
 **Detecting `unchanged`:**
 - Discord mode: todo's thread exists and has no user reply after the last bot message
@@ -176,13 +248,13 @@ PR titles and branch names.
 
 | Status | Condition | Proposed Action |
 |--------|-----------|-----------------|
-| `merged` | PR merged | Move to `$DONE` + cleanup worktree/branch |
-| `in_progress` | PR still open | Maintain worktree (rebase + push) |
-| `stale` | No matching PR found | Flag — ask user what to do |
+| `merged` | Every linked branch is `MERGED` | Move to `$DONE` + cleanup worktree/branch |
+| `in_progress` | A linked branch is `OPEN` | Maintain worktree (rebase + push) |
+| `stale` | Anything else, including `UNLINKED` with a hint | Flag — ask user what to do |
 
 Key difference: `$DOING` items never get `needs_review` (they're already approved
-for work). A doing item with no PR is `stale` — possible causes: PR closed without
-merge, item manually moved, or branch deleted.
+for work). Possible causes of `stale`: PR closed without merge, PR not opened yet,
+item moved by hand, or work that went on after the merge.
 
 ### Phase 3: Confirmation Checkpoint
 
@@ -195,9 +267,8 @@ After classification, present a summary table. Behavior depends on operating mod
 ### Backlog ({N} items)
 | Todo | Status | PR | Proposed Action |
 |------|--------|----|-----------------|
-| add-export.md | needs_review | — | Review |
-| fix-sync.md | in_progress | #42 | Move to doing + maintain worktree |
-| update-ui.md | merged | #38 | Move to done + cleanup |
+| add-export.md | needs_review | #38? | Review |
+| fix-sync.md | in_progress | #42 | Maintain worktree |
 
 ### Doing ({N} items)
 | Todo | Status | PR | Proposed Action |
@@ -213,6 +284,8 @@ Post/print the table, then wait for user confirmation:
 - Override specific items (e.g., "skip add-export, move old-feature to done")
 - `stop` → abort the scan
 - Stale items: user picks per item (move to backlog / done / keep)
+- Hints (`#38?`): `yes` does not cover them. If the user says which PR a todo belongs
+  to, move the todo file accordingly; its worktree stays.
 
 **Auto mode:**
 Post/print the table as a notification (no wait). Then auto-proceed with safe
@@ -220,51 +293,109 @@ actions only:
 - `merged` → auto-move to `$DONE` + cleanup
 - `in_progress` → auto-maintain worktree
 - `needs_review` → auto-review
-- `stale` → **notify only**, do not move (requires human judgment)
+- `stale` and hints → **notify only**, do not move (requires human judgment)
 
 ### Phase 4: Housekeeping
 
 Execute non-review actions confirmed in Phase 3:
 
-1. **Merged items** (both backlog and doing):
-   - Clean up worktree if it exists:
-     ```bash
-     git worktree remove .worktrees/{slug} --force
-     ```
-   - Delete local branch:
-     ```bash
-     git branch -d {branch-name}
-     ```
-   - Move todo file to `$DONE`
+1. **Merged items** → clean up each linked branch (next section, `MERGED`), then move
+   the todo to `$DONE`. It stays where it is if a branch was `KEPT` because of its PR or
+   its tip: then the work goes on, or nobody knows.
 
-2. **In-progress backlog items** → move to `$DOING`
+2. **In-progress backlog items whose marker is `here`** → move to `$DOING`
 
-3. **In-progress items** (both sources) — maintain worktrees:
-   - Check for existing worktree:
-     ```bash
-     git worktree list | grep {branch-name}
-     ```
-   - **Has worktree** → rebase from main:
-     ```bash
-     cd .worktrees/{slug} && git fetch origin main && git rebase origin/main
-     ```
-   - **No worktree** → create one:
-     ```bash
-     git worktree add .worktrees/{slug} {branch-name}
-     ```
-   - **Conflict handling:**
-     - Simple (< 3 files, clear resolution) → auto-resolve
-     - Complex → notify user with conflict file list, wait for instructions
-   - Push after successful rebase: `git push --force-with-lease`
+3. **In-progress items** (both sources) → maintain the worktree of each `OPEN` branch
+   (next section, `OPEN`). If no worktree has the branch, create one first:
+   `git worktree add .worktrees/{slug} {branch}`.
 
 4. **Stale items** → execute per user's instruction from Phase 3
 
-Commit all file moves:
+#### Removing or rebasing a linked worktree
+
+Both go through this one block, once per linked branch. `{state}` is `MERGED` to remove
+the worktree and the local branch, `OPEN` to rebase and push. It acts only if the branch
+tip is the head of a PR in that state and the worktree holds nothing else:
+
 ```bash
-git add -A todos/
-git commit -m "chore: babysit — move completed/stale todos"
-git push
+BRANCH="{branch}"; WANT="{state}"
+WHY=""
+TIP=$(git rev-parse --verify --quiet "refs/heads/$BRANCH") || { echo "No local branch $BRANCH"; exit 0; }
+# By branch, not by folder name: a folder can hold another branch. The opening
+# parentheses are for macOS's bash 3.2, which cannot parse `case` in $( ) without.
+WT=$(git worktree list --porcelain | while IFS= read -r line; do
+  case "$line" in
+    ("worktree "*) dir="${line#worktree }" ;;
+    ("branch refs/heads/$BRANCH") printf '%s' "$dir" ;;
+  esac
+done)
+# Asked again here: the answer from Phase 2 may be hours old by now.
+if ! PRS=$(gh pr list --state all --head "$BRANCH" --limit 100 --json state,headRefOid,isCrossRepository \
+    --jq '.[] | select(.isCrossRepository | not) | "\(.state) \(.headRefOid)"'); then WHY="its PRs could not be read"
+elif [ "$WANT" = MERGED ] && grep -q '^OPEN ' <<<"$PRS"; then WHY="a PR is open"
+elif ! grep -qxF "$WANT $TIP" <<<"$PRS"; then WHY="its tip $TIP is not the head of a PR that is $WANT"
+elif [ -z "$WT" ]; then [ "$WANT" = MERGED ] || WHY="it has no worktree"
+elif [ "$WT" = "$(git rev-parse --show-toplevel)" ]; then WHY="this session is in it"
+# git's own check before a removal misses untracked files when the user's config hides
+# them (status.showUntrackedFiles=no), and deletes them.
+elif ! DIRTY=$(git -C "$WT" status --porcelain --untracked-files=all); then WHY="git could not read its status"
+elif [ -n "$DIRTY" ]; then WHY="it has uncommitted or untracked files"
+fi
+
+if [ -n "$WHY" ]; then echo "KEPT $BRANCH ${WT:+($WT)}: $WHY"
+elif [ "$WANT" = OPEN ]; then
+  if ! git -C "$WT" fetch --quiet origin main; then echo "KEPT $BRANCH ($WT): could not fetch main"
+  elif git -C "$WT" rebase origin/main; then
+    # The lease names the commit that was checked. A bare lease compares with the last
+    # fetch, and a fetch that saw someone's new commit lets this push overwrite it.
+    git -C "$WT" push --force-with-lease="$BRANCH:$TIP" origin "$BRANCH"
+  else
+    echo "CONFLICT in $WT, lease $BRANCH:$TIP"
+    git -C "$WT" diff --name-only --diff-filter=U
+  fi
+# -D because a squash merge never looks merged to -d. The tip is compared once more in
+# case someone committed meanwhile, and git still refuses a branch that is in use.
+elif { [ -z "$WT" ] || git worktree remove "$WT"; } \
+  && [ "$(git rev-parse "refs/heads/$BRANCH")" = "$TIP" ] && git branch -D "$BRANCH"; then echo "Removed $BRANCH"
+else echo "KEPT $BRANCH ${WT:+($WT)}: git refused, or the branch moved"
+fi
 ```
+
+- **`KEPT`** is final: report the reason. Do not add `--force`, and do not remove, rebase
+  or push it another way.
+- **Push rejected** → the PR moved meanwhile. Report it; never push without the lease.
+- **`CONFLICT`:**
+  - Simple (< 3 files, clear resolution) → resolve, `git -C "$WT" rebase --continue`,
+    then the same push with the printed lease
+  - Complex → `git -C "$WT" rebase --abort`, notify user with the conflict file list
+
+#### Moving todo files
+
+Every move in this skill goes through these two blocks. Other sessions keep their own
+unfinished todos in the same directories, so only what this run moved or edited is
+committed. Once per todo, with `{destination}` one of `$DONE`, `$DOING`, `$LATER`,
+`$BACKLOG`:
+
+```bash
+TODO="{todo}"; DEST="{destination}"
+if [ -z "$DEST" ]; then echo "KEPT $TODO: that directory is not configured"
+elif git check-ignore -q -- "$TODO"; then mkdir -p "$DEST" && mv -n "$TODO" "$DEST/"  # nothing to commit
+elif [ -n "$(git status --porcelain -- "$TODO")" ]; then echo "KEPT $TODO: it has changes nobody has committed"
+else mkdir -p "$DEST" && git mv "$TODO" "$DEST/"; fi
+```
+
+Before the first move, `git diff --cached --name-only` must be empty: a commit takes
+along whatever another session has staged. If it is not, skip the moves in this run and
+report it. After the last move, in a call of its own:
+
+```bash
+git diff --cached --name-only --no-renames   # old and new path of each moved todo, nothing else
+git commit -m "{message}" && git push
+```
+
+The message is `chore: babysit — move completed/stale todos` here and
+`chore: move {filename} to {done|later}/` in Phase 8. If a todo was edited after its
+move, `git add -- {its new path}` first.
 
 ### Phase 5: Review
 
@@ -284,7 +415,7 @@ After review, classify each reviewed todo by readiness:
 
 | Readiness | Criteria (all must be true) | Interactive | Auto |
 |-----------|---------------------------|-------------|------|
-| `Auto` | Bug fix + Effort=S + Destructiveness=Low + clear spec + no ambiguity | Ask user "go?" | Auto-implement |
+| `Auto` | Bug fix + Effort=S + Destructiveness=Low + clear spec + no ambiguity + no PR hint | Ask user "go?" | Auto-implement |
 | `Needs Discussion` | Any criterion fails | Ask user how to proceed | Notify only |
 
 **Auto mode implementation flow:**
@@ -304,8 +435,8 @@ whether to `go` for each item regardless of readiness rating.
 ```bash
 TOKEN="$DISCORD_BOT_TOKEN"
 DISCORD_CFG=$(read_solopreneur_config discord)
-CHANNEL_ID=$(echo "${DISCORD_CFG:-{}}" | jq -r '.channel_id // empty')
-GUILD_ID=$(echo "${DISCORD_CFG:-{}}" | jq -r '.guild_id // empty')
+CHANNEL_ID=$(jq -r '.channel_id // empty' <<<"$DISCORD_CFG")
+GUILD_ID=$(jq -r '.guild_id // empty' <<<"$DISCORD_CFG")
 
 # Active threads
 curl -s "https://discord.com/api/v10/guilds/$GUILD_ID/threads/active" \
@@ -355,7 +486,7 @@ Scanned: {N} backlog + {M} doing
 ✅ Completed (merged PR): {n} — moved to done
 🔄 In progress (open PR): {n} — worktrees maintained
 🆕 New reviews: {n}
-⚠️ Stale (doing, no PR): {n}
+⚠️ Stale (no open PR): {n}
 ⏸️ Unchanged: {n}
 ```
 
@@ -379,12 +510,7 @@ Action? (go / later / done / skip)
 | `done` | Move todo to `$DONE`, confirm |
 | Other text | Treat as discussion, no auto-action |
 
-After moving files:
-```bash
-git add -A todos/
-git commit -m "chore: move {filename} to {done|later}/"
-git push
-```
+Move and commit as in "Moving todo files" (Phase 4).
 
 ## Implementation Flow
 
@@ -406,31 +532,45 @@ wait for confirmation before proceeding; in auto mode proceed on
 
 ### Step 3: Create Worktree & Implement
 
-**Check for existing worktree/PR:**
+**Check for existing worktree/PR**, by exact branch name. `{branch}` is the one linked
+in Phase 2, else `feature/{slug}`:
 
 ```bash
-# Check open PRs
-gh pr list --state open --json headRefName,number | \
-  jq '.[] | select(.headRefName | contains("{slug}"))'
-
-# Check existing worktrees
-git worktree list | grep {slug}
+gh pr list --state all --head "{branch}" --json number,state,url
+git branch --all --list "{branch}" "origin/{branch}"
+git worktree list --porcelain | grep -B2 -xF "branch refs/heads/{branch}"
 ```
 
 | State | Action |
 |-------|--------|
 | Has open PR + worktree | Enter worktree, rebase, continue |
 | Has open PR + no worktree | Create worktree checking out the PR branch |
-| No PR | Create new branch + worktree |
+| Linked branch without any PR | Continue on it, in its worktree or a new one |
+| No PR and no such branch | Claim the todo, then create new branch + worktree |
+| Anything else (only merged or closed PRs, or an unlinked branch of that name) | The name is taken: claim the todo with another one, such as `feature/{slug}-2` |
+
+**Claim the todo** before any work starts: move it from `$BACKLOG` to `$DOING`, add the
+branch to the comment block that opens the file (prepend the block if there is none),
+and commit as in "Moving todo files" (Phase 4). An interrupted run then shows up as
+`stale` in the next scan instead of being implemented a second time. If the todo cannot
+be moved or the push fails, stop here and report it.
+
+```markdown
+<!--
+Plan-Branch: feature/{slug}
+-->
+```
 
 ```bash
 # Create worktree
 git worktree add .worktrees/{slug} -b feature/{slug}
 ```
 
-Enter the worktree using `EnterWorktree`, implement the feature, then:
+Enter the worktree using `EnterWorktree`, implement the feature, then stage the files
+you created, changed or deleted by name (`git status --short` lists them; leave out
+what is not part of the feature):
 ```bash
-git add -A && git commit -m "feat: {description}"
+git add -- {files} && git commit -m "feat: {description}"
 git push -u origin feature/{slug}
 gh pr create --title "{short description}" --body "Implements {todo filename}"
 ```
@@ -452,8 +592,7 @@ auto-mode fail-safe below then leaves the PR and notifies.
 
 After `/greenlight` completes:
 1. `ExitWorktree` to return to main repo
-2. Move todo: `$BACKLOG` → `$DOING`
-3. Notify user with final status:
+2. Notify user with final status:
    ```
    ✅ Implementation complete!
    PR: {url}
@@ -470,7 +609,8 @@ After `/greenlight` completes:
   for the user — never force-merge or retry indefinitely
 - **Worktree isolation**: Each todo works in an isolated worktree for parallel development
 - **Scans both directories**: `$BACKLOG` for new items, `$DOING` for PR tracking and cleanup
-- **Auto-cleanup**: Merged PR worktrees and local branches are cleaned up
+- **Auto-cleanup**: Worktrees and local branches of linked, merged PRs are cleaned up
+  when they hold nothing the PR does not
 - **Noise avoidance**: Previously reviewed, unchanged todos are not re-notified
 - **Conflict escalation**: Simple conflicts auto-resolved, complex ones escalated to user
 - **Plan review gate**: Implementation plan must come back from `/plan-review internal`
