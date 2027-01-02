@@ -314,8 +314,10 @@ while IFS= read -r plugin; do
 done < <(jq -r '.plugins[].name' "$CLAUDE_MARKETPLACE")
 # `plugin install` exits 0 even when a dependency is missing and the plugin
 # cannot load. Only the listing shows it, so require every published plugin to
-# be listed, enabled, and free of load errors.
-if ! not_loaded="$(CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" claude plugin list --json \
+# be listed, enabled, and free of load errors. List from outside the repo: the
+# caller's .claude/settings.local.json also applies to `plugin list`.
+if ! not_loaded="$(cd "$CLAUDE_SMOKE_HOME" \
+  && CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" claude plugin list --json \
   | jq -r --slurpfile marketplace "$CLAUDE_MARKETPLACE" '
     . as $listed
     | $marketplace[0]
