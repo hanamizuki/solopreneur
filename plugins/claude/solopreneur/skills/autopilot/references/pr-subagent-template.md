@@ -278,7 +278,7 @@ foreground command to the background once it has run for 180 seconds.)
   `REVIEWED_SHA`. A read that fails or prints nothing is pending. Any other SHA
   means somebody else pushed after the review. Run
   `git pull --ff-only origin {BRANCH}` (if it fails, stop), then go back to Step 5
-  and run greenlight again. Do this once per PR; the second time, stop — somebody
+  and run greenlight again. Do this once in this run; the second time, stop — somebody
   else is working on this branch.
 - Then read `gh pr checks {PR_NUMBER}`. **"No checks reported yet" for
   `REVIEWED_SHA` is treated as pending — keep polling, never as success.**
@@ -287,11 +287,15 @@ foreground command to the background once it has run for 180 seconds.)
   with the full SHA. It re-verifies CI itself, and stops before changing anything
   when the PR head is another commit; treat that stop as a moved head, as above.
 - Any check failed (even while others are still running) → read CI log,
-  attempt one fix, once per PR. After pushing the fix,
+  attempt one fix, once in this run. Before pushing it, take the three cursor
+  ceilings of greenlight's Step 1: the push wakes the automatic reviewers, and the
+  next greenlight run must use these ceilings in its first round, or it takes their
+  replies for old ones. After pushing the fix,
   go back to Step 5: run greenlight again with the same arguments, record the
   new `REVIEWED_SHA`, then restart this gate. This planned return does not count as
   a moved head. Re-running a flaky job is the one fix too, but pushes nothing:
-  keep `REVIEWED_SHA` and restart this gate. If CI fails again → stop
+  keep `REVIEWED_SHA` and restart this gate, counting the failed attempt's result
+  as pending until the new attempt shows up. If CI fails again → stop
 - Still pending after the 4th call (about 10 minutes) → stop; do not merge.
 - A repo with **zero CI configured** is indistinguishable from "checks not
   registered yet" at this poll, so autopilot deliberately keeps treating it as
