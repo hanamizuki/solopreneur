@@ -234,7 +234,9 @@ digraph handoff {
    Creating it does not move the session, which usually still sits in the main
    checkout on `main`. Every later step is therefore bound to the worktree: files
    are written by their path inside it, git commands name it, and the original
-   checkout is only read. Nothing is edited, moved, staged or committed there.
+   checkout is only read. Nothing is edited, moved, staged or committed there. If
+   the worktree cannot be created, or a later step no longer knows where it is,
+   the flow stops instead of going on in whatever directory it is in.
 
 3. **Copy gitignored env config.** Unchanged (`.env`, `*.xcconfig`, etc.).
 
@@ -242,8 +244,8 @@ digraph handoff {
    - State-machine: `<backlog>/` and `<doing>/`
    - Flat: `<plans.dir>/`
 
-   The list covers the worktree and the original checkout together, so a plan
-   nobody has committed yet can still be picked.
+   The list comes from the original checkout, so a plan nobody has committed yet
+   can still be picked.
 
    Show the candidates to the user with index numbers and ask:
 
@@ -303,14 +305,21 @@ digraph handoff {
    spans several PRs).
 
    `todos-babysit` reads the same marker, as the only proof that a PR belongs to
-   a todo, and writes it when it starts work on a todo itself. Because the
-   marker reaches `main` only with the merge, it also looks for it in the
-   same-named file on the pushed branches. Without a marker it may point out a
-   PR that looks related, but it does not close the todo, remove a worktree or
-   rewrite a branch on that basis. Even with one, a worktree is removed or
-   rebased only when it is clean, untracked files included, and its branch tip
-   is the head of that PR. Anything else, or anything it cannot find out, leaves
-   the worktree as it is and is reported.
+   a todo, and writes it when it starts work on a todo or the user says which PR
+   a todo belongs to. Because the marker reaches `main` only with the merge, it
+   also looks for it in the same-named file on local and pushed branches. A todo
+   counts as merged only once every branch it lists is merged and the markers have
+   reached `main`; a PR merged into another feature branch is not there yet.
+
+   Without a marker it may point out a PR that looks related, but it does not
+   close the todo, remove a worktree or rewrite a branch on that basis, nor start
+   work on the todo unasked. Even with one, a worktree is removed or rebased only
+   when it is clean, untracked files included, and its branch tip is the head of
+   that PR, and rebased only when the PR is based on `main`. Anything else, or
+   anything it cannot find out, leaves the worktree as it is and is reported.
+
+   Todos are moved and committed in the main checkout only. Other sessions share
+   it, so a commit is made only when exactly this run's files are staged.
 
    The `## Handoff Context (<date>, branch: <branch>)` heading is a
    secondary marker for matching specific handoff sections within a

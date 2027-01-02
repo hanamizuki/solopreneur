@@ -8,6 +8,7 @@ splitting and reserved names such as `status`.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -23,7 +24,7 @@ TODOS = {k: f"plans/{k}" for k in ("backlog", "doing", "done", "later")}
 DIRS = "".join(f"{k.upper()}=plans/{k}\n" for k in TODOS)
 
 # Answers `gh pr list` from $GH_PRS the way GitHub would: filtered by --state and
-# --head, newest first, through --jq. Exits 1 when the fixture is missing.
+# --head, through --jq. Exits 1 when the fixture is missing.
 GH_STUB = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys
 args = sys.argv[1:]
@@ -35,7 +36,6 @@ except OSError:
     sys.exit("gh: network down")
 state, head = opt("--state", "open"), opt("--head")
 prs = [p for p in prs if state in ("all", p["state"].lower()) and head in (None, p["headRefName"])]
-prs.sort(key=lambda p: -p["number"])
 sys.exit(subprocess.run(["jq", "-r", opt("--jq", ".")], input=json.dumps(prs), text=True).returncode)
 """
 
@@ -46,7 +46,7 @@ def block(skill: str, needle: str) -> str:
     found = []
     for indent, text in re.findall(r"^([ \t]*)```bash\n(.*?)^[ \t]*```$", body, re.M | re.S):
         if needle in text:
-            found.append("\n".join(line[len(indent):] for line in text.split("\n")))
+            found.append("\n".join(line.removeprefix(indent) for line in text.split("\n")))
     assert len(found) == 1, f"{skill}: {len(found)} bash blocks contain {needle!r}, expected one"
     return found[0]
 
@@ -60,7 +60,7 @@ def fill(text: str, values: dict[str, str]) -> str:
 
 
 class Repo:
-    def __init__(self, files: dict[str, str] | None = None) -> None:
+    def __init__(self, files: dict[str, str] | None) -> None:
         self.box = Path(tempfile.mkdtemp(prefix="todos-handoff-")).resolve()
         self.main, self.home = self.box / "my repo", self.box / "home"
         for directory in (self.main, self.home, self.box / "bin"):
@@ -109,11 +109,11 @@ class Repo:
             self.put(path, text, tree)
         return tree, self.commit(f"work on {name}", cwd=tree, push=name if push else None)
 
-    def prs(self, *prs: tuple, fork: bool = False) -> None:
+    def prs(self, *prs: tuple, fork: bool = False, base: str = "main") -> None:
         """PRs as (number, state, branch, head)."""
         Path(self.env["GH_PRS"]).write_text(json.dumps([
-            {"number": n, "state": s, "headRefName": b, "headRefOid": h, "title": b, "isCrossRepository": fork}
-            for n, s, b, h in prs]))
+            {"number": n, "state": s, "headRefName": b, "headRefOid": h, "title": b,
+             "baseRefName": base, "isCrossRepository": fork} for n, s, b, h in prs]))
 
     def config(self, value: dict) -> None:
         self.put(".claude/solopreneur.json", json.dumps(value), self.home)
@@ -123,26 +123,31 @@ class Repo:
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
-class ShellBlocks(unittest.TestCase):
-    """Runs every `check_*` method once per shell, each on its own repo."""
+def each_shell(files: dict[str, str] | None = None):
+    """Runs a test once per shell, each on its own repo."""
+    def wrap(test):
+        @functools.wraps(test)
+        def run(self) -> None:
+            for shell in SHELLS:
+                with self.subTest(shell=shell):
+                    repo = Repo(files)
+                    try:
+                        test(self, repo, shell)
+                    finally:
+                        shutil.rmtree(repo.box)
+        return run
+    return wrap
 
-    def each_shell(self, check, files: dict[str, str] | None = None) -> None:
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                repo = Repo(files)
-                try:
-                    check(repo, shell)
-                finally:
-                    shutil.rmtree(repo.box)
+
+def marked(*branches: str) -> str:
+    return "<!--\n" + "".join(f"Plan-Branch: {b}\n" for b in branches) + "-->\n# Todo\n"
 
 
-def marked(*branches: str, text: str = "# Todo\n") -> str:
-    return "<!--\n" + "".join(f"Plan-Branch: {b}\n" for b in branches) + "-->\n" + text
+class LinkCheck(unittest.TestCase):
+    CHECK = DIRS + block("todos-babysit", "BRANCH_COPIES=")
 
-
-class LinkCheck(ShellBlocks):
-    def links(self, repo: Repo, shell: str, dirs: str = DIRS) -> dict[str, list[str]]:
-        done = repo.run(shell, dirs + block("todos-babysit", "REMOTE_COPIES="))
+    def links(self, repo: Repo, shell: str) -> dict[str, list[str]]:
+        done = repo.run(shell, self.CHECK)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(done.stderr, "")
         found: dict[str, list[str]] = {}
@@ -151,282 +156,290 @@ class LinkCheck(ShellBlocks):
             found.setdefault(Path(todo).name, []).append(" ".join(rest))
         return found
 
-    def test_a_marker_links_and_a_keyword_does_not(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            _, tip = repo.branch("fix/sync")
-            repo.prs((7, "OPEN", "fix/sync", tip))
-            found = self.links(repo, shell)
-            self.assertEqual(found["linked.md"], [f"fix/sync here OPEN #7 {tip}"])
-            self.assertEqual(found["sync.md"], ["- - UNLINKED"])
-            self.assertEqual(found["mentions-it.md"], ["- - UNLINKED"])
+    @each_shell({
+        "plans/doing/linked.md": marked("fix/sync"),
+        "plans/backlog/sync.md": "# Sync\n",
+        "plans/backlog/mentions-it.md": "# How markers work\n\nPlan-Branch: fix/sync\n",
+    })
+    def test_a_marker_links_and_a_keyword_does_not(self, repo: Repo, shell: str) -> None:
+        _, tip = repo.branch("fix/sync")
+        repo.prs((7, "OPEN", "fix/sync", tip))
+        found = self.links(repo, shell)
+        self.assertEqual(found["linked.md"], [f"fix/sync here OPEN #7 {tip}"])
+        self.assertEqual(found["sync.md"], ["- - UNLINKED"])
+        self.assertEqual(found["mentions-it.md"], ["- - UNLINKED"])
 
-        self.each_shell(check, {
-            "plans/doing/linked.md": marked("fix/sync"),
-            "plans/backlog/sync.md": "# Sync\n",
-            "plans/backlog/mentions-it.md": "# How markers work\n\nPlan-Branch: fix/sync\n",
-        })
+    @each_shell({"plans/backlog/同步.md": "# S\n", "plans/backlog/other.md": "# O\n"})
+    def test_a_marker_that_only_the_feature_branch_has(self, repo: Repo, shell: str) -> None:
+        _, tip = repo.branch("fix/a", {"plans/doing/同步.md": marked("fix/a")})
+        repo.branch("fix/ab", {"plans/doing/other.md": marked("fix/abc", "ab")})
+        found = self.links(repo, shell)
+        self.assertEqual(found["同步.md"], ["fix/a branch NONE"])
+        self.assertEqual(found["other.md"], ["- - UNLINKED"])
+        # Merged into another feature branch: main still lacks the marker.
+        for state in ("OPEN", "MERGED"):
+            repo.prs((3, state, "fix/a", tip), base="feature/stack")
+            self.assertEqual(self.links(repo, shell)["同步.md"], [f"fix/a branch {state} #3 {tip}"])
 
-    def test_a_marker_that_only_the_feature_branch_has(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            _, tip = repo.branch("fix/a", {"plans/doing/同步.md": marked("fix/a")})
-            repo.branch("fix/ab", {"plans/doing/other.md": marked("fix/abc")})
-            self.assertEqual(self.links(repo, shell)["同步.md"], ["fix/a branch NONE"])
-            self.assertEqual(self.links(repo, shell)["other.md"], ["- - UNLINKED"])
-            repo.prs((3, "OPEN", "fix/a", tip))
-            self.assertEqual(self.links(repo, shell)["同步.md"], [f"fix/a branch OPEN #3 {tip}"])
+    @each_shell({"plans/backlog/a.md": "# A\n"})
+    def test_a_marker_on_a_branch_that_was_never_pushed(self, repo: Repo, shell: str) -> None:
+        repo.branch("fix/a", {"plans/doing/a.md": marked("fix/a")}, push=False)
+        self.assertEqual(self.links(repo, shell)["a.md"], ["fix/a branch NONE"])
 
-        self.each_shell(check, {"plans/backlog/同步.md": "# S\n", "plans/backlog/other.md": "# O\n"})
+    @each_shell({"plans/doing/a.md": marked("fix/a")})
+    def test_pr_state_of_a_linked_branch(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a")
+        state = lambda: self.links(repo, shell)["a.md"]
+        repo.prs((1, "MERGED", "fix/a", tip))
+        self.assertEqual(state(), [f"fix/a here MERGED #1 {tip}"])
+        repo.prs((1, "MERGED", "fix/a", tip), (2, "CLOSED", "fix/a", tip))
+        self.assertEqual(state(), [f"fix/a here CLOSED #2 {tip}"])
+        repo.prs((1, "OPEN", "fix/a", tip), (2, "MERGED", "fix/a", tip))
+        self.assertEqual(state(), [f"fix/a here OPEN #1 {tip}"])
+        repo.prs((1, "MERGED", "fix/a", tip), fork=True)
+        self.assertEqual(state(), ["fix/a here NONE"])
+        repo.prs((1, "MERGED", "fix/a", tip))
+        repo.put("more.txt", "x", tree)
+        repo.commit("more", cwd=tree)
+        self.assertEqual(state(), [f"fix/a here CONTINUED #1 {tip}"])
 
-    def test_pr_state_of_a_linked_branch(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            tree, tip = repo.branch("fix/a")
-            state = lambda: self.links(repo, shell)["a.md"]
-            repo.prs((1, "MERGED", "fix/a", tip))
-            self.assertEqual(state(), [f"fix/a here MERGED #1 {tip}"])
-            repo.prs((1, "MERGED", "fix/a", tip), (2, "CLOSED", "fix/a", tip))
-            self.assertEqual(state(), [f"fix/a here CLOSED #2 {tip}"])
-            repo.prs((1, "OPEN", "fix/a", tip), (2, "MERGED", "fix/a", tip))
-            self.assertEqual(state(), [f"fix/a here OPEN #1 {tip}"])
-            repo.prs((1, "MERGED", "fix/a", tip), fork=True)
-            self.assertEqual(state(), ["fix/a here NONE"])
-            repo.prs((1, "MERGED", "fix/a", tip))
-            repo.put("more.txt", "x", tree)
-            repo.commit("more", cwd=tree)
-            self.assertEqual(state(), [f"fix/a here CONTINUED #1 {tip}"])
+    @each_shell({"plans/doing/a.md": marked("fix/a", "fix/b")})
+    def test_every_branch_of_a_shared_plan_is_listed(self, repo: Repo, shell: str) -> None:
+        _, tip = repo.branch("fix/a")
+        repo.prs((1, "MERGED", "fix/a", tip))
+        self.assertEqual(self.links(repo, shell)["a.md"],
+                         [f"fix/a here MERGED #1 {tip}", "fix/b here NONE"])
 
-        self.each_shell(check, {"plans/doing/a.md": marked("fix/a")})
-
-    def test_every_branch_of_a_shared_plan_is_listed(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            _, tip = repo.branch("fix/a")
-            repo.prs((1, "MERGED", "fix/a", tip))
-            self.assertEqual(self.links(repo, shell)["a.md"],
-                             [f"fix/a here MERGED #1 {tip}", "fix/b here NONE"])
-
-        self.each_shell(check, {"plans/doing/a.md": marked("fix/a", "fix/b")})
-
-    def test_what_cannot_be_read_is_not_an_answer(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            os.remove(repo.env["GH_PRS"])
-            done = repo.run(shell, DIRS + block("todos-babysit", "REMOTE_COPIES="))
-            self.assertIn("\tUNKNOWN", done.stdout)
-            outside = DIRS.replace("plans/backlog", "/elsewhere/backlog")
-            unset = DIRS.replace("plans/doing", "")
-            for dirs in (outside, unset):
-                done = repo.run(shell, dirs + block("todos-babysit", "REMOTE_COPIES="))
-                self.assertNotEqual(done.returncode, 0)
-                self.assertIn("HALT", done.stdout)
-            repo.git("remote", "set-url", "origin", "/nowhere")
-            done = repo.run(shell, DIRS + block("todos-babysit", "REMOTE_COPIES="))
+    @each_shell({"plans/doing/a.md": marked("fix/a")})
+    def test_what_cannot_be_read_is_not_an_answer(self, repo: Repo, shell: str) -> None:
+        os.remove(repo.env["GH_PRS"])
+        self.assertIn("\tUNKNOWN", repo.run(shell, self.CHECK).stdout)
+        for old, new in (("plans/backlog", "/elsewhere/backlog"), ("plans/doing", "")):
+            done = repo.run(shell, self.CHECK.replace(old, new))
             self.assertNotEqual(done.returncode, 0)
             self.assertIn("HALT", done.stdout)
-            self.assertNotIn("a.md", done.stdout)
+        repo.git("remote", "set-url", "origin", "/nowhere")
+        done = repo.run(shell, self.CHECK)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("HALT", done.stdout)
+        self.assertNotIn("a.md", done.stdout)
 
-        self.each_shell(check, {"plans/doing/a.md": marked("fix/a")})
+    @each_shell()
+    def test_hints_list_closed_prs_and_say_when_they_are_unknown(self, repo: Repo, shell: str) -> None:
+        hints = re.sub(r"\{keywords.*?\}", "sync|export", block("todos-babysit", "HINTS UNKNOWN"))
+        repo.prs((1, "CLOSED", "fix/Sync", "a"), (2, "OPEN", "fix/other", "b"))
+        self.assertEqual(repo.run(shell, hints).stdout, "#1 CLOSED fix/Sync fix/Sync\n")
+        os.remove(repo.env["GH_PRS"])
+        self.assertIn("HINTS UNKNOWN", repo.run(shell, hints).stdout)
 
 
-class Cleanup(ShellBlocks):
+class Cleanup(unittest.TestCase):
     def clean(self, repo: Repo, shell: str, cwd: Path | None = None) -> str:
         script = fill(block("todos-babysit", "git worktree remove"), {"{branch}": "fix/a", "{state}": "MERGED"})
         return repo.run(shell, script, cwd).stdout
 
     def assert_kept(self, repo: Repo, out: str, tree: Path, reason: str) -> None:
-        self.assertRegex(out, rf"KEPT fix/a .*{reason}")
+        self.assertRegex(out, rf"KEPT fix/a\b.*: .*{reason}")
         self.assertTrue(tree.is_dir())
         repo.git("rev-parse", "--verify", "refs/heads/fix/a")
 
-    def test_removes_a_clean_worktree_at_the_merged_head(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            tree, tip = repo.branch("fix/a")
-            other, _ = repo.branch("fix/ab")
-            # As after a squash merge with the remote branch deleted and pruned.
-            repo.git("push", "-q", "origin", "--delete", "fix/a")
-            repo.prs((1, "MERGED", "fix/a", tip))
-            self.assertIn("Removed", self.clean(repo, shell))
-            self.assertFalse(tree.exists())
-            self.assertTrue(other.is_dir())
-            self.assertEqual(repo.git("branch", "--format=%(refname:short)").split(), ["fix/ab", "main"])
+    @each_shell()
+    def test_removes_a_clean_worktree_at_the_merged_head(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a")
+        other, _ = repo.branch("fix/ab")
+        # As after a squash merge with the remote branch deleted and pruned.
+        repo.git("push", "-q", "origin", "--delete", "fix/a")
+        repo.prs((1, "MERGED", "fix/a", tip))
+        self.assertIn("Removed", self.clean(repo, shell))
+        self.assertFalse(tree.exists())
+        self.assertTrue(other.is_dir())
+        self.assertEqual(repo.git("branch", "--format=%(refname:short)").split(), ["fix/ab", "main"])
 
-        self.each_shell(check)
+    @each_shell()
+    def test_keeps_whatever_is_not_provably_merged(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a")
+        merged = (1, "MERGED", "fix/a", tip)
+        repo.prs(merged)
 
-    def test_keeps_whatever_is_not_provably_merged(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            tree, tip = repo.branch("fix/a")
-            merged = (1, "MERGED", "fix/a", tip)
-            repo.prs(merged)
+        repo.put("work.txt", "edited\n", tree)
+        self.assert_kept(repo, self.clean(repo, shell), tree, "uncommitted or untracked")
+        repo.git("checkout", "-q", "--", "work.txt", cwd=tree)
 
-            repo.put("work.txt", "edited\n", tree)
-            self.assert_kept(repo, self.clean(repo, shell), tree, "uncommitted or untracked")
-            repo.git("checkout", "-q", "--", "work.txt", cwd=tree)
+        # git's own check honours this setting and would delete the file.
+        repo.git("config", "status.showUntrackedFiles", "no")
+        repo.put("notes.txt", "mine\n", tree)
+        self.assert_kept(repo, self.clean(repo, shell), tree, "uncommitted or untracked")
+        os.remove(tree / "notes.txt")
 
-            # git's own check honours this setting and would delete the file.
-            repo.git("config", "status.showUntrackedFiles", "no")
-            repo.put("notes.txt", "mine\n", tree)
-            self.assert_kept(repo, self.clean(repo, shell), tree, "uncommitted or untracked")
-            os.remove(tree / "notes.txt")
+        self.assert_kept(repo, self.clean(repo, shell, cwd=tree), tree, "this session")
 
-            self.assert_kept(repo, self.clean(repo, shell, cwd=tree), tree, "this session")
+        repo.git("worktree", "lock", str(tree))
+        self.assert_kept(repo, self.clean(repo, shell), tree, "refused to remove")
+        repo.git("worktree", "unlock", str(tree))
 
-            repo.git("worktree", "lock", str(tree))
-            self.assert_kept(repo, self.clean(repo, shell), tree, "refused")
-            repo.git("worktree", "unlock", str(tree))
+        repo.prs(merged, (2, "OPEN", "fix/a", tip))
+        self.assert_kept(repo, self.clean(repo, shell), tree, "a PR is open")
+        repo.prs((1, "CLOSED", "fix/a", tip))
+        self.assert_kept(repo, self.clean(repo, shell), tree, "not the head of a PR that is MERGED")
+        os.remove(repo.env["GH_PRS"])
+        self.assert_kept(repo, self.clean(repo, shell), tree, "could not be read")
 
-            repo.prs(merged, (2, "OPEN", "fix/a", tip))
-            self.assert_kept(repo, self.clean(repo, shell), tree, "open")
-            repo.prs((1, "CLOSED", "fix/a", tip))
-            self.assert_kept(repo, self.clean(repo, shell), tree, "not the head of a PR that is MERGED")
-            os.remove(repo.env["GH_PRS"])
-            self.assert_kept(repo, self.clean(repo, shell), tree, "could not be read")
+        repo.prs(merged)
+        repo.put("more.txt", "x", tree)
+        repo.commit("after the merge", cwd=tree)
+        self.assert_kept(repo, self.clean(repo, shell), tree, "not the head of a PR that is MERGED")
 
-            repo.prs(merged)
-            repo.put("more.txt", "x", tree)
-            repo.commit("after the merge", cwd=tree)
-            self.assert_kept(repo, self.clean(repo, shell), tree, "not the head of a PR that is MERGED")
-
-        self.each_shell(check)
-
-    def test_keeps_a_branch_that_is_being_rebased(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            tree, tip = repo.branch("fix/a", {"README.md": "theirs\n"})
-            repo.put("README.md", "ours\n")
-            repo.commit("conflict", push="main")
-            subprocess.run(["git", "rebase", "main"], cwd=tree, env=repo.env, capture_output=True)
-            repo.prs((1, "MERGED", "fix/a", tip))
-            self.assertIn("KEPT", self.clean(repo, shell))
-            self.assertTrue(tree.is_dir())
-            repo.git("rev-parse", "--verify", "refs/heads/fix/a")
-
-        self.each_shell(check)
+    @each_shell()
+    def test_keeps_a_branch_that_is_being_rebased(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a", {"README.md": "theirs\n"})
+        repo.put("README.md", "ours\n")
+        repo.commit("conflict", push="main")
+        subprocess.run(["git", "rebase", "main"], cwd=tree, env=repo.env, capture_output=True)
+        repo.prs((1, "MERGED", "fix/a", tip))
+        self.assert_kept(repo, self.clean(repo, shell), tree, "refused to delete")
 
 
-class Maintenance(ShellBlocks):
+class Maintenance(unittest.TestCase):
     def maintain(self, repo: Repo, shell: str) -> str:
         script = fill(block("todos-babysit", "--force-with-lease"), {"{branch}": "fix/a", "{state}": "OPEN"})
         done = repo.run(shell, script)
         return done.stdout + done.stderr
 
-    def advance_main(self, repo: Repo, name: str = "other.txt", text: str = "x\n") -> None:
-        repo.put(name, text)
+    def advance_main(self, repo: Repo, name: str = "other.txt") -> None:
+        repo.put(name, "ours\n")
         repo.commit("main moves", push="main")
 
     def remote(self, repo: Repo) -> str:
         return repo.git("ls-remote", "origin", "refs/heads/fix/a").split()[0]
 
-    def test_rebases_and_pushes_the_reviewed_head(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            tree, tip = repo.branch("fix/a")
-            self.advance_main(repo)
-            repo.prs((1, "OPEN", "fix/a", tip))
-            self.maintain(repo, shell)
-            new = repo.git("rev-parse", "HEAD", cwd=tree)
-            self.assertNotEqual(new, tip)
-            self.assertEqual(self.remote(repo), new)
-            self.assertEqual(repo.git("rev-parse", f"{new}^"), repo.git("rev-parse", "main"))
+    @each_shell()
+    def test_rebases_and_pushes_the_reviewed_head(self, repo: Repo, shell: str) -> None:
+        tree, lower = repo.branch("fix/a")
+        # Another branch on the way, which rebase.updateRefs would move along.
+        repo.git("branch", "feature/lower", lower)
+        repo.git("config", "rebase.updateRefs", "true")
+        repo.put("more.txt", "x", tree)
+        tip = repo.commit("more", cwd=tree, push="fix/a")
+        self.advance_main(repo)
+        repo.prs((1, "OPEN", "fix/a", tip))
+        self.maintain(repo, shell)
+        new = repo.git("rev-parse", "HEAD", cwd=tree)
+        self.assertNotEqual(new, tip)
+        self.assertEqual(self.remote(repo), new)
+        self.assertEqual(repo.git("rev-parse", f"{new}~2"), repo.git("rev-parse", "main"))
+        self.assertEqual(repo.git("rev-parse", "feature/lower"), lower)
 
-        self.each_shell(check)
+    @each_shell()
+    def test_leaves_a_branch_alone_that_others_are_working_on(self, repo: Repo, shell: str) -> None:
+        _, tip = repo.branch("fix/a")
+        self.advance_main(repo)
 
-    def test_leaves_a_branch_alone_that_others_are_working_on(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            tree, tip = repo.branch("fix/a")
-            self.advance_main(repo)
+        # Someone pushed from elsewhere, and a fetch has already seen it.
+        clone = repo.box / "elsewhere"
+        repo.git("clone", "-q", "-b", "fix/a", str(repo.box / "origin.git"), str(clone))
+        repo.put("theirs.txt", "x", clone)
+        theirs = repo.commit("theirs", cwd=clone, push="fix/a")
+        repo.git("fetch", "-q")
+        repo.prs((1, "OPEN", "fix/a", theirs))
+        self.assertIn("KEPT", self.maintain(repo, shell))
+        self.assertEqual(self.remote(repo), theirs)
 
-            # Someone pushed from elsewhere, and a fetch has already seen it.
-            clone = repo.box / "elsewhere"
-            repo.git("clone", "-q", "-b", "fix/a", str(repo.box / "origin.git"), str(clone))
-            repo.put("theirs.txt", "x", clone)
-            theirs = repo.commit("theirs", cwd=clone, push="fix/a")
-            repo.git("fetch", "-q")
-            repo.prs((1, "OPEN", "fix/a", theirs))
-            self.assertIn("KEPT", self.maintain(repo, shell))
-            self.assertEqual(self.remote(repo), theirs)
+        # The same while GitHub still reports the old head.
+        repo.prs((1, "OPEN", "fix/a", tip))
+        self.maintain(repo, shell)
+        self.assertEqual(self.remote(repo), theirs)
 
-            # The same while GitHub still reports the old head.
-            repo.prs((1, "OPEN", "fix/a", tip))
-            self.maintain(repo, shell)
-            self.assertEqual(self.remote(repo), theirs)
+    @each_shell()
+    def test_does_not_touch_what_it_cannot_judge(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a")
+        self.advance_main(repo)
+        repo.prs((1, "OPEN", "fix/a", tip))
+        repo.put("notes.txt", "mine\n", tree)
+        self.assertRegex(self.maintain(repo, shell), "KEPT .*untracked")
+        os.remove(tree / "notes.txt")
+        repo.prs((1, "OPEN", "fix/a", tip), base="feature/stack")
+        self.assertRegex(self.maintain(repo, shell), "KEPT .*not based on main")
+        os.remove(repo.env["GH_PRS"])
+        self.assertRegex(self.maintain(repo, shell), "KEPT .*could not be read")
+        self.assertEqual(repo.git("rev-parse", "HEAD", cwd=tree), tip)
+        self.assertEqual(self.remote(repo), tip)
 
-        self.each_shell(check)
-
-    def test_does_not_touch_a_dirty_worktree_or_an_unreadable_pr(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            tree, tip = repo.branch("fix/a")
-            self.advance_main(repo)
-            repo.prs((1, "OPEN", "fix/a", tip))
-            repo.put("notes.txt", "mine\n", tree)
-            self.assertIn("KEPT", self.maintain(repo, shell))
-            os.remove(tree / "notes.txt")
-            os.remove(repo.env["GH_PRS"])
-            self.assertIn("KEPT", self.maintain(repo, shell))
-            self.assertEqual(repo.git("rev-parse", "HEAD", cwd=tree), tip)
-            self.assertEqual(self.remote(repo), tip)
-
-        self.each_shell(check)
-
-    def test_a_conflict_is_reported_and_not_pushed(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            tree, tip = repo.branch("fix/a", {"README.md": "theirs\n"})
-            self.advance_main(repo, "README.md", "ours\n")
-            repo.prs((1, "OPEN", "fix/a", tip))
-            out = self.maintain(repo, shell)
-            self.assertRegex(out, r"CONFLICT in .*\n(.*\n)*README\.md")
-            self.assertEqual(self.remote(repo), tip)
-            repo.git("rebase", "--abort", cwd=tree)
-            self.assertEqual(repo.git("rev-parse", "HEAD", cwd=tree), tip)
-
-        self.each_shell(check)
+    @each_shell()
+    def test_a_conflict_is_reported_and_not_pushed(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a", {"README.md": "theirs\n"})
+        self.advance_main(repo, "README.md")
+        repo.prs((1, "OPEN", "fix/a", tip))
+        self.assertRegex(self.maintain(repo, shell), r"CONFLICT in .*\n(.*\n)*README\.md")
+        self.assertEqual(self.remote(repo), tip)
+        repo.git("rebase", "--abort", cwd=tree)
+        self.assertEqual(repo.git("rev-parse", "HEAD", cwd=tree), tip)
 
 
-class TodoMoves(ShellBlocks):
-    def move(self, repo: Repo, shell: str, todo: str, dest: str = "$DONE") -> str:
-        script = fill(block("todos-babysit", 'git mv "$TODO"'), {"{todo}": todo, "{destination}": dest})
-        done = repo.run(shell, DIRS + script)
+class TodoMoves(unittest.TestCase):
+    def move(self, repo: Repo, shell: str, dest: str = "$DONE", cwd: Path | None = None) -> str:
+        script = fill(block("todos-babysit", 'git mv "$TODO"'),
+                      {"{todo}": "plans/doing/同步.md", "{destination}": dest})
+        done = repo.run(shell, DIRS + script, cwd)
         return done.stdout + done.stderr
 
-    def test_commits_the_moved_todo_and_nothing_else(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            repo.put("plans/backlog/theirs.md", "# edited by another session\n")
-            repo.put("plans/backlog/new.md", "# untracked, another session\n")
-            self.move(repo, shell, "plans/doing/a.md")
-            done = repo.run(shell, fill(block("todos-babysit", "--no-renames"), {"{message}": "chore: x"}))
-            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            self.assertEqual(repo.git("show", "--name-status", "--no-renames", "--format=", "origin/main"),
-                             "D\tplans/doing/a.md\nA\tplans/done/a.md")
-            self.assertEqual(repo.git("status", "--porcelain", "-uall"),
-                             "M plans/backlog/theirs.md\n?? plans/backlog/new.md")
+    def commit(self, repo: Repo, shell: str) -> str:
+        script = re.sub(r"\{old and new.*?\}", "plans/doing/同步.md\nplans/done/同步.md",
+                        block("todos-babysit", "--no-renames"))
+        done = repo.run(shell, fill(script, {"{message}": "chore: x"}))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
 
-        self.each_shell(check, {"plans/doing/a.md": "# A\n", "plans/backlog/theirs.md": "# T\n"})
+    @each_shell({"plans/doing/同步.md": "# A\n", "plans/backlog/theirs.md": "# T\n"})
+    def test_commits_the_moved_todo_and_nothing_else(self, repo: Repo, shell: str) -> None:
+        head = repo.git("rev-parse", "HEAD")
+        repo.put("plans/backlog/theirs.md", "# edited by another session\n")
+        repo.put("plans/backlog/new.md", "# untracked, another session\n")
+        self.move(repo, shell)
 
-    def test_keeps_a_todo_it_cannot_move_safely(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            self.assertIn("KEPT", self.move(repo, shell, "plans/doing/a.md", '$NOT_SET'))
-            repo.put("plans/doing/a.md", "# being edited\n")
-            self.assertIn("KEPT", self.move(repo, shell, "plans/doing/a.md"))
-            self.assertTrue((repo.main / "plans/doing/a.md").is_file())
+        repo.git("add", "plans/backlog/theirs.md")
+        self.assertIn("KEPT", self.commit(repo, shell))
+        self.assertEqual(repo.git("rev-parse", "HEAD", "origin/main").split(), [head, head])
 
-        self.each_shell(check, {"plans/doing/a.md": "# A\n"})
+        repo.git("restore", "--staged", "plans/backlog/theirs.md")
+        self.commit(repo, shell)
+        self.assertEqual(repo.git("-c", "core.quotePath=false", "show", "--name-status", "--no-renames",
+                                  "--format=", "origin/main"),
+                         "D\tplans/doing/同步.md\nA\tplans/done/同步.md")
+        self.assertEqual(repo.git("status", "--porcelain", "-uall"),
+                         "M plans/backlog/theirs.md\n?? plans/backlog/new.md")
 
-    def test_moves_todos_that_git_ignores(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            repo.put("plans/doing/a.md", "# A\n")
-            self.move(repo, shell, "plans/doing/a.md")
-            self.assertTrue((repo.main / "plans/done/a.md").is_file())
-            self.assertEqual(repo.git("status", "--porcelain"), "")
+    @each_shell({"plans/doing/同步.md": "# A\n"})
+    def test_keeps_a_todo_it_cannot_move_safely(self, repo: Repo, shell: str) -> None:
+        tree, _ = repo.branch("fix/a")
+        self.assertRegex(self.move(repo, shell, cwd=tree), "KEPT .*linked worktree")
+        self.assertEqual(repo.git("status", "--porcelain", cwd=tree), "")
+        self.assertRegex(self.move(repo, shell, "$NOT_SET"), "KEPT .*not configured")
+        repo.put("plans/done/同步.md", "# another one\n")
+        self.assertRegex(self.move(repo, shell), "KEPT .*already has a file")
+        self.assertEqual((repo.main / "plans/done/同步.md").read_text(), "# another one\n")
+        os.remove(repo.main / "plans/done/同步.md")
+        repo.put("plans/doing/同步.md", "# being edited\n")
+        self.assertRegex(self.move(repo, shell), "KEPT .*nobody has committed")
+        self.assertTrue((repo.main / "plans/doing/同步.md").is_file())
 
-        self.each_shell(check, {".gitignore": "plans/\n"})
+    @each_shell({".gitignore": "plans/\n"})
+    def test_moves_todos_that_git_ignores(self, repo: Repo, shell: str) -> None:
+        repo.put("plans/doing/同步.md", "# A\n")
+        self.assertIn("nothing to commit", self.move(repo, shell))
+        self.assertTrue((repo.main / "plans/done/同步.md").is_file())
+        self.assertEqual(repo.git("status", "--porcelain"), "")
 
 
-class Config(ShellBlocks):
-    def test_directories_come_from_the_config_without_a_parse_error(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            helpers = f'source "{SKILLS.parents[1] / "src/solopreneur/shared/config.sh"}"\n'
-            read = helpers + block("todos-babysit", "LATER=$(") + '\necho "$BACKLOG $DOING $DONE $LATER"'
-            self.assertEqual(repo.run(shell, read).stdout.splitlines()[-1].strip(), "")
-            repo.config({"default": {"todos": TODOS, "discord": {"channel_id": "1", "guild_id": "2"}}})
-            done = repo.run(shell, read)
-            self.assertEqual(done.stdout.splitlines()[-1], " ".join(TODOS.values()))
-            self.assertEqual(done.stderr, "")
-
-        self.each_shell(check)
+class Config(unittest.TestCase):
+    @each_shell()
+    def test_directories_come_from_the_config_without_a_parse_error(self, repo: Repo, shell: str) -> None:
+        helpers = f'source "{SKILLS.parents[1] / "src/solopreneur/shared/config.sh"}"\n'
+        read = helpers + block("todos-babysit", "LATER=$(")
+        self.assertEqual(repo.run(shell, read).stdout.splitlines()[:4], ["BACKLOG=", "DOING=", "DONE=", "LATER="])
+        repo.config({"default": {"todos": TODOS, "discord": {"channel_id": "1", "guild_id": "2"}}})
+        done = repo.run(shell, read)
+        self.assertEqual(done.stdout.splitlines()[:4], DIRS.splitlines())
+        self.assertEqual(done.stderr, "")
 
     def test_no_default_adds_a_brace_to_a_configured_value(self) -> None:
         # "${VAR:-{}}" ends at its first brace, so a set value prints as `{"a":1}}`.
@@ -440,26 +453,28 @@ class Config(ShellBlocks):
             self.assertEqual(re.findall(r"git add (?:-A|--all|\.).*", body), [], skill)
 
 
-class Handoff(ShellBlocks):
+def step(needle: str, values: dict[str, str] = {}) -> str:
+    return fill(block("worktree-handoff", needle), values)
+
+
+RESOLVE = step("read_solopreneur_config todos", {"${CLAUDE_SKILL_DIR}": str(SKILLS / "worktree-handoff")})
+CREATE = step('WT="$MAIN_REPO', {"<slug>": "sync", "<branch-name>": "fix/sync"})
+LIST = step("ALL_FILES=$(")
+BRING = step('PLAN_REL="<', {"<path from Step 5>": "plans/backlog/sync.md"})
+MOVE = step('git -C "$WT" mv')
+MARK = step("python3 -c", {"<branch-name>": "fix/sync"})
+COMMIT = step("docs(handoff): context", {"<branch-name>": "fix/sync"})
+
+
+class Handoff(unittest.TestCase):
     def handoff(self, repo: Repo, shell: str, plan: str, move: bool = True) -> str:
         """Steps 1, 3, 5, 6 and 7 for an existing plan, from the main checkout."""
-        step = lambda needle, **values: fill(
-            block("worktree-handoff", needle), {k: v for k, v in values.pop("values", {}).items()})
-        script = "\n".join([
-            step("read_solopreneur_config todos",
-                 values={"${CLAUDE_SKILL_DIR}": str(SKILLS / "worktree-handoff")}),
-            'echo "MODE=$MODE BACKLOG=$BACKLOG DOING=$DOING PLANS_DIR=$PLANS_DIR"',
-            step('WT="$MAIN_REPO', values={"<slug>": "sync", "<branch-name>": "fix/sync"}),
-            step("ALL_FILES=$("),
-            'printf "FILE %s\\n" "$ALL_FILES"',
-            step('PLAN_REL="<', values={"<path from Step 5>": plan}),
-            step('git -C "$WT" mv') if move else "",
-            'echo "## Handoff Context" >> "$PLAN_FILE"',
-            step("docs(handoff): context", values={"<branch-name>": "fix/sync"}),
-        ])
-        done = repo.run(shell, script)
+        done = repo.run(shell, "\n".join([
+            RESOLVE, CREATE, LIST, BRING.replace("plans/backlog/sync.md", plan), MOVE if move else "", MARK,
+            'echo "## Handoff Context" >> "$WT/$PLAN_REL"', COMMIT]))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertNotIn("parse error", done.stderr)
+        self.assertIn(plan, done.stdout.splitlines())
         return done.stdout
 
     def assert_main_untouched(self, repo: Repo, head: str, status: str = "") -> None:
@@ -470,71 +485,73 @@ class Handoff(ShellBlocks):
     def committed(self, repo: Repo) -> str:
         return repo.git("show", "--name-status", "--no-renames", "--format=", "origin/fix/sync")
 
-    def test_a_backlog_plan_moves_on_the_branch_only(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            head = repo.git("rev-parse", "HEAD")
-            # Both as documented and as the absolute paths older configs hold.
-            absolute = {k: str(repo.main / v) for k, v in TODOS.items()}
-            for config in ({"default": {"todos": TODOS}}, {"todos": absolute}):
-                repo.config(config)
-                self.assertIn("MODE=state-machine", self.handoff(repo, shell, "plans/backlog/sync.md"))
-                self.assert_main_untouched(repo, head)
-                self.assertEqual(self.committed(repo), "D\tplans/backlog/sync.md\nA\tplans/doing/sync.md")
-                repo.git("worktree", "remove", str(repo.main / ".worktrees/sync"))
-                repo.git("branch", "-qD", "fix/sync")
-                repo.git("push", "-q", "origin", "--delete", "fix/sync")
-
-        self.each_shell(check, {"plans/backlog/sync.md": "# Sync\n"})
-
-    def test_a_plan_that_is_not_committed_yet_reaches_the_branch(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            repo.config({"default": {"todos": TODOS}})
-            head = repo.git("rev-parse", "HEAD")
-            repo.put("plans/backlog/new.md", "# New\n")
-            out = self.handoff(repo, shell, "plans/backlog/new.md")
-            self.assertIn("plans/backlog/new.md", out)
-            self.assertIn("The original is still there", out)
-            self.assert_main_untouched(repo, head, "?? plans/backlog/new.md")
-            self.assertEqual(self.committed(repo), "A\tplans/doing/new.md")
-            self.assertEqual(repo.git("show", "origin/fix/sync:plans/doing/new.md"), "# New\n## Handoff Context")
-
-        self.each_shell(check)
-
-    def test_uncommitted_edits_to_a_plan_reach_the_branch(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            repo.config({"default": {"todos": TODOS}})
-            head = repo.git("rev-parse", "HEAD")
-            repo.put("plans/doing/sync.md", "# Sync\nedited\n")
-            self.handoff(repo, shell, "plans/doing/sync.md", move=False)
-            self.assert_main_untouched(repo, head, "M plans/doing/sync.md")
-            self.assertIn("edited", repo.git("show", "origin/fix/sync:plans/doing/sync.md"))
-
-        self.each_shell(check, {"plans/doing/sync.md": "# Sync\n"})
-
-    def test_directories_outside_the_repo_count_as_not_configured(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            repo.config({"todos": {"backlog": "/elsewhere/backlog", "doing": "/elsewhere/doing"},
-                         "plans": {"dir": "/elsewhere/plans"}})
-            head = repo.git("rev-parse", "HEAD")
-            out = self.handoff(repo, shell, "docs/solopreneur/plans/sync.md", move=False)
-            self.assertIn("MODE=flat BACKLOG= DOING= PLANS_DIR=docs/solopreneur/plans\n", out)
+    @each_shell({"plans/backlog/sync.md": marked("fix/old")})
+    def test_a_backlog_plan_moves_on_the_branch_only(self, repo: Repo, shell: str) -> None:
+        head = repo.git("rev-parse", "HEAD")
+        # Both as documented and as the absolute paths older configs hold.
+        absolute = {k: str(repo.main / v) for k, v in TODOS.items()}
+        for config in ({"default": {"todos": TODOS}}, {"todos": absolute}):
+            repo.config(config)
+            self.assertIn("MODE=state-machine", self.handoff(repo, shell, "plans/backlog/sync.md"))
             self.assert_main_untouched(repo, head)
-            self.assertEqual(self.committed(repo), "M\tdocs/solopreneur/plans/sync.md")
+            self.assertEqual(self.committed(repo), "D\tplans/backlog/sync.md\nA\tplans/doing/sync.md")
+            self.assertIn(marked("fix/old", "fix/sync"), repo.git("show", "origin/fix/sync:plans/doing/sync.md"))
+            repo.git("worktree", "remove", str(repo.main / ".worktrees/sync"))
+            repo.git("branch", "-qD", "fix/sync")
+            repo.git("push", "-q", "origin", "--delete", "fix/sync")
 
-        self.each_shell(check, {"docs/solopreneur/plans/sync.md": "# Sync\n"})
+    @each_shell()
+    def test_a_plan_that_is_not_committed_yet_reaches_the_branch(self, repo: Repo, shell: str) -> None:
+        repo.config({"default": {"todos": TODOS}})
+        head = repo.git("rev-parse", "HEAD")
+        repo.put("plans/backlog/new.md", "# New\n")
+        self.assertIn("The original is still there", self.handoff(repo, shell, "plans/backlog/new.md"))
+        self.assert_main_untouched(repo, head, "?? plans/backlog/new.md")
+        self.assertEqual(self.committed(repo), "A\tplans/doing/new.md")
+        self.assertEqual(repo.git("show", "origin/fix/sync:plans/doing/new.md"), "# New\n## Handoff Context")
 
-    def test_the_commit_step_refuses_another_branch(self) -> None:
-        def check(repo: Repo, shell: str) -> None:
-            head = repo.git("rev-parse", "HEAD")
-            repo.put("plans/doing/sync.md", "# Sync\nedited\n")
-            commit = fill(block("worktree-handoff", "docs(handoff): context"), {"<branch-name>": "fix/sync"})
-            done = repo.run(shell, f'WT="{repo.main}"; PLAN_REL=plans/doing/sync.md\n{commit}')
-            self.assertNotEqual(done.returncode, 0)
-            self.assertIn("HALT", done.stdout)
-            self.assertEqual(repo.git("rev-parse", "HEAD"), head)
-            self.assertEqual(repo.git("status", "--porcelain"), "M plans/doing/sync.md")
+    @each_shell({"plans/doing/sync.md": "# Sync\n"})
+    def test_uncommitted_edits_to_a_plan_reach_the_branch(self, repo: Repo, shell: str) -> None:
+        repo.config({"default": {"todos": TODOS}})
+        head = repo.git("rev-parse", "HEAD")
+        repo.put("plans/doing/sync.md", "# Sync\nedited\n")
+        self.handoff(repo, shell, "plans/doing/sync.md", move=False)
+        self.assert_main_untouched(repo, head, "M plans/doing/sync.md")
+        self.assertIn("edited", repo.git("show", "origin/fix/sync:plans/doing/sync.md"))
 
-        self.each_shell(check, {"plans/doing/sync.md": "# Sync\n"})
+    @each_shell({"docs/solopreneur/plans/sync.md": "# Sync\n"})
+    def test_directories_outside_the_repo_count_as_not_configured(self, repo: Repo, shell: str) -> None:
+        repo.config({"todos": {"backlog": "/elsewhere/backlog", "doing": "../other/doing"},
+                     "plans": {"dir": f"{repo.main}/../plans"}})
+        head = repo.git("rev-parse", "HEAD")
+        out = self.handoff(repo, shell, "docs/solopreneur/plans/sync.md", move=False)
+        self.assertIn("MODE=flat\nBACKLOG=\nDOING=\nPLANS_DIR=docs/solopreneur/plans\n", out)
+        self.assert_main_untouched(repo, head)
+        self.assertEqual(self.committed(repo), "M\tdocs/solopreneur/plans/sync.md")
+
+    @each_shell({"plans/backlog/sync.md": marked("fix/old")})
+    def test_a_block_without_its_variables_stops(self, repo: Repo, shell: str) -> None:
+        head = repo.git("rev-parse", "HEAD")
+        for script in (CREATE, LIST, BRING, MOVE, MARK, COMMIT):
+            for preset in ("", f"{DIRS}PLAN_REL=plans/backlog/sync.md; MODE=state-machine\n"):
+                done = repo.run(shell, preset + script)
+                self.assertNotEqual(done.returncode, 0, script)
+                self.assertIn("set it again", done.stderr, script)
+                self.assert_main_untouched(repo, head)
+
+    @each_shell({"plans/doing/sync.md": "# Sync\n"})
+    def test_no_step_goes_on_in_a_worktree_that_is_not_its_own(self, repo: Repo, shell: str) -> None:
+        head = repo.git("rev-parse", "HEAD")
+        repo.branch("sync")  # holds .worktrees/sync
+        done = repo.run(shell, f'MAIN_REPO="{repo.main}"\n{CREATE}')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("HALT", done.stdout)
+
+        repo.put("plans/doing/sync.md", "# Sync\nedited\n")
+        done = repo.run(shell, f'WT="{repo.main}"; PLAN_REL=plans/doing/sync.md\n{COMMIT}')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("HALT", done.stdout)
+        self.assert_main_untouched(repo, head, "M plans/doing/sync.md")
 
 
 if __name__ == "__main__":

@@ -28,7 +28,9 @@ the plan file to pick up without re-explanation.
 
 ### Step 1: Resolve Mode and Paths
 
-Source the cascade config helpers, then determine the operating mode:
+Source the cascade config helpers, then determine the operating mode. Shell variables do
+not survive between Bash calls: a later block stops if one it needs is missing, so set
+those again at its top, from what this one prints.
 
 ```bash
 # --- solopreneur config helpers (sourced from shared/config.sh) ---
@@ -69,24 +71,25 @@ MAIN_REPO="$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -1)
 TODOS_CONFIG=$(read_solopreneur_config todos)
 PLANS_CONFIG=$(read_solopreneur_config plans)
 
-# Repo-relative, because later steps look for the same path under the worktree.
-# An absolute path in the config names the main checkout's copy: cut its root off.
-BACKLOG=$(jq -r --arg root "$MAIN_REPO/" '.backlog // empty | ltrimstr($root)' <<<"$TODOS_CONFIG")
-DOING=$(jq -r --arg root "$MAIN_REPO/" '.doing // empty | ltrimstr($root)' <<<"$TODOS_CONFIG")
-PLANS_DIR=$(jq -r --arg root "$MAIN_REPO/" '.dir // empty | ltrimstr($root)' <<<"$PLANS_CONFIG")
-# Still absolute means outside this repo, where no commit on the branch can reach.
-case "$BACKLOG" in /*) BACKLOG="" ;; esac
-case "$DOING" in /*) DOING="" ;; esac
-case "$PLANS_DIR" in "" | /*) PLANS_DIR="docs/solopreneur/plans" ;; esac  # default
+# Repo-relative, because later steps look for the same path under the worktree. An
+# absolute path into the main checkout loses its root. What still points outside this
+# repo is dropped: no commit on the branch can reach it.
+REL='ltrimstr($root) | select(test("^/|(^|/)[.][.](/|$)") | not)'
+BACKLOG=$(jq -r --arg root "$MAIN_REPO/" ".backlog // empty | $REL" <<<"$TODOS_CONFIG")
+DOING=$(jq -r --arg root "$MAIN_REPO/" ".doing // empty | $REL" <<<"$TODOS_CONFIG")
+PLANS_DIR=$(jq -r --arg root "$MAIN_REPO/" ".dir // empty | $REL" <<<"$PLANS_CONFIG")
+PLANS_DIR="${PLANS_DIR:-docs/solopreneur/plans}"  # default
 MODE=$([ -n "$BACKLOG" ] && [ -n "$DOING" ] && echo "state-machine" || echo "flat")
+printf '%s\n' "SRC=$SRC" "MAIN_REPO=$MAIN_REPO" "MODE=$MODE" "BACKLOG=$BACKLOG" "DOING=$DOING" \
+  "PLANS_DIR=$PLANS_DIR" "Configured: $TODOS_CONFIG $PLANS_CONFIG"
 ```
 
 **Mode decision:**
 - **State-machine mode**: `$BACKLOG` and `$DOING` are both non-empty
 - **Flat mode**: otherwise — uses `$PLANS_DIR`
 
-If a configured directory was dropped because it lies outside this repo, tell the
-user which one and that the default is used instead.
+If `Configured` names a directory that the lines above it lack, it lies outside this
+repo: tell the user which one, and where the plan goes instead.
 
 ### Step 2: Decide Worktree Name and Branch
 
@@ -106,8 +109,11 @@ Worktree directory name = branch name slug (strip prefix, use `-` separators).
 **Always place worktrees under `.worktrees/` of the main repo:**
 
 ```bash
+: "${MAIN_REPO:?set it again}"
 WT="$MAIN_REPO/.worktrees/<slug>"
-git worktree add "$WT" -b <branch-name>
+git worktree add "$WT" -b <branch-name> \
+  || { echo "HALT: no new worktree at $WT. Do not go on in whatever is there"; exit 1; }
+echo "WT=$WT"
 ```
 
 **Prohibited:** operating on main, placing worktrees outside `.worktrees/`.
@@ -116,8 +122,7 @@ git worktree add "$WT" -b <branch-name>
 session: it is still in `$SRC`, usually on `main`, where a relative path or a bare
 `git` command edits and commits the wrong checkout. So every later step names
 `$WT`, and every file is written by its absolute path under it. In `$SRC` only
-read: never edit, move, stage or commit there. Shell variables do not survive
-between Bash calls, so set the ones a block uses again at its top.
+read: never edit, move, stage or commit there.
 
 ### Step 4: Copy Environment Config Files (gitignored secrets/config)
 
@@ -130,17 +135,19 @@ ones that are relevant to this project.
 
 ### Step 5: Discover Candidate Plan Files + Context-Aware Picker
 
-**Collect all plan files**, as paths relative to the repo root:
+**Collect all plan files**, as paths relative to the repo root. They are listed from
+`$SRC`, which also has the ones nobody has committed yet:
 
 ```bash
-# $WT has the committed plans; $SRC may also hold ones nobody has committed yet.
-ALL_FILES=$(for root in "$WT" "$SRC"; do
-  if [ "$MODE" = "state-machine" ]; then
-    (cd "$root" && find "$BACKLOG" "$DOING" -maxdepth 1 -name "*.md" 2>/dev/null)
-  else
-    (cd "$root" && find "$PLANS_DIR" -maxdepth 1 -name "*.md" 2>/dev/null)
-  fi
-done | sort -u)
+: "${SRC:?set it again}" "${MODE:?set it again}"
+if [ "$MODE" = "state-machine" ]; then
+  : "${BACKLOG:?set it again}" "${DOING:?set it again}"
+  ALL_FILES=$(cd "$SRC" && find "$BACKLOG" "$DOING" -maxdepth 1 -name "*.md" 2>/dev/null)
+else
+  : "${PLANS_DIR:?set it again}"
+  ALL_FILES=$(cd "$SRC" && find "$PLANS_DIR" -maxdepth 1 -name "*.md" 2>/dev/null)
+fi
+printf '%s\n' "$ALL_FILES"
 ```
 
 **Context matching — before prompting the user:**
@@ -158,8 +165,7 @@ TERMS="<term1>\|<term2>\|<term3>"  # replace with actual key terms
 CANDIDATES=""
 while IFS= read -r f; do
   [ -z "$f" ] && continue
-  file="$SRC/$f"; [ -f "$file" ] || file="$WT/$f"
-  score=$(head -20 "$file" | grep -i -c "$TERMS" 2>/dev/null); score=${score:-0}
+  score=$(head -20 "$SRC/$f" | grep -i -c "$TERMS" 2>/dev/null); score=${score:-0}
   name_score=$(basename "$f" | grep -i -c "$TERMS" 2>/dev/null); name_score=${name_score:-0}
   total=$((score + name_score * 2))
   [ "$total" -gt 0 ] && CANDIDATES="$CANDIDATES\n$total $f"
@@ -188,8 +194,8 @@ MATCH_COUNT=$([ -n "$CANDIDATES" ] && printf '%b' "$CANDIDATES" | grep -c . || e
 
 ### Step 6: Prepare the Plan File
 
-`$PLAN_REL` is the plan's path relative to the repo root, `$PLAN_FILE` the absolute
-path of its copy in the worktree (`$WT/$PLAN_REL`). Only ever write to `$PLAN_FILE`.
+`$PLAN_REL` is the plan's path relative to the repo root. Only ever write to its copy in
+the worktree, `$WT/$PLAN_REL`.
 
 #### If user picked 'new' (or no plans exist)
 
@@ -235,6 +241,7 @@ Fill in the five sections based on context from the current conversation.
    edited in `$SRC` is missing from the new branch, or there in its old form. Copy
    it into the worktree; do not commit it in `$SRC` to get it across.
    ```bash
+   : "${WT:?set it again}" "${SRC:?set it again}"
    PLAN_REL="<path from Step 5>"
    # The branch was just cut from $SRC's HEAD, so any difference is uncommitted work.
    if [ -f "$SRC/$PLAN_REL" ] && ! cmp -s "$SRC/$PLAN_REL" "$WT/$PLAN_REL"; then
@@ -243,7 +250,6 @@ Fill in the five sections based on context from the current conversation.
        || { echo "HALT: could not bring $PLAN_REL onto the branch"; exit 1; }
      echo "Copied $PLAN_REL: it was not committed in $SRC. The original is still there."
    fi
-   PLAN_FILE="$WT/$PLAN_REL"
    ```
    When it copies, repeat this in Step 8: the original stays in `$SRC` as it was, and
    the user should delete or revert it once they have checked the branch's copy. Left
@@ -251,11 +257,11 @@ Fill in the five sections based on context from the current conversation.
 
 2. **Move from backlog to doing (only when `PLAN_SOURCE=backlog`):**
    ```bash
+   : "${WT:?set it again}" "${DOING:?set it again}" "${PLAN_REL:?set it again}"
    mkdir -p "$WT/$DOING"
    git -C "$WT" mv "$PLAN_REL" "$DOING/$(basename "$PLAN_REL")" \
      || { echo "HALT: could not move $PLAN_REL"; exit 1; }
-   PLAN_REL="$DOING/$(basename "$PLAN_REL")"
-   PLAN_FILE="$WT/$PLAN_REL"
+   PLAN_REL="$DOING/$(basename "$PLAN_REL")"; echo "PLAN_REL=$PLAN_REL"
    ```
    Otherwise the file stays in place.
 
@@ -272,7 +278,7 @@ idx = content.find('\n-->')
 if idx != -1:
     content = content[:idx+1] + 'Plan-Branch: ' + branch + '\n' + content[idx+1:]
 with open(path, 'w') as f: f.write(content)
-" "<branch-name>" "$PLAN_FILE"
+" "<branch-name>" "${WT:?set it again}/${PLAN_REL:?set it again}"
    ```
    If no comment block exists at the top (legacy file), prepend one:
    ```markdown
@@ -312,6 +318,7 @@ with open(path, 'w') as f: f.write(content)
 ### Step 7: Commit and Push
 
 ```bash
+: "${WT:?set it again}" "${PLAN_REL:?set it again}"
 (
   cd "$WT" || exit 1
   [ "$(git branch --show-current)" = "<branch-name>" ] \
