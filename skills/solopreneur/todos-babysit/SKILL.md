@@ -165,7 +165,7 @@ up. This check lists, per todo, each linked branch, where its marker was found, 
 state of its PR:
 
 ```bash
-[ -n "$BACKLOG" ] && [ -n "$DOING" ] && git ls-files -- "$BACKLOG" "$DOING" >/dev/null \
+[ -n "$BACKLOG" ] && [ -n "$DOING" ] && git ls-files -- "$BACKLOG" "$DOING" ${DONE:+"$DONE"} >/dev/null \
   || { echo "HALT: the todo directories are not set or not in this repo"; exit 1; }
 git fetch --quiet --prune origin \
   || { echo "HALT: could not fetch, so work that is already under way cannot be seen"; exit 1; }
@@ -175,11 +175,13 @@ MARKERS='NR == 1 && !/^<!--/ { exit } /-->/ { exit }
   sub(/^Plan-Branch:[ \t]*/, "") { sub(/[ \t\r]+$/, ""); print }'
 
 # worktree-handoff commits the marker on the feature branch, often before there is a
-# PR. Until the merge, only that branch's copy of the todo has it. The sed only narrows
-# down what to open; the loop compares the whole name.
-BRANCH_COPIES=$(git -c core.quotePath=false grep -F 'Plan-Branch: ' \
-    $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin) -- "$BACKLOG" "$DOING" ${DONE:+"$DONE"} |
-  sed -n 's|^\(refs/[^:]*/\([^:]*\):.*\):Plan-Branch: \2[[:space:]]*$|\1|p' |
+# PR. Until the merge, only that branch's copy of the todo has it. git grep exits with 1
+# when it finds nothing. The sed only narrows down what to open; the loop compares the
+# whole name.
+FOUND=$(git -c core.quotePath=false grep -F 'Plan-Branch: ' \
+    $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin) -- "$BACKLOG" "$DOING" ${DONE:+"$DONE"}) \
+  || [ $? -eq 1 ] || { echo "HALT: the branches could not be searched for markers"; exit 1; }
+BRANCH_COPIES=$(sed -n 's|^\(refs/[^:]*/\([^:]*\):.*\):Plan-Branch: \2[[:space:]]*$|\1|p' <<<"$FOUND" |
   while IFS= read -r copy; do
     br="${copy%%:*}"; br="${br#refs/heads/}"; br="${br#refs/remotes/origin/}"
     git show "$copy" | awk "$MARKERS" | grep -qxF -- "$br" && printf '%s\t%s\n' "$br" "$(basename "$copy")"
@@ -198,23 +200,26 @@ find "$BACKLOG" "$DOING" -maxdepth 1 -name '*.md' 2>/dev/null | sort | while IFS
     # An open PR wins. Otherwise the newest decides, so an old merged PR cannot speak
     # for a branch name that was used again. A fork's branch is a different branch.
     PR=$(gh pr list --state all --head "$br" --limit 100 \
-      --json number,state,headRefOid,isCrossRepository --jq '
+      --json number,state,headRefOid,mergeCommit,isCrossRepository --jq '
         map(select(.isCrossRepository | not))
         | (map(select(.state == "OPEN")) + [max_by(.number)])[0]
-        | if . then "\(.state) #\(.number) \(.headRefOid)" else "NONE" end' </dev/null) || PR="UNKNOWN"
-    case "$PR" in "MERGED "*)
+        | if . then "\(.state) #\(.number) \(.headRefOid) \(.mergeCommit.oid)" else "NONE" end' </dev/null) || PR="UNKNOWN"
+    IFS=' ' read -r STATE NUMBER HEAD MERGE <<<"$PR"
+    if [ "$STATE" = MERGED ]; then
+      git merge-base --is-ancestor "$MERGE" origin/main 2>/dev/null || STATE=ELSEWHERE
       for ref in "refs/heads/$br" "refs/remotes/origin/$br"; do
         tip=$(git rev-parse --verify --quiet "$ref") || continue
-        [ "$tip" = "${PR##* }" ] || { PR="CONTINUED ${PR#* }"; break; }
-      done ;;
-    esac
-    printf '%s\t%s\t%s\t%s\n' "$todo" "$br" "$where" "$PR"
+        [ "$tip" = "$HEAD" ] || STATE=CONTINUED
+      done
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$todo" "$br" "$where" "$STATE${NUMBER:+ $NUMBER $HEAD}"
   done
 done
 ```
 
-`CONTINUED` means the PR merged but the branch is at another commit, here or on origin:
-work went on, or the copy is an older one. `UNKNOWN` means GitHub could not be read: leave
+`ELSEWHERE` means the PR merged, but the result is not in `main`, as with a PR into another
+feature branch. `CONTINUED` means it merged but the branch is at another commit, here or on
+origin: work went on, or the copy is an older one. `UNKNOWN` means GitHub could not be read: leave
 that todo alone in this run and say so. If the check halts, stop the run and report it.
 
 **Keywords are only a hint.** For `UNLINKED` todos, take keywords from the filename
@@ -262,9 +267,8 @@ or close it.
 
 Key difference: `$DOING` items never get `needs_review` (they're already approved
 for work). Possible causes of `stale`: PR closed without merge, PR not opened yet,
-item moved by hand, work that went on after the merge, or a merge that has not reached
-this checkout (`MERGED`, marker only on the `branch`), such as a PR merged into another
-feature branch.
+item moved by hand, work that went on after the merge, a merge that is not in `main`, or
+a `MERGED` branch whose marker is not `here`: an older todo may have had this file name.
 
 ### Phase 3: Confirmation Checkpoint
 
@@ -336,14 +340,16 @@ ignores do not count, and go with the worktree:
 ```bash
 BRANCH="{branch}"; WANT="{state}"
 keep() { echo "KEPT $BRANCH${WT:+ ($WT)}: $*"; exit 0; }
-TIP=$(git rev-parse --verify --quiet "refs/heads/$BRANCH") || { echo "No local branch $BRANCH"; exit 0; }
-# By branch, not by folder name: a folder can hold another branch.
-WT=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$BRANCH")
-
+# The network comes first, so that nobody commits between the checks and what follows.
+[ "$WANT" = MERGED ] || git fetch --quiet origin main || keep "could not fetch main"
 # Asked again here: the answer from Phase 2 may be hours old by now.
 PRS=$(gh pr list --state all --head "$BRANCH" --limit 100 --json state,headRefOid,baseRefName,isCrossRepository \
   --jq '.[] | select(.isCrossRepository | not) | "\(.state) \(.headRefOid) \(.baseRefName)"') || keep "its PRs could not be read"
 [ "$WANT" = OPEN ] || ! grep -q '^OPEN ' <<<"$PRS" || keep "a PR is open"
+
+TIP=$(git rev-parse --verify --quiet "refs/heads/$BRANCH") || { echo "No local branch $BRANCH"; exit 0; }
+# By branch, not by folder name: a folder can hold another branch.
+WT=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$BRANCH")
 grep -q "^$WANT $TIP " <<<"$PRS" || keep "its tip $TIP is not the head of a PR that is $WANT"
 if [ -n "$WT" ]; then
   [ "$WT" != "$(git rev-parse --show-toplevel)" ] || keep "this session is in it"
@@ -356,7 +362,6 @@ fi
 if [ "$WANT" = OPEN ]; then
   [ -n "$WT" ] || keep "it has no worktree"
   grep -qxF "OPEN $TIP main" <<<"$PRS" || keep "its PR is not based on main"
-  git -C "$WT" fetch --quiet origin main || keep "could not fetch main"
   # With updateRefs in the user's config, a rebase also moves other branches on the way.
   if git -C "$WT" -c rebase.updateRefs=false rebase origin/main; then
     # The lease names the commit that was checked. A bare lease compares with the last
@@ -587,16 +592,16 @@ git for-each-ref --format='%(refname) %(worktreepath)' "refs/heads/{branch}" "re
 | Not linked, and no PR or branch has that name | Claim the todo, then create branch + worktree |
 | Anything else | Auto: notify and stop. Interactive: say what exists and ask. Then claim the todo with that branch, or with a free name, which is `{branch}` from then on |
 
-**Claim the todo** before any work starts. Get main again as in Phase 1, item 1: the scan
-may be hours old. If the todo is no longer where the scan found it, someone else has taken
-it, so skip it. Otherwise move it to `$DOING` unless it is there, link it to `{branch}` and
+**Claim the todo** before any work starts. The scan may be hours old, so get main again as
+in Phase 1, item 1, and run the link check again. If the todo is no longer where the scan
+found it, or has a link it did not have, someone else has taken it: skip it. Otherwise move it to `$DOING` unless it is there, link it to `{branch}` and
 commit, as in "Moving todo files" (Phase 4). An interrupted run then shows up as `stale` in
 the next scan instead of being implemented a second time. If any of this fails, stop here
 and report it.
 
 ```bash
-# Create worktree (without -b for a branch that exists)
-git worktree add .worktrees/{dir} -b {branch}
+# The first form takes a branch that exists, here or on origin; -b makes a new one.
+git worktree add .worktrees/{dir} {branch} 2>/dev/null || git worktree add .worktrees/{dir} -b {branch}
 ```
 
 Enter the worktree using `EnterWorktree`, implement the feature, then stage the files

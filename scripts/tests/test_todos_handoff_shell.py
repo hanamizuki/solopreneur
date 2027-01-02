@@ -24,12 +24,14 @@ TODOS = {k: f"plans/{k}" for k in ("backlog", "doing", "done", "later")}
 DIRS = "".join(f"{k.upper()}=plans/{k}\n" for k in TODOS)
 
 # Answers `gh pr list` from $GH_PRS the way GitHub would: filtered by --state and
-# --head, through --jq. Exits 1 when the fixture is missing.
+# --head, through --jq. Exits 1 when the fixture is missing. $GH_MEANWHILE is what
+# another session does while GitHub is being asked.
 GH_STUB = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys
 args = sys.argv[1:]
 opt = lambda name, default=None: args[args.index(name) + 1] if name in args else default
 assert args[:2] == ["pr", "list"], args
+subprocess.run(os.environ.get("GH_MEANWHILE", ""), shell=True, check=True, stdout=subprocess.DEVNULL)
 try:
     prs = json.load(open(os.environ["GH_PRS"]))
 except OSError:
@@ -109,11 +111,13 @@ class Repo:
             self.put(path, text, tree)
         return tree, self.commit(f"work on {name}", cwd=tree, push=name if push else None)
 
-    def prs(self, *prs: tuple, fork: bool = False, base: str = "main") -> None:
-        """PRs as (number, state, branch, head)."""
+    def prs(self, *prs: tuple, fork: bool = False, base: str = "main", merge: str | None = None) -> None:
+        """PRs as (number, state, branch, head). The merge commit is on main unless given."""
+        merge = merge or self.git("rev-parse", "origin/main")
         Path(self.env["GH_PRS"]).write_text(json.dumps([
-            {"number": n, "state": s, "headRefName": b, "headRefOid": h, "title": b,
-             "baseRefName": base, "isCrossRepository": fork} for n, s, b, h in prs]))
+            {"number": n, "state": s, "headRefName": b, "headRefOid": h, "title": b, "baseRefName": base,
+             "mergeCommit": {"oid": merge} if s == "MERGED" else None,
+             "isCrossRepository": fork} for n, s, b, h in prs]))
 
     def config(self, value: dict) -> None:
         self.put(".claude/solopreneur.json", json.dumps(value), self.home)
@@ -176,9 +180,8 @@ class LinkCheck(unittest.TestCase):
         found = self.links(repo, shell)
         self.assertEqual(found["同步.md"], ["fix/a branch NONE"])
         self.assertEqual(found["other.md"], ["- - UNLINKED"])
-        # Merged into another feature branch: main still lacks the marker.
         for state in ("OPEN", "MERGED"):
-            repo.prs((3, state, "fix/a", tip), base="feature/stack")
+            repo.prs((3, state, "fix/a", tip))
             self.assertEqual(self.links(repo, shell)["同步.md"], [f"fix/a branch {state} #3 {tip}"])
 
     @each_shell({"plans/backlog/a.md": "# A\n"})
@@ -198,6 +201,10 @@ class LinkCheck(unittest.TestCase):
         self.assertEqual(state(), [f"fix/a here OPEN #1 {tip}"])
         repo.prs((1, "MERGED", "fix/a", tip), fork=True)
         self.assertEqual(state(), ["fix/a here NONE"])
+        # Merged into another feature branch, known here or not.
+        for merge in (tip, "0" * 40):
+            repo.prs((1, "MERGED", "fix/a", tip), merge=merge)
+            self.assertEqual(state(), [f"fix/a here ELSEWHERE #1 {tip}"])
         repo.prs((1, "MERGED", "fix/a", tip))
         repo.put("more.txt", "x", tree)
         repo.commit("more", cwd=tree)
@@ -214,7 +221,9 @@ class LinkCheck(unittest.TestCase):
     def test_what_cannot_be_read_is_not_an_answer(self, repo: Repo, shell: str) -> None:
         os.remove(repo.env["GH_PRS"])
         self.assertIn("\tUNKNOWN", repo.run(shell, self.CHECK).stdout)
-        for old, new in (("plans/backlog", "/elsewhere/backlog"), ("plans/doing", "")):
+        for old, new in (("plans/backlog", "/elsewhere/backlog"), ("plans/doing", ""),
+                         ("plans/done", "/elsewhere/done"), ("-F 'Plan-Branch: '", "--no-such-option")):
+            self.assertIn(old, self.CHECK)
             done = repo.run(shell, self.CHECK.replace(old, new))
             self.assertNotEqual(done.returncode, 0)
             self.assertIn("HALT", done.stdout)
@@ -254,6 +263,10 @@ class Cleanup(unittest.TestCase):
         self.assertFalse(tree.exists())
         self.assertTrue(other.is_dir())
         self.assertEqual(repo.git("branch", "--format=%(refname:short)").split(), ["fix/ab", "main"])
+
+        # A new PR on the same branch name counts, even though nothing is left here.
+        repo.prs((1, "MERGED", "fix/a", tip), (2, "OPEN", "fix/a", tip))
+        self.assertRegex(self.clean(repo, shell), "KEPT .*a PR is open")
 
     @each_shell()
     def test_keeps_whatever_is_not_provably_merged(self, repo: Repo, shell: str) -> None:
@@ -350,6 +363,15 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(self.remote(repo), theirs)
 
     @each_shell()
+    def test_does_not_publish_what_is_committed_during_the_check(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a")
+        self.advance_main(repo)
+        repo.prs((1, "OPEN", "fix/a", tip))
+        repo.env["GH_MEANWHILE"] = f"git -C '{tree}' commit -q --allow-empty -m 'not pushed yet'"
+        self.assertRegex(self.maintain(repo, shell), "KEPT .*not the head")
+        self.assertEqual(self.remote(repo), tip)
+
+    @each_shell()
     def test_does_not_touch_what_it_cannot_judge(self, repo: Repo, shell: str) -> None:
         tree, tip = repo.branch("fix/a")
         self.advance_main(repo)
@@ -373,6 +395,26 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(self.remote(repo), tip)
         repo.git("rebase", "--abort", cwd=tree)
         self.assertEqual(repo.git("rev-parse", "HEAD", cwd=tree), tip)
+
+
+class Resume(unittest.TestCase):
+    @each_shell()
+    def test_a_worktree_for_a_branch_that_exists_keeps_its_work(self, repo: Repo, shell: str) -> None:
+        create = block("todos-babysit", "git worktree add .worktrees/{dir} -b")
+        main = repo.git("rev-parse", "HEAD")
+        for name, where in (("fix/new", ""), ("fix/local", "here"), ("fix/pushed", "origin")):
+            tip = main
+            if where:
+                tree, tip = repo.branch(name)
+                repo.git("worktree", "remove", str(tree))
+            if where == "origin":
+                repo.git("branch", "-qD", name)
+            path = name.replace("/", "-")
+            done = repo.run(shell, fill(create, {"{dir}": path, "{branch}": name}))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            tree = repo.main / ".worktrees" / path
+            self.assertEqual(repo.git("rev-parse", "HEAD", cwd=tree), tip)
+            self.assertEqual(repo.git("branch", "--show-current", cwd=tree), name)
 
 
 class TodoMoves(unittest.TestCase):
@@ -526,6 +568,20 @@ class Handoff(unittest.TestCase):
         self.handoff(repo, shell, "plans/doing/sync.md", move=False)
         self.assert_main_untouched(repo, head, "M plans/doing/sync.md")
         self.assertIn("edited", repo.git("show", "origin/fix/sync:plans/doing/sync.md"))
+
+    @each_shell()
+    def test_a_copied_plan_does_not_go_through_a_symlink(self, repo: Repo, shell: str) -> None:
+        repo.config({"default": {"todos": TODOS}})
+        plan, target = repo.main / "plans/doing/sync.md", repo.box / "target.md"
+        target.write_text("# Theirs\n")
+        plan.parent.mkdir(parents=True)
+        plan.symlink_to(target)
+        repo.commit("a linked plan", push="main")
+        plan.unlink()
+        repo.put("plans/doing/sync.md", "# Mine\n")
+        self.handoff(repo, shell, "plans/doing/sync.md", move=False)
+        self.assertEqual(target.read_text(), "# Theirs\n")
+        self.assertIn("# Mine", repo.git("show", "origin/fix/sync:plans/doing/sync.md"))
 
     @each_shell({"docs/solopreneur/plans/sync.md": "# Sync\n"})
     def test_directories_outside_the_repo_count_as_not_configured(self, repo: Repo, shell: str) -> None:

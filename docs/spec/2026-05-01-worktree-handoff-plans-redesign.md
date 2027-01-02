@@ -306,10 +306,10 @@ digraph handoff {
 
    `todos-babysit` reads the same marker, as the only proof that a PR belongs to
    a todo, and writes it when it starts work on a todo or the user says which PR
-   a todo belongs to. Because the marker reaches `main` only with the merge, it
-   also looks for it in the same-named file on local and pushed branches. A todo
-   counts as merged only once every branch it lists is merged and the markers have
-   reached `main`; a PR merged into another feature branch is not there yet.
+   a todo belongs to. Because a handoff's marker reaches `main` only with the
+   merge, it also looks for it in the same-named file on local and pushed branches.
+   A todo counts as merged only once the PR of every branch it lists has reached
+   `main`, and so have the markers; a PR merged into another feature branch has not.
 
    Without a marker it may point out a PR that looks related, but it does not
    close the todo, remove a worktree or rewrite a branch on that basis, nor start
