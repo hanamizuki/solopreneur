@@ -378,6 +378,19 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(self.remote(repo), theirs)
 
     @each_shell()
+    def test_neither_state_ignores_commits_on_origin(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a")
+        self.advance_main(repo)
+        repo.git("commit", "-q", "--allow-empty", "-m", "pushed from elsewhere", cwd=tree)
+        repo.git("push", "-q", cwd=tree)
+        repo.git("reset", "-q", "--hard", tip, cwd=tree)
+        for state in ("OPEN", "MERGED"):
+            repo.prs((1, state, "fix/a", tip))
+            script = fill(block("todos-babysit", "--force-with-lease"), {"{branch}": "fix/a", "{state}": state})
+            self.assertRegex(repo.run(shell, script).stdout, "KEPT .*another commit")
+        self.assertTrue(tree.is_dir())
+
+    @each_shell()
     def test_does_not_publish_what_is_committed_during_the_check(self, repo: Repo, shell: str) -> None:
         tree, tip = repo.branch("fix/a")
         self.advance_main(repo)
@@ -417,13 +430,17 @@ class Resume(unittest.TestCase):
     def test_a_worktree_for_a_branch_that_exists_keeps_its_work(self, repo: Repo, shell: str) -> None:
         create = block("todos-babysit", "git worktree add .worktrees/{dir} -b")
         main = repo.git("rev-parse", "HEAD")
-        for name, where in (("fix/new", ""), ("fix/local", "here"), ("fix/pushed", "origin")):
+        # With a second remote, git does not pick origin's branch on its own.
+        for name, where in (("fix/new", ""), ("fix/local", "here"), ("fix/pushed", "origin"), ("fix/fork", "both")):
             tip = main
             if where:
                 tree, tip = repo.branch(name)
                 repo.git("worktree", "remove", str(tree))
-            if where == "origin":
+            if where in ("origin", "both"):
                 repo.git("branch", "-qD", name)
+            if where == "both":
+                repo.git("remote", "add", "fork", str(repo.box / "origin.git"))
+                repo.git("fetch", "-q", "fork")
             path = name.replace("/", "-")
             done = repo.run(shell, fill(create, {"{dir}": path, "{branch}": name}))
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -457,13 +474,17 @@ class TodoMoves(unittest.TestCase):
         self.assertIn("KEPT", self.commit(repo, shell))
         self.assertEqual(repo.git("rev-parse", "HEAD", "origin/main").split(), [head, head])
 
+        # Staged only after the check has passed.
         repo.git("restore", "--staged", "plans/backlog/theirs.md")
+        hook = repo.main / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nunset GIT_INDEX_FILE\ngit add plans/backlog/theirs.md\n")
+        hook.chmod(0o755)
         self.commit(repo, shell)
         self.assertEqual(repo.git("-c", "core.quotePath=false", "show", "--name-status", "--no-renames",
                                   "--format=", "origin/main"),
                          "D\tplans/doing/同步.md\nA\tplans/done/同步.md")
         self.assertEqual(repo.git("status", "--porcelain", "-uall"),
-                         "M plans/backlog/theirs.md\n?? plans/backlog/new.md")
+                         "M  plans/backlog/theirs.md\n?? plans/backlog/new.md")
 
     @each_shell({"plans/doing/同步.md": "# A\n"})
     def test_never_changes_todos_on_a_feature_branch(self, repo: Repo, shell: str) -> None:

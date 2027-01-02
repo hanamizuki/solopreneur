@@ -243,7 +243,8 @@ Fill in the five sections based on context from the current conversation.
    ```bash
    : "${WT:?set it again}" "${SRC:?set it again}"
    PLAN_REL="<path from Step 5>"
-   [ ! -L "$WT/$PLAN_REL" ] || { echo "HALT: $PLAN_REL is a symlink, writing to it would change a file outside the branch"; exit 1; }
+   # Through a symlink, this would read or change a file outside the branch.
+   [ ! -L "$SRC/$PLAN_REL" ] && [ ! -L "$WT/$PLAN_REL" ] || { echo "HALT: $PLAN_REL is a symlink"; exit 1; }
    # The branch was just cut from $SRC's HEAD, so any difference is uncommitted work.
    if [ -f "$SRC/$PLAN_REL" ] && ! cmp -s "$SRC/$PLAN_REL" "$WT/$PLAN_REL"; then
      mkdir -p "$(dirname "$WT/$PLAN_REL")"
@@ -324,7 +325,8 @@ with open(path, 'w') as f: f.write(content)
   cd "$WT" || exit 1
   [ "$(git branch --show-current)" = "<branch-name>" ] \
     || { echo "HALT: $WT is not on <branch-name> — nothing committed"; exit 1; }
-  # A move from backlog is already staged by `git mv`.
+  # A move from backlog is already staged by `git mv`. Nothing else is: Step 3 made this
+  # worktree for this handoff, and stops if it was there before.
   git add -- "$PLAN_REL" \
     && git commit -m "docs(handoff): context for <branch-name>" \
     && git push -u origin <branch-name>

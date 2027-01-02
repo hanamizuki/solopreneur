@@ -152,8 +152,8 @@ belongs to a todo is such a call unless a marker links them (Phase 2).
 ### Phase 1: Pull & Scan
 
 1. Stop the run and report it if `git branch --show-current` is not `main`: todos are
-   moved and committed there. Then `git pull --rebase` to get latest. If it refuses because of uncommitted changes, they
-   belong to other sessions: `git fetch origin main && git merge --ff-only origin/main`
+   moved and committed there. Then `git pull --rebase --no-autostash` to get latest. If it refuses because of uncommitted changes, they
+   belong to other sessions: `git fetch origin main && git merge --ff-only --no-autostash origin/main`
    leaves them alone. If that fails too, or the pull stops for another reason, run
    `git rebase --abort` if it left a rebase half done, stop the run and report it. Never
    stash, reset, discard or commit what others changed.
@@ -353,7 +353,8 @@ BRANCH="{branch}"; WANT="{state}"
 keep() { echo "KEPT $BRANCH${WT:+ ($WT)}: $*"; exit 0; }
 # The network comes first, so that nobody commits between the checks and what follows.
 [ "$WANT" = MERGED ] || git fetch --quiet origin main || keep "could not fetch main"
-# Asked again here: the answer from Phase 2 may be hours old by now.
+# Asked again here: the answers from Phase 2 may be hours old by now.
+REMOTE=$(git ls-remote origin "refs/heads/$BRANCH") || keep "origin could not be read"
 PRS=$(gh pr list --state all --head "$BRANCH" --limit 100 --json state,headRefOid,baseRefName,isCrossRepository \
   --jq '.[] | select(.isCrossRepository | not) | "\(.state) \(.headRefOid) \(.baseRefName)"') || keep "its PRs could not be read"
 [ "$WANT" = OPEN ] || ! grep -q '^OPEN ' <<<"$PRS" || keep "a PR is open"
@@ -362,6 +363,7 @@ TIP=$(git rev-parse --verify --quiet "refs/heads/$BRANCH") || { echo "No local b
 # By branch, not by folder name: a folder can hold another branch.
 WT=$(git for-each-ref --format='%(worktreepath)' "refs/heads/$BRANCH")
 grep -q "^$WANT $TIP " <<<"$PRS" || keep "its tip $TIP is not the head of a PR that is $WANT"
+[ -z "$REMOTE" ] || [ "${REMOTE%%[[:space:]]*}" = "$TIP" ] || keep "origin has it at another commit"
 if [ -n "$WT" ]; then
   [ "$WT" != "$(git rev-parse --show-toplevel)" ] || keep "this session is in it"
   # git's own check before a removal misses untracked files when the user's config hides
@@ -423,7 +425,8 @@ else git mv "$TODO" "$DEST/"; fi
 **To link a todo to a branch**, add the line to the comment that opens the file, or put
 the comment there if it has none. It takes the place of a branch whose PR was closed
 without a merge, or the todo could never count as merged. A todo that goes back to
-`$BACKLOG` to start over loses such lines too, or it is never reviewed again. Edit the file
+`$BACKLOG` to start over loses such lines too. It stays linked until the old branch is gone
+here and on origin; tell the user, who decides about deleting it. Edit the file
 after the move, or while it has no uncommitted changes, then `git add -- {its path}` unless
 git ignores it:
 
@@ -437,6 +440,8 @@ After the last move or link, in a call of its own, leaving out todos that git ig
 
 ```bash
 PATHS='{old and new path of each moved todo and path of each edited one, one per line}'
+# Checked and committed from a copy: another session may stage something in between.
+SNAPSHOT=$(mktemp) && cp "$(git rev-parse --git-path index)" "$SNAPSHOT" && export GIT_INDEX_FILE="$SNAPSHOT"
 if [ "$(git branch --show-current)" != main ]; then
   echo "KEPT: this checkout is not on main, nothing was committed"
 elif [ "$(git -c core.quotePath=false diff --cached --name-only --no-renames | sort)" = "$(sort -u <<<"$PATHS")" ]; then
@@ -613,8 +618,9 @@ the next scan instead of being implemented a second time. If any of this fails, 
 and report it.
 
 ```bash
-# The first form takes a branch that exists, here or on origin; -b makes a new one.
-git worktree add .worktrees/{dir} {branch} 2>/dev/null || git worktree add .worktrees/{dir} -b {branch}
+# The first form takes a branch that exists; -b makes one, from origin's if it has it.
+git worktree add .worktrees/{dir} {branch} 2>/dev/null || git worktree add .worktrees/{dir} -b {branch} \
+  $(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/{branch}")
 ```
 
 Enter the worktree using `EnterWorktree`, implement the feature, then stage the files
