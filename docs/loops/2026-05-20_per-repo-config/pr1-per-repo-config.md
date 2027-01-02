@@ -72,6 +72,12 @@ returns its whole subtree.
   block should sync.
 - `plugins/solopreneur/skills/merge-pr/SKILL.md` — see `read_solopreneur_config
   todos` / `plans` callsites. No caller change, only inlined block sync.
+- `plugins/solopreneur/skills/worktree-handoff/SKILL.md` — same as merge-pr.
+- `plugins/solopreneur/skills/todos-babysit/SKILL.md` — reads `todos` and
+  `discord`. No caller change, only inlined block sync.
+- `plugins/solopreneur/skills/todos-review/SKILL.md` — references the helpers
+  via prose ("see /todos-cleanup Config Discovery for the full setup"), no
+  inlined block. Skim and update any wording that becomes incorrect.
 - `docs/solopreneur/plans/2026-05-20-refactor-per-repo-config.md` — full
   handoff context including non-obvious decision points (e.g. why
   todos-cleanup's write must be per-repo, not global).
@@ -106,12 +112,21 @@ returns its whole subtree.
   honored by `read_solopreneur_config preview` via the legacy-fallback
   layer.
 
+- `plugins/solopreneur/skills/todos-babysit/SKILL.md` — replace inlined block.
+  Caller unchanged.
+
 - `plugins/solopreneur/skills/todos-cleanup/SKILL.md` — replace inlined block.
   Switch `write_solopreneur_config todos '{...}'` to
   `write_solopreneur_repo_config todos '{...}'`. Rationale: the skill discovers
   paths via `find . -maxdepth 3` and saves them as repo-relative; saving these
   relative paths to a global key is semantically broken. Per-repo write
   anchors them to a specific repo.
+
+- `plugins/solopreneur/skills/worktree-handoff/SKILL.md` — replace inlined
+  block. Caller unchanged.
+
+- `plugins/solopreneur/skills/todos-review/SKILL.md` — skim for wording
+  that became stale. Most likely no change needed.
 
 - `CLAUDE.md` (repo root) — add a short "Config layering" section near the
   top, describing the four-precedence cascade with one example.

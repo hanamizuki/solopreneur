@@ -42,7 +42,7 @@ requirements live in `todos/backlog/2026-07-12_greenlight-reviewer-overhaul.md`
    that consumer Gemini Code Assist was sunset 2026-07-17 (enterprise
    unaffected). `/greenlight external gemini` stays a legal argument
    (enterprise users); same hint on failure. Unattended callers
-   (autopilot) must never enter an interactive
+   (todos-babysit auto mode, autopilot) must never enter an interactive
    wizard: when reviewers are exhausted, fail fast and log.
 5. **Post-commit mode Phase 3**: replace the dead
    `gemini -m gemini-3-pro-preview` CLI branch with agy. Verified working
@@ -66,7 +66,8 @@ requirements live in `todos/backlog/2026-07-12_greenlight-reviewer-overhaul.md`
    (`grep -rl "# --- solopreneur config helpers" plugins/solopreneur/skills/`)
    — NOT via `sync-vendored.sh` (that script only vendors third-party
    skills and will exit without a vendor manifest). Diff each copy after
-   syncing. Update the
+   syncing. Update the todos-babysit Phase 3 description line
+   ("Codex/Gemini/CodeRabbit") to match the new reviewer model. Update the
    4 greenlight-facing README.md mentions (lines ~81, ~98, ~246, ~285):
    consumer sunset note, enterprise-via-detection, agy as the CLI
    reviewer. Update greenlight SKILL.md frontmatter description (mentions
@@ -77,7 +78,8 @@ Constraints:
   existing structure and tone. This repo's skills ARE the product.
 - Do NOT touch historical docs (`docs/loops/`, `docs/solopreneur/plans/`)
   — old gemini examples there are immutable history.
-- Do NOT touch `impeccable` (gemini provider tag — unrelated).
+- Do NOT touch `ai-app-templates` (Gemini API provider — API-key path,
+  unaffected) or `impeccable` (gemini provider tag — unrelated).
 - The plugin ships publicly: no Hana-specific environment assumptions in
   skill text.
 
@@ -86,12 +88,13 @@ Constraints:
 - todos/backlog/2026-07-12_greenlight-reviewer-overhaul.md (source of truth: verified facts, agy usage, design decisions)
 - plugins/solopreneur/skills/greenlight/SKILL.md (the artifact being reworked — read fully before editing)
 - plugins/solopreneur/shared/config.md (helper source of truth + copy-sync instructions at the bottom)
+- plugins/solopreneur/skills/todos-babysit/SKILL.md (unattended caller + one of the inline copies)
 
 ## Files to Create/Modify
 
 - plugins/solopreneur/skills/greenlight/SKILL.md — registry, detection step, wizard, compat messaging, post-commit agy, frontmatter
 - plugins/solopreneur/shared/config.md — fallback_order examples
-- plugins/solopreneur/skills/{merge-pr,todos-cleanup,preview}/SKILL.md — synced inline helper blocks (mechanical)
+- plugins/solopreneur/skills/{merge-pr,todos-babysit,todos-cleanup,worktree-handoff,preview}/SKILL.md — synced inline helper blocks (mechanical); todos-babysit also Phase 3 wording
 - README.md — 4 greenlight-facing mentions
 
 ## Acceptance Criteria

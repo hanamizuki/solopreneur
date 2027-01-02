@@ -57,7 +57,7 @@ subsequent runs in the same repo.
 `# --- solopreneur config helpers (inlined from _shared/config.md) ---` /
 `# --- end solopreneur config helpers ---` markers used by the other skills.
 Match the inlining pattern already used in
-`plugins/solopreneur/skills/merge-pr/SKILL.md` (read it for the
+`plugins/solopreneur/skills/worktree-handoff/SKILL.md` (read it for the
 convention — same marker comments, same placement style).
 
 **Config schema**: a new top-level key `preview` in `solopreneur.json`:
@@ -149,7 +149,7 @@ In `README.md`:
 - `~/Agents/skills/hana/preview/SKILL.md` (source skill — outside repo, read-only)
 - `~/Agents/skills/hana/preview/scripts/deploy.sh` (source script)
 - `plugins/solopreneur/skills/_shared/config.md` (verbatim helper source + conventions)
-- `plugins/solopreneur/skills/merge-pr/SKILL.md` (inlining-pattern reference)
+- `plugins/solopreneur/skills/worktree-handoff/SKILL.md` (inlining-pattern reference)
 - `README.md` lines 1-160 (skill counts, Virtual Product Team table, diagram, Requirements)
 - `CLAUDE.md` (versioning rules — confirms NO plugin.json bump)
 
@@ -192,4 +192,4 @@ In `README.md`:
   Reading/copying from it is expected and allowed; do not `cd` into it, do
   not modify it, do not delete it.
 - Keep the long bilingual `description:` frontmatter of `SKILL.md` as-is
-  (consistent with other solopreneur skills).
+  (consistent with other solopreneur skills like `mvp`).

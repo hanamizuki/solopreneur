@@ -27,3 +27,14 @@ prs:
     spec: pr2-skill-library-v2.md
     files:
       - plugins/solopreneur/skills/preview/SKILL.md
+
+  - id: pr3
+    branch: feature/mvp-preview-library-align
+    title: "docs(mvp): align preview layout with Library active/"
+    type: code
+    size: s
+    subagent: general-purpose
+    depends_on: []
+    spec: pr3-mvp-align.md
+    files:
+      - plugins/solopreneur/skills/mvp/SKILL.md

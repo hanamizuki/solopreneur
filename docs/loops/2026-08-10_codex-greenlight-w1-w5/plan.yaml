@@ -22,6 +22,8 @@ prs:
       - plugins/solopreneur/skills/greenlight/scripts/reviewer-state.mjs
       - plugins/solopreneur/skills/greenlight/tests/reviewer-state.test.mjs
       - plugins/solopreneur/skills/merge-pr/SKILL.md
+      - plugins/solopreneur/skills/worktree-handoff/SKILL.md
+      - plugins/solopreneur/skills/todos-babysit/SKILL.md
       - plugins/solopreneur/skills/todos-cleanup/SKILL.md
 
   - id: pr2

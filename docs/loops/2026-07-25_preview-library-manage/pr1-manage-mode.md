@@ -94,7 +94,7 @@ grouping. Do not rewrite unrelated sections.
 
 ### 5. Out of scope
 
-- No changes to `build-library.mjs`, deploy scripts, or SKILL.md.
+- No changes to `build-library.mjs`, deploy scripts, SKILL.md, or mvp.
 - No delete UI, no auto-mv, no backend.
 - No redesign of Share / provenance / docked sidebar layout (keep existing
   expand/collapse + push/overlay behavior).
