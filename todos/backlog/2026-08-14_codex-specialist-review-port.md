@@ -56,6 +56,8 @@ Phase 3  agent TOML                        ← 優化，不是前提
 
 ## Phase 1：發知識型 specialist skills
 
+> 2027-01-03：`ios-app-templates`、`ai-app-templates` 已移除（#242），`asc-*` 改由上游 `asc` 外掛提供、不再在這個 repo（#243）。下面的清單與支數是 2026-08-14 當時的數字，動工前重算。
+
 範圍：4 個 specialist plugin，排除 `asc-*`（22 支）與 `gplay-*`（16 支）兩個
 release-automation 家族——那些會真的打 App Store Connect / Google Play API，
 side effect 要各自驗收，且 review 用不到。

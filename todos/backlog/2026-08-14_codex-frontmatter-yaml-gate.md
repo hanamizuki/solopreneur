@@ -16,13 +16,12 @@ description: Migrates Neo4j driver code and Cypher queries from older versions
 嚴格 YAML 會把 `migration: QPE paths...` 讀成巢狀 mapping key，報
 `mapping values are not allowed here`。
 
-## 受影響（全 repo 掃描，103 支中的 3 支）
+## 受影響（全 repo 掃描，當時 103 支中的 3 支；第三支 `ai-app-templates` 已於 #242 移除）
 
 | skill | 來源 | 現況 |
 |---|---|---|
 | `neo4j-dev:neo4j-migration` | vendored（`neo4j-contrib/neo4j-skills`） | 已從 Phase 1 發佈集移除 |
 | `neo4j-dev:neo4j-cli-tools` | vendored（同上） | 已從 Phase 1 發佈集移除 |
-| `ai-engineer:ai-app-templates` | **in-house** | 未發佈到 Codex，不擋事；但同樣壞 |
 
 兩支 neo4j 都是 grading 判定「值得發」的（B 級版本事實），純粹被這個缺陷卡住。
 
@@ -41,8 +40,6 @@ description: Migrates Neo4j driver code and Cypher queries from older versions
    正確引號化。能擋所有未來的 vendored 破損，但會破壞「cache 與 canonical
    byte-identical」這條現行驗收保證，要一併改驗收語意。
 3. 兩者都做：先送上游解眼前，正規化當長期防線。
-
-`ai-app-templates` 是自家檔，直接改就好（一行），但它沒發 Codex，優先度低。
 
 ## 驗證方式
 

@@ -59,11 +59,8 @@
     spent six minutes establishing from the session's transcript that the merge
     was authorised before it went on. Say in the run-now text what a dispatched
     agent may rely on.
-13. `/merge-pr` run inside the PR's worktree: `gh pr merge --delete-branch`
-    reports a failure after it has merged (it cannot switch the checkout back
-    to `main`), and Step 0's `git worktree remove --force` loop was refused by
-    Claude Code's own command check. The worktree and both branches were left
-    for the orchestrator to remove.
+13. Closed 2027-01-03: `/merge-pr` was removed in #239; autopilot's completion
+    report now lists the worktrees it leaves behind.
 14. `ios-dev:ios-patterns` is published to Codex and carries an escaped
     placeholder (a Swift regex example). Codex does not consume the backslash,
     so the example probably reads wrong there — verify, then rewrite it

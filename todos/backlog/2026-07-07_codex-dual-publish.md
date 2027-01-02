@@ -115,14 +115,14 @@
 - [x] Add Claude CLI as an independent gate recipe with host-family enforcement and ambient profile inheritance. ✅ PRs #162/#163
 - [x] Ship the runtime slice of Codex `/greenlight external` V1: unattended pull-request mode, objective verification, and structured terminal reporting from one skill body. Publication still waits on the registry and filtered view. ✅ PRs #162/#165
 - [ ] Internal review on Codex — no longer blocked by the spawn question. An independent 2026-08-11 reproduction on CLI 0.147.0 showed the interactive TUI *and* `codex exec` both create a real `marketer` subagent thread from the router skill: one `spawn_agent` per run with `agent_type="marketer"` and `fork_turns="none"`, a child rollout naming the root as `parent_thread_id` at depth 1, and a task completion on both sides. The 0.144.3 no-spawn result was a version artifact, not a headless-harness limit. What still gates Phase 1 is scope, not platform: only `marketer` has a Codex agent today, so the reviewer agents and their routers must exist before internal review can run. A second probe the same day sized that work: a spawned child receives the full namespaced skill catalog as a plaintext developer message and can read any skill body from the path the catalog gives it, so a reviewer needs an agent definition and a brief — not a new skill-access mechanism. See [pilot findings](../../docs/spec/2026-07-15-codex-dual-publish-pilot-findings.md).
-- [ ] Close the Autopilot-critical dependencies only: support `plan-review internal`, and land the `merge-pr` seam tracked in [its own todo](2026-08-10_merge-pr-atomic-merge.md).
+- [ ] Close the Autopilot-critical dependencies only: support `plan-review internal`, and the merge step. `merge-pr` was removed in #239; Autopilot merges the reviewed commit itself ([closed todo](../done/2026-08-10_merge-pr-atomic-merge.md)).
 - [ ] Add Autopilot Codex V1 as run-now, single-PR orchestration with explicit worktree ownership. Re-run Greenlight and CI after every mutation; use a generic Codex worker when a specialist is unavailable.
 
 ### Core expansion after V1
 
 - [ ] Add Greenlight uncommitted and post-commit Codex modes one at a time.
 - [ ] Add Autopilot multi-PR waves, then Codex App scheduling as separate capabilities; do not claim Claude Workflow or Cron parity.
-- [ ] Port `mvp`, `todos-babysit`, and remaining core seams in dependency-sized changes.
+- [ ] Port the remaining core seams in dependency-sized changes (`mvp` and `todos-babysit` were removed in #242).
 
 ### Deferred until core V1
 

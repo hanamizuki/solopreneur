@@ -3,6 +3,8 @@
 把 `tech-vetting` 改名擴充成 `plan-review`（三段 + 共用收尾），並讓 `second-opinion`
 退役。規劃階段的 review 從「手動串三個工具」變成一支 skill。
 
+> 2027-01-03：`todos-babysit`、`todos-review` 已移除（#242）。文中針對這兩支的修改項目不再適用。
+
 ## 動機
 
 規劃 spec/plan 時實際上每次都要手動跑三件事：`tech-vetting`（技術驗證）→ 手動叫

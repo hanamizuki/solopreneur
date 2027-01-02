@@ -6,7 +6,7 @@
 > `docs/spec/2026-08-10-codex-greenlight-port.md`（V1 = `/greenlight external`
 > ＋ Claude CLI gate，共用同一份 skill body）。reviewed-head binding 與 caller
 > ordering 已各自獨立成 `todos/backlog/2026-08-10_greenlight-head-binding.md`
-> 與 `todos/backlog/2026-08-10_merge-pr-atomic-merge.md`；既有 GitHub reviewer、
+> 與 `todos/done/2026-08-10_merge-pr-atomic-merge.md`；既有 GitHub reviewer、
 > gate selection 與 fallback 功能會保留。
 
 把 external reviewer 從「硬編碼 login 白名單 + 序列 fallback」改成「通用偵測 +

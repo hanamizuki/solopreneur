@@ -1,5 +1,9 @@
 # merge-pr: make the merge atomic and stop mutating after review
 
+> **Closed 2027-01-03:** `merge-pr` was removed in #239. Autopilot now merges
+> the reviewed commit itself with `gh pr merge --match-head-commit`, so neither
+> defect below has a skill left to fix.
+
 **Created:** 2026-08-10
 **Source:** `/plan-review` of the cross-host contract (PR #157)
 **Applies to:** `skills/solopreneur/merge-pr/SKILL.md`

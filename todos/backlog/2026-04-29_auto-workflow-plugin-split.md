@@ -6,7 +6,7 @@
 
 `solopreneur` 目前混了兩種性質的 skill：
 
-1. **通用工作流自動化**（todos / autopilot / greenlight / worktree-handoff…）
+1. **通用工作流自動化**（todos-cleanup / autopilot / greenlight…）
 2. **元工具**（perspective / plan-review / session-retro / specialist-review…）
 
 「自動化工作流」這組對非開發者使用情境也有用，而且演化路徑不同（會持續加多 PR 編排、scheduling、cron 整合等），拆出去能：
@@ -20,12 +20,9 @@
 | Skill | 提案歸屬 |
 |---|---|
 | `autopilot` | auto-workflow |
-| `todos-babysit` | auto-workflow |
 | `todos-cleanup` | auto-workflow |
-| `todos-review` | auto-workflow |
 | `greenlight` | auto-workflow（auto PR review loop） |
 | `handoff` | ? 待定（偏元工具） |
-| `worktree-handoff` | auto-workflow（搭配 autopilot 用） |
 | `perspective` | solopreneur 留著 |
 | `post-mortem` | solopreneur 留著 |
 | `plan-review` | solopreneur 留著 |
@@ -36,9 +33,9 @@
 ## 待決定
 
 1. `auto-workflow` 是否依賴 `solopreneur`？多數 skill 獨立，可能不需要 dependency
-2. `todos-review` 會 dispatch `specialist-review`（在 solopreneur）— 拆開後跨 plugin 呼叫的 UX
-3. `handoff` / `worktree-handoff` 兩者都偏 workflow，但 `handoff` 比較像通用 context export
-4. 是否一起把「PR 編排」相關的 skill 收進來（merge-pr 之類，目前在 `solopreneur` 裡）
+2. `handoff` 偏 workflow，但比較像通用 context export
+
+> 2027-01-03：`todos-babysit`、`todos-review`、`worktree-handoff`（#242）與 `merge-pr`（#239）已移除，候選只剩 `autopilot`、`todos-cleanup`、`greenlight`。拆分的理由變弱，動工前先重新評估。
 
 ## 順序
 
