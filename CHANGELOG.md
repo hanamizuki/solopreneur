@@ -8,6 +8,36 @@ or updates that plugin.
 > 2026-05-17 section below) predate this changelog — see the repo's git
 > tags / GitHub Releases for earlier history.
 
+## 2027-01-03 — Seven skills removed; App Store Connect skills come from upstream
+
+### solopreneur 0.6.14 → 0.6.15
+
+**Removed:** `/merge-pr`, `/todos-babysit`, `/todos-review`, `/worktree-handoff` and `/mvp`. If you run `/todos-babysit` on a schedule, cancel that schedule before updating. To merge a pull request, use `gh pr merge` or ask in plain words. To start a worktree, run `git worktree add` yourself; `/handoff` no longer points to a worktree skill.
+
+`/autopilot` now merges on its own and no longer needs `/merge-pr` installed. It merges only the exact commit that `/greenlight` reviewed and CI passed. If anything was pushed after the review, if uncommitted changes are left in the worktree, or if the target branch uses a merge queue, it stops and reports instead of merging. A repository with no CI is left for you to merge by hand. On Claude Code it no longer deletes the branch after a merge; the final report lists the worktrees it left behind.
+
+`/greenlight` keeps its temporary files apart, so two reviews running on one machine no longer overwrite each other. `/post-mortem` also starts from Chinese requests such as 「事後檢討」.
+(#239, #242)
+
+### ios-dev 0.4.16 → 0.4.17
+
+**Before you update, add the upstream marketplace, or `ios-dev` will stop loading:**
+
+```
+claude plugin marketplace add rorkai/app-store-connect-cli-skills
+claude plugin install asc@rorkai
+```
+
+The `asc-*` App Store Connect skills are no longer copied into this plugin. `ios-dev` now depends on the `asc` plugin from [rorkai/app-store-connect-cli-skills](https://github.com/rorkai/app-store-connect-cli-skills), so you get each skill once and straight from its authors. If the `rorkai` marketplace is already added, updating installs `asc` for you. If it is not, the update reports success but the whole plugin, including the `ios-dev` agent and `ios-patterns`, fails to load until you run the two commands above. See `MIGRATION.md` for project-scoped installs and Codex.
+
+**Removed:** `ios-app-templates`.
+(#242, #243)
+
+### ai-engineer 0.3.17 → 0.3.18
+
+**Removed:** `ai-app-templates`. The `ai-engineer` agent no longer points to two skills that were never shipped. The three reference guides in `senior-prompt-engineer` each open with a table of contents.
+(#229, #236, #242)
+
 ## 2027-01-01 — Sign-off pages catch misplaced table texts
 
 ### solopreneur 0.6.13 → 0.6.14
