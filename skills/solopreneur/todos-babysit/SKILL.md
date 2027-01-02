@@ -203,12 +203,14 @@ find "$BACKLOG" "$DOING" -maxdepth 1 -name '*.md' | sort | while IFS= read -r to
   )
   [ -n "$LINKS" ] || { printf '%s\t-\t-\tUNLINKED\n' "$todo"; continue; }
   printf '%s\n' "$LINKS" | while IFS=$'\t' read -r br where; do
-    # An open PR wins. Otherwise the newest decides, so an old merged PR cannot speak
-    # for a branch name that was used again. A fork's branch is a different branch.
+    # An open PR wins, otherwise the newest decides. A merged one proves nothing if another
+    # was closed: the name may have been used again. A fork's branch is a different branch.
     PR=$(gh pr list --state all --head "$br" --limit 100 \
       --json number,state,url,headRefOid,mergeCommit,isCrossRepository --jq '
         map(select(.isCrossRepository | not))
+        | any(.state == "CLOSED") as $closed
         | (map(select(.state == "OPEN")) + [max_by(.number)])[0]
+        | if .state == "MERGED" and $closed then .state = "AMBIGUOUS" else . end
         | if . then "\(.state) \(.url) \(.headRefOid) \(.mergeCommit.oid)" else "NONE" end' </dev/null) || PR="UNKNOWN"
     IFS=' ' read -r STATE URL HEAD MERGE <<<"$PR"
     if [ "$STATE" = MERGED ]; then
@@ -223,10 +225,12 @@ find "$BACKLOG" "$DOING" -maxdepth 1 -name '*.md' | sort | while IFS= read -r to
 done
 ```
 
-`ELSEWHERE` means the PR merged, but the result is not in `main`, as with a PR into another
-feature branch. `CONTINUED` means it merged but the branch is at another commit, here or on
-origin: work went on, or the copy is an older one. `UNKNOWN` means GitHub could not be read: leave
-that todo alone in this run and say so. If the check halts, stop the run and report it.
+`ELSEWHERE` means the PR merged, but the result is not in `main`, as with a PR into
+another feature branch. `CONTINUED` means it merged but the branch is at another commit,
+here or on origin: work went on, or the copy is an older one. `AMBIGUOUS` means one PR of
+the branch merged and another was closed, so the merge may belong to other work.
+`UNKNOWN` means GitHub could not be read: leave that todo alone in this run and say so.
+If the check halts, stop the run and report it.
 
 **Keywords are only a hint.** For `UNLINKED` todos, take keywords from the filename
 (strip the date prefix `2026-03-15-` and the type prefix `feature-request-` / `bug-`)
@@ -271,10 +275,10 @@ or close it.
 | `in_progress` | A linked branch is `OPEN` | Maintain worktree (rebase + push) |
 | `stale` | Anything else, including `UNLINKED` with a hint | Flag — ask user what to do |
 
-Key difference: `$DOING` items never get `needs_review` (they're already approved
-for work). Possible causes of `stale`: PR closed without merge, PR not opened yet,
-item moved by hand, work that went on after the merge, a merge that is not in `main`, or
-a `MERGED` branch whose marker is not `here`.
+Key difference: `$DOING` items never get `needs_review` (they're already approved for
+work). Possible causes of `stale`: PR closed without merge, PR not opened yet, item moved
+by hand, work that went on after the merge, a merge that is not in `main`, a branch that
+also had a PR closed, or a `MERGED` branch whose marker is not `here`.
 
 Two todos with one file name cannot be told apart, so a branch of one also shows up for
 the other. That never closes a todo, but it can hold one back: suggest renaming it.
@@ -431,10 +435,10 @@ else git mv "$TODO" "$DEST/"; fi
 **To link a todo to a branch**, add the line to the comment that opens the file, or put
 the comment there if it has none. It takes the place of a branch whose PR was closed
 without a merge, or the todo could never count as merged. A todo that goes back to
-`$BACKLOG` to start over loses such lines too. It stays linked until the old branch is gone
-here and on origin; tell the user, who decides about deleting it. Edit the file
-after the move, or while it has no uncommitted changes, then `git add -- {its path}` unless
-git ignores it:
+`$BACKLOG` to start over loses such lines too. It stays linked until the old branch is
+gone here and on origin; tell the user, who decides about deleting it. Edit the file
+after the move, or while it has no uncommitted changes, then `git add -- {its path}`
+unless git ignores it:
 
 ```markdown
 <!--

@@ -209,6 +209,8 @@ class LinkCheck(unittest.TestCase):
         self.assertEqual(state(), [f"fix/a here MERGED https://gh/pull/1 {tip}"])
         repo.prs((1, "MERGED", "fix/a", tip), (2, "CLOSED", "fix/a", tip))
         self.assertEqual(state(), [f"fix/a here CLOSED https://gh/pull/2 {tip}"])
+        repo.prs((1, "CLOSED", "fix/a", tip), (2, "MERGED", "fix/a", tip))
+        self.assertEqual(state(), [f"fix/a here AMBIGUOUS https://gh/pull/2 {tip}"])
         repo.prs((1, "OPEN", "fix/a", tip), (2, "MERGED", "fix/a", tip))
         self.assertEqual(state(), [f"fix/a here OPEN https://gh/pull/1 {tip}"])
         repo.prs((1, "MERGED", "fix/a", tip), fork=True)
