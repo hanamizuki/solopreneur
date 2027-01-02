@@ -234,6 +234,11 @@ class MergePrCase:
 
     def test_cleanup_removes_a_worktree_whose_tip_is_the_merged_head(self) -> None:
         path, head = self.worktree()
+        # A project's pre-push hook is about the remote, not about the local branch.
+        hook = self.repo / ".git/hooks/pre-push"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\n[ "$1" != . ]\n')
+        hook.chmod(0o755)
         self.gh((7, "MERGED", "feature", head))
         result = self.cleanup_run()
         self.assertFalse(path.exists(), result.stdout + result.stderr)
@@ -316,44 +321,31 @@ class MergePrCase:
         self.assert_kept(path, head, result)
         self.assertIn(f"Kept {path}", result.stdout)
 
-    def test_cleanup_keeps_a_branch_that_is_checked_out_elsewhere(self) -> None:
-        for when in ("from the start", "right before the deletion"):
-            with self.subTest(checked_out=when):
-                branch = when.split()[0]
-                path, head = self.worktree(branch)
-                second = self.root / f"second {branch}"
-                if when == "from the start":
-                    self.git("worktree", "add", "-q", "--force", str(second), branch)
+    def test_cleanup_never_touches_a_local_branch_that_is_in_use_or_moved(self) -> None:
+        main = self.git("rev-parse", "main")
+        for case in ("checked-out-twice", "checked-out-late", "moved-late"):
+            with self.subTest(case=case):
+                path, head = self.worktree(case)
+                second = self.root / f"second {case}"
+                reflog = self.git("reflog", "show", "--format=%H", case)
+                if case == "checked-out-twice":
+                    self.git("worktree", "add", "-q", "--force", str(second), case)
                     (second / "notes.txt").write_text("unsaved\n")
                 else:
-                    checkout = f"git -C '{self.repo}' worktree add '{second}' {branch}"
-                    self.race_git("update-ref -d", checkout, before=True)
-                self.gh((7, "MERGED", branch, head))
+                    action = f"worktree add '{second}' {case}" if case == "checked-out-late" else f"update-ref refs/heads/{case} {main}"
+                    self.race_git("(push --quiet|update-ref -d)", f"git -C '{self.repo}' {action}", before=True)
+                self.gh((7, "MERGED", case, head))
                 result = self.cleanup_run()
+                (self.root / "bin/git").unlink(missing_ok=True)
                 self.assertFalse(path.exists(), result.stdout)
-                self.assertEqual(self.git("rev-parse", "HEAD", cwd=second), head)
-                self.assertEqual((self.local_head(branch), self.remote_head(branch)), (head, head))
-                self.assertIn(f"Kept branch {branch}", result.stdout)
-
-    def test_cleanup_keeps_a_branch_when_it_cannot_tell_who_has_it(self) -> None:
-        path, head = self.worktree()
-        self.gh((7, "MERGED", "feature", head))
-        broken = self.root / "broken-git"
-        broken.write_text(f'#!/bin/bash\n[ "$1 $2" = "worktree list" ] && exit 1\nexec "{shutil.which("git")}" "$@"\n')
-        broken.chmod(0o755)
-        self.race_git("worktree remove", f"mv '{broken}' '{self.root}/bin/git'")
-        result = self.cleanup_run()
-        (self.root / "bin/git").unlink()
-        self.assertEqual((self.local_head(), self.remote_head()), (head, head), result.stdout)
-        self.assertIn("Kept branch feature", result.stdout)
-
-    def test_a_branch_that_moves_during_cleanup_survives(self) -> None:
-        path, head = self.worktree()
-        self.gh((7, "MERGED", "feature", head))
-        later = self.commit("later.txt", "later\n")
-        self.race_git("worktree remove", f"git -C '{self.repo}' update-ref refs/heads/feature {later}")
-        self.cleanup_run()
-        self.assertEqual(self.local_head(), later)
+                self.assertEqual(self.local_head(case), main if case == "moved-late" else head)
+                self.assertEqual(self.remote_head(case), head)
+                self.assertIn(f"Kept branch {case}", result.stdout)
+                # Deleting the branch and putting it back would have lost this.
+                self.assertTrue(reflog)
+                self.assertTrue(self.git("reflog", "show", "--format=%H", case).endswith(reflog))
+                if case != "moved-late":
+                    self.assertEqual(self.git("rev-parse", "HEAD", cwd=second), head)
 
     def test_a_remote_that_moves_after_it_was_read_survives(self) -> None:
         for step in ("cleanup", "merge"):
@@ -366,6 +358,27 @@ class MergePrCase:
                 self.cleanup_run() if step == "cleanup" else self.merge(path, head)
                 (self.root / "bin/git").unlink()
                 self.assertEqual(self.remote_head(step), theirs)
+
+    def test_only_the_push_url_that_was_checked_is_written_to(self) -> None:
+        self.configure()
+        mirror = self.root / "acme/mirror.git"
+        self.git("init", "-q", "--bare", str(mirror), cwd=self.root)
+        for url in (self.origin, mirror):
+            self.git("remote", "set-url", "--add", "--push", "origin", str(url))
+        for step in ("cleanup", "merge", "plan"):
+            with self.subTest(step=step):
+                path, head = self.worktree(step, files={"todos/doing/plan.md": PLAN.replace("feature", step)})
+                self.gh((42, "MERGED" if step == "cleanup" else "OPEN", step, head))
+                expected = ""
+                if step == "cleanup":
+                    self.cleanup_run()
+                elif step == "merge":
+                    self.merge(path, head)
+                else:
+                    _, expected = self.consolidate(path, expect=head)
+                    self.assertTrue(expected)
+                self.assertEqual(self.remote_head(step), expected)
+                self.assertEqual(self.git("rev-parse", f"refs/heads/{step}", cwd=mirror), head)
 
     def test_origin_is_left_alone_when_the_pr_branch_lives_elsewhere(self) -> None:
         # origin has a branch of the same name at the same commit; it is not the PR's.
@@ -502,8 +515,9 @@ class MergePrCase:
             ["todos/doing/plan.md", "todos/done/plan.md"],
         )
 
+        self.gh((42, "OPEN", "feature", commit))
         result, again = self.consolidate(path)
-        self.assertEqual((result.returncode, again), (0, ""), result.stderr)
+        self.assertEqual((result.returncode, again), (0, ""), result.stdout + result.stderr)
         self.assertEqual(self.remote_head(), commit)
 
     def test_a_handoff_added_after_a_stop_replaces_the_earlier_section(self) -> None:
@@ -553,15 +567,23 @@ class MergePrCase:
         self.configure()
         self.git("checkout", "-q", "-b", "release")
         self.commit("todos/done/a-old.md", PLAN)
-        self.git("push", "-q", "origin", "release")
+        self.git("push", "-q", "origin", "release", "release:never-fetched")
+        self.git("update-ref", "-d", "refs/remotes/origin/never-fetched")
+        # As in a single-branch clone, where a plain fetch does not bring it.
+        self.git("config", "remote.origin.fetch", "+refs/heads/feature:refs/remotes/origin/feature")
         path, head = self.worktree()
-        for base, goes_on in (("release", True), ("never-fetched", True), ("", False)):
+        for base, goes_on in (("release", True), ("never-fetched", False), ("", False)):
             with self.subTest(base=base):
                 self.gh((42, "OPEN", "feature", head), base=base)
                 result, commit = self.consolidate(path)
                 self.assertEqual((result.returncode == 0, commit), (goes_on, ""), result.stdout + result.stderr)
                 self.assertEqual(self.local_head(), head)
                 self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+                if base == "never-fetched":
+                    fetch = re.search(r"`(git fetch [^`]*)`", result.stdout)
+                    self.assertTrue(fetch, result.stdout)
+                    self.git(*fetch[1].split()[1:], cwd=path)
+                    self.assertEqual(self.consolidate(path)[0].returncode, 0)
 
     def test_consolidation_stops_before_writing_on_an_unreviewed_base(self) -> None:
         path, head = self.plan_worktree()
@@ -704,7 +726,7 @@ class MergePrCase:
 
     def test_no_plan_and_no_config_is_not_an_error(self) -> None:
         path, head = self.worktree()
-        self.gh((42, "OPEN", "feature", head))
+        self.gh((42, "OPEN", "feature", head), base="never-fetched")
         result, commit = self.consolidate(path)
         self.assertEqual((result.returncode, commit), (0, ""), result.stderr)
         self.assertEqual(self.local_head(), head)

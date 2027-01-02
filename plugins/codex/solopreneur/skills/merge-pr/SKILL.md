@@ -105,7 +105,7 @@ worktree.
 ```bash
 CURRENT_WORKTREE=$(git rev-parse --show-toplevel)
 MAIN_REPO=$(dirname "$(git rev-parse --git-common-dir)")
-PUSH_URL=$(git remote get-url --push origin)
+PUSH_URL=$(git remote get-url --push origin)   # push here too: `origin` may have more push URLs
 
 # List all worktrees with their branch names, excluding current and main repo.
 # Parsed in bash rather than awk: a skill body is not a safe place for `$N` of
@@ -150,17 +150,11 @@ done | while IFS=$'\t' read -r wt br; do
   echo "Cleaning up stale worktree: $wt (branch: $br, PR $PR_REF merged)"
   git worktree remove "$wt" \
     || { echo "Kept $wt ($br), at least in part: git stopped with the error above. Its branches stay."; continue; }
-  # Compare-and-delete: a commit another session made since TIP was read survives.
-  git update-ref -d "refs/heads/$br" "$TIP" \
-    || { echo "Kept branch $br: it moved past $TIP."; continue; }
-  # `update-ref` deletes a branch even where it is checked out. Looked up after the
-  # deletion, because nobody can check out a branch that is gone; before it, a
-  # checkout could still slip in between. git lists the branch without its ref too.
-  if ! WORKTREES=$(git worktree list --porcelain) || grep -qxF "branch refs/heads/$br" <<<"$WORKTREES"; then
-    git update-ref "refs/heads/$br" "$TIP" ""
-    echo "Kept branch $br at $TIP: it is, or may be, checked out in another worktree."
-    continue
-  fi
+  # A push to this same repository, because only git's receiving side checks both
+  # things at once: the branch is still at TIP, and no worktree has it checked out.
+  # `git branch` and `update-ref` each miss one. `--no-verify`: nothing leaves here.
+  git push --quiet --no-verify --force-with-lease="refs/heads/${br}:${TIP}" . ":refs/heads/${br}" \
+    || { echo "Kept branch $br: it moved past $TIP, or another worktree has it checked out."; continue; }
   git config --remove-section "branch.$br" 2>/dev/null
 
   # A branch of that name on origin is not the PR's, even at the same commit.
@@ -172,7 +166,7 @@ done | while IFS=$'\t' read -r wt br; do
   case "$REMOTE_REF" in
     "") ;;                  # already gone
     "$TIP"*)
-      git push --force-with-lease="refs/heads/${br}:${TIP}" origin ":refs/heads/${br}" \
+      git push --force-with-lease="refs/heads/${br}:${TIP}" "$PUSH_URL" ":refs/heads/${br}" \
         || echo "Kept remote branch $br: the delete was refused." ;;
     *) echo "Kept remote branch $br: it is no longer at $TIP." ;;
   esac
@@ -293,7 +287,9 @@ for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
     # A finished plan counts only if this PR's commits touch it. Otherwise it is the
     # record of an earlier PR under the same branch name, and not ours to rewrite.
     if [ "$root" = "$DONE_DIR" ] || grep -qE '^Status: (lands with PR|merged)' "$match"; then
-      [ -n "$(git log --format=%H "origin/$BASE..HEAD" -- "$match")" ] || continue
+      TOUCHED=$(git log --format=%H "origin/$BASE..HEAD" -- "$match") \
+        || { echo "Cannot tell whether $match is this PR's plan without origin/$BASE. Run \`git fetch origin ${BASE}:refs/remotes/origin/${BASE}\`, then /merge-pr again. Stopping."; exit 1; }
+      [ -n "$TOUCHED" ] || continue
     fi
     PLAN_FILE="$match"
     break 2
@@ -432,7 +428,7 @@ PYEOF
           # out with it, and a PR branch rewound since the preflight stays rewound.
           # The lease rewrites nothing, because our parent is the commit it names.
           # Keep the braces: zsh takes the `:r` in an unbraced `NAME:refs` as a modifier.
-          git push --force-with-lease="refs/heads/${PR_BRANCH}:${EXPECT_HEAD}" origin "${PLAN_COMMIT}:refs/heads/${PR_BRANCH}"
+          git push --force-with-lease="refs/heads/${PR_BRANCH}:${EXPECT_HEAD}" "$PUSH_URL" "${PLAN_COMMIT}:refs/heads/${PR_BRANCH}"
         fi
       else
         git push
@@ -443,8 +439,8 @@ PYEOF
     else
       # A run whose push failed leaves its commit here. The PR would merge without it,
       # and a push from here could take other unpushed commits along. Both the PR's
-      # head and the tracking refs count as pushed: a single-branch clone has no
-      # tracking ref, and a head somebody else pushed may be missing here.
+      # head and the tracking refs count as pushed: a push by URL leaves the tracking
+      # ref behind, and a head somebody else pushed may be missing here.
       PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefOid --jq '.headRefOid')
       UNPUSHED=$(git log --ignore-missing --format=%H HEAD --not --remotes "$PR_HEAD" -- "$PLAN_FILE") \
         || { echo "Could not tell whether the plan is pushed — stopping."; exit 1; }
@@ -646,7 +642,7 @@ elif [ -n "$PR_HEAD" ] && REMOTE_REF=$(git ls-remote --heads "$PUSH_URL" "refs/h
   case "$REMOTE_REF" in
     "") REMOTE_BRANCH_STATUS="already deleted" ;;
     "$HEAD_SHA"*)
-      if git push --force-with-lease="refs/heads/${PR_BRANCH}:${HEAD_SHA}" origin ":refs/heads/${PR_BRANCH}"; then
+      if git push --force-with-lease="refs/heads/${PR_BRANCH}:${HEAD_SHA}" "$PUSH_URL" ":refs/heads/${PR_BRANCH}"; then
         REMOTE_BRANCH_STATUS="deleted"
       else
         REMOTE_BRANCH_STATUS="kept (the delete was refused — manual cleanup required)"

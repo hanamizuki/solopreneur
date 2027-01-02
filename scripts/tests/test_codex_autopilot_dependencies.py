@@ -463,7 +463,8 @@ raise SystemExit(0)
         self.assertIn(merge_call, calls)
         state_at = next(at for at, call in enumerate(calls) if "state,headRefOid" in call)
         delete_at = calls.index([
-            "git", "push", "--force-with-lease=refs/heads/feature:old-sha", "origin", ":refs/heads/feature",
+            "git", "push", "--force-with-lease=refs/heads/feature:old-sha",
+            "https://github.com/acme/widgets.git", ":refs/heads/feature",
         ])
         self.assertLess(state_at, delete_at)
 
