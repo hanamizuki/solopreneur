@@ -6,7 +6,7 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 - **Source repo**: https://github.com/tamtom/gplay-cli-skills
 - **Source path**: `skills/gplay-user-management`
 - **Pinned commit**: 10301b24639e4f768d009b2edda9315cb2149712
-- **Synced at**: 2027-01-01T11:45:33Z
+- **Synced at**: 2027-01-02T17:01:57Z
 - **License**: see `../../vendor/LICENSES/gplay-cli-skills-LICENSE` (source repo: `src/android-dev/vendor/LICENSES/gplay-cli-skills-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
