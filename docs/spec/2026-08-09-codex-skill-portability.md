@@ -253,10 +253,10 @@ the hard dependency closure.
 
 `legacy` satisfies only unchanged Claude-to-Claude dependency closure. It
 cannot satisfy a gate for new behavior, a changed control flow, or any Codex
-promotion. `scripts/codex-legacy-skill-baseline.txt` freezes the original
-identities that still exist, with its bytes pinned by the validator. A promoted
-original skill may leave `legacy` without changing that list; a removed skill
-leaves the list; a later skill cannot enter it.
+promotion. `scripts/codex-legacy-skill-baseline.txt` freezes identities from
+the original 106, with its bytes pinned by the validator. A promoted original
+skill may leave `legacy` without changing that list; a removed skill's entry may
+be deleted; a later skill cannot enter it.
 
 For Codex, the validator rejects publication when any reachable surface is
 unsupported. A future surface-guard exception requires a separately reviewed
@@ -362,12 +362,12 @@ update the registry and its behavioral scenarios in the same change.
 
 ## Source-shape inventory
 
-The registry enumerates and validates all 89 canonical skills. Source shape is
+The registry enumerates and validates all 67 canonical skills. Source shape is
 a maintenance classification, not a Codex support claim.
 
 | Source shape | Count | Initial scope |
 | --- | ---: | --- |
-| `shared` | 77 | All Android, iOS, AI engineering, and Neo4j skills; two designer skills (`palette` and `taste-skill`); six marketer skills; `perspective`, `post-mortem`, and `sign-offs` |
+| `shared` | 55 | All Android, iOS, AI engineering, and Neo4j skills; two designer skills (`palette` and `taste-skill`); six marketer skills; `perspective`, `post-mortem`, and `sign-offs` |
 | `shared_with_seams` | 8 | `impeccable`, `codex-agents-bootstrap`, `handoff`, `preview`, `rebuild-skill-index`, `session-retro`, `specialist-review`, `todos-cleanup` |
 | `native_engines` | 4 | `greenlight`, `autopilot`, `plan-review`, `using-marketer` |
 

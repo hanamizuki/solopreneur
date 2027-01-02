@@ -16,7 +16,7 @@ CODEX_SURFACES = SURFACES[1:]
 STATUSES = {"full", "degraded", "unsupported", "legacy"}
 SHAPES = {"shared", "shared_with_seams", "native_engines"}
 PUBLICATION = {"include", "exclude"}
-LEGACY_BASELINE_SHA256 = "f3611fb031394bbc4a75652e7a8d30444d3126bbc0827bb2e89b217a944d4724"
+LEGACY_BASELINE_SHA256 = "f416af07e9f546a60e049a06b89934b0bb8ad42a7376f74ca2430bf2e54f341f"
 REQUIRED_MODE_GATES = {"solopreneur:preview"}
 
 

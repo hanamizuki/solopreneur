@@ -28,15 +28,9 @@ continue with the remaining skills plus built-in knowledge.
   spacing, animation, keyboard Done button.
 - `apple-design` — Apple-style motion, materials, typography, reduced motion.
 - `iphone-apps` — CLI-only Swift app workflow: build, debug, test, ship.
-- App Store Connect `asc` CLI (read `asc-cli-usage` first; `asc-id-resolver`
-  turns names into IDs): `asc-app-create-ui`, `asc-signing-setup`,
-  `asc-xcode-build`, `asc-build-lifecycle`, `asc-notarization`,
-  `asc-testflight-orchestration`, `asc-crash-triage`, `asc-submission-health`,
-  `asc-release-flow`, `asc-wall-submit`, `asc-metadata-sync`,
-  `asc-localize-metadata`, `asc-subscription-localization`,
-  `asc-whats-new-writer`, `asc-aso-audit`, `asc-screenshot-resize`,
-  `asc-shots-pipeline`, `asc-ppp-pricing`, `asc-revenuecat-catalog-sync`,
-  `asc-workflow`.
+- App Store Connect: the separate `asc` plugin, a declared dependency. Its skills
+  are `asc:<name>`, not `ios-dev:<name>`. Read `asc:asc-cli-usage` first;
+  `asc:asc-id-resolver` turns names into IDs.
 - Optional Axiom plugin (`axiom@axiom-marketplace`, 15 iOS skills): not
   vendored; after `/rebuild-skill-index` it appears in the extended index below.
 

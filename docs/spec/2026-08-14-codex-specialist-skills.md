@@ -34,14 +34,15 @@ and shipping it only dilutes retrieval.
 | Plugin | Included | Excluded |
 | --- | ---: | ---: |
 | `android-dev` | 8 | 30 |
-| `ios-dev` | 1 | 25 |
+| `ios-dev` | 1 | 3 |
 | `ai-engineer` | 1 | 1 |
 | `neo4j-dev` | 1 | 3 |
 
-Two families are excluded wholesale and are not candidates for a later phase:
-`asc-*` (22) and `gplay-*` (16) drive real App Store Connect and Google Play
-APIs, so each would need its own side-effect acceptance, and a code review
-never reads them.
+One family is excluded wholesale and is not a candidate for a later phase:
+`gplay-*` (16) drives real Google Play APIs, so it would need its own
+side-effect acceptance, and a code review never reads it. The App Store Connect
+skills (`asc-*`) were excluded for the same reason; they now live in the
+upstream `asc` plugin, which Codex users install themselves.
 
 ### android-dev (8)
 

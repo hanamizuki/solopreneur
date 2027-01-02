@@ -24,8 +24,9 @@
 # Usage (from anywhere):
 #   ./scripts/validate-plugin-packages.sh
 #
-# Requires: jq, node >= 20, python3 >= 3.9, Claude Code, and Codex (no login
-# needed; local marketplace installs only write to throwaway config homes).
+# Requires: jq, node >= 20, python3 >= 3.9, Claude Code, Codex, and network
+# access to GitHub for the rorkai marketplace (no login needed; installs only
+# write to throwaway config homes).
 
 set -euo pipefail
 
@@ -295,6 +296,13 @@ if ! CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" \
   echo "error: Claude marketplace add failed for $REPO_ROOT" >&2
   exit 1
 fi
+# ios-dev depends on asc@rorkai, and Claude Code never adds another marketplace
+# on its own. Users add it first, so the smoke does too.
+if ! CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" \
+  claude plugin marketplace add rorkai/app-store-connect-cli-skills; then
+  echo "error: Claude marketplace add failed for rorkai" >&2
+  exit 1
+fi
 while IFS= read -r plugin; do
   if CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" \
     claude plugin install "$plugin@$claude_marketplace_name" --scope user; then
@@ -304,6 +312,27 @@ while IFS= read -r plugin; do
     fail=1
   fi
 done < <(jq -r '.plugins[].name' "$CLAUDE_MARKETPLACE")
+# `plugin install` exits 0 even when a dependency is missing and the plugin
+# cannot load. Only the listing shows it, so require every published plugin to
+# be listed, enabled, and free of load errors. List from outside the repo: the
+# caller's .claude/settings.local.json also applies to `plugin list`.
+if ! not_loaded="$(cd "$CLAUDE_SMOKE_HOME" \
+  && CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" claude plugin list --json \
+  | jq -r --slurpfile marketplace "$CLAUDE_MARKETPLACE" '
+    . as $listed
+    | $marketplace[0]
+    | .name as $source
+    | .plugins[]
+    | "\(.name)@\($source)" as $id
+    | ($listed | map(select(.id == $id)) | first) as $entry
+    | select(($entry.enabled | not) or $entry.errors)
+    | "\($id): \(($entry.errors // ["not listed or not enabled"]) | join("; "))"')"; then
+  echo "error: cannot read the Claude plugin listing" >&2
+  fail=1
+elif [[ -n "$not_loaded" ]]; then
+  printf 'error: installed plugin does not load: %s\n' "$not_loaded" >&2
+  fail=1
+fi
 
 # Keep the non-empty publication path covered independently of production
 # registry entries with a hermetic canary and a real Codex install.

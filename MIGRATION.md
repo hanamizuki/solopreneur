@@ -2,14 +2,61 @@
 
 Breaking renames in this marketplace's history. The plugin renames need an
 uninstall + reinstall; the skill renames only need a plugin update, but the old
-command names stop resolving.
+command names stop resolving. The `asc` move needs one extra marketplace.
 
+- [`ios-dev`: App Store Connect skills move to the `asc` plugin](#ios-dev-app-store-connect-skills-move-to-the-asc-plugin):
+  add the `rorkai` marketplace or `ios-dev` stops loading.
 - [Skill consolidation: `/plan-review`](#skill-consolidation-plan-review):
   `/tech-vetting` renamed, `/second-opinion` retired, both folded into one skill.
 - [v0.5.x → v0.5.3](#v05x--v053): drop the `solo-` prefix on sub-plugins.
 - [v0.3.0 → v0.5.x](#v030--v05x): rename the `solopreneur-*` family to
   `solopreneur` + `solo-*`, split out the designer agent, add `solo-marketer`
   and `solo-neo4j-dev`, drop `solopreneur-nextjs` and `solopreneur-python`.
+
+---
+
+## `ios-dev`: App Store Connect skills move to the `asc` plugin
+
+Lands in the first `ios-dev` release after `ios-dev--v0.4.16`. Affects `ios-dev`
+only.
+
+### What changed
+
+`ios-dev` no longer bundles copies of the 22 `asc-*` skills. It depends on their
+upstream source instead, the `asc` plugin in the `rorkai` marketplace
+([rorkai/app-store-connect-cli-skills](https://github.com/rorkai/app-store-connect-cli-skills)).
+
+| Before | After |
+|---|---|
+| `ios-dev:asc-<name>` | `asc:asc-<name>` |
+
+### What to run
+
+```bash
+claude plugin marketplace add rorkai/app-store-connect-cli-skills
+claude plugin marketplace update rorkai   # refreshes a copy you added earlier
+claude plugin install asc@rorkai
+claude plugin update asc@rorkai           # updates a copy you installed earlier
+claude plugin marketplace update solopreneur
+claude plugin update ios-dev@solopreneur
+```
+
+Then start a new session.
+
+These commands use the `user` scope. If you installed `ios-dev` for one project,
+run them in that project and add `--scope project` or `--scope local` to each
+`plugin install` and `plugin update`.
+
+In the desktop app, or with `--plugin-dir`, update Claude Code to 2.1.243 or
+later first. Earlier versions do not recognize the dependency there.
+
+If you update `ios-dev` first, all of it stops loading, including the `ios-dev`
+agent and `ios-patterns`, and `claude plugin list` shows an error for the
+missing dependency `asc@rorkai`. Adding the marketplace and installing
+`asc@rorkai` fixes it.
+
+The Codex `ios-dev` package never included these skills, so nothing changes
+there.
 
 ---
 
@@ -121,6 +168,7 @@ claude plugin update solopreneur
 # 4. Reinstall the renamed sub-plugins you need
 claude plugin install marketer@solopreneur
 claude plugin install designer@solopreneur
+claude plugin marketplace add rorkai/app-store-connect-cli-skills   # ios-dev needs this first
 claude plugin install ios-dev@solopreneur
 claude plugin install android-dev@solopreneur
 claude plugin install ai-engineer@solopreneur
@@ -204,6 +252,7 @@ claude plugin install solopreneur@solopreneur
 # 4. Install the new and renamed sub-plugins you need
 claude plugin install marketer@solopreneur
 claude plugin install designer@solopreneur
+claude plugin marketplace add rorkai/app-store-connect-cli-skills   # ios-dev needs this first
 claude plugin install ios-dev@solopreneur
 claude plugin install android-dev@solopreneur
 claude plugin install ai-engineer@solopreneur

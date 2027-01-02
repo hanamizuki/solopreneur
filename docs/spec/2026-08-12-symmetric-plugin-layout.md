@@ -76,6 +76,19 @@ sync script resolves the plugin name from its canonical `src/` path and writes
 skill bodies only to `skills/<plugin>/`. An automated vendor update regenerates
 the install packages before opening its pull request.
 
+## Cross-marketplace dependencies
+
+When an upstream repository already ships an installable Claude plugin, depend
+on it instead of vendoring it. `ios-dev` depends on `asc` from the `rorkai`
+marketplace. The dependency is declared only in `src/<plugin>/plugin.json`, and
+the marketplace name is listed in `allowCrossMarketplaceDependenciesOn` in
+`.claude-plugin/marketplace.json`.
+
+Claude Code does not add the other marketplace. If the user has not added it,
+the install exits 0 but the plugin fails to load, so the README and migration
+guide must tell users to add it first. Codex manifests have no dependency field;
+Codex users install the upstream plugin themselves.
+
 ## Validation
 
 Required gates are:
@@ -89,8 +102,8 @@ Required gates are:
 4. During the bridge period, both legacy package trees are byte-identical to
    their symmetric counterparts.
 5. Regeneration leaves the committed generated paths clean.
-6. A fresh Claude configuration installs all seven plugins from the local
-   marketplace.
+6. A fresh Claude configuration with the `rorkai` marketplace added installs all
+   seven plugins from the local marketplace, and every one of them loads.
 7. A fresh Codex home installs every entry in the filtered Codex marketplace.
 8. Existing custom-agent, bootstrap, shared-config, skill, and vendoring test
    suites continue to pass from their canonical roots.
