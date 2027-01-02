@@ -64,6 +64,8 @@ if name == "git":
         print(".git/worktrees/feature")
     elif args[:2] == ["diff", "--quiet"]:
         raise SystemExit(1 if scenario == "dirty" else 0)
+    elif args[0] == "ls-remote":
+        print("old-sha\\trefs/heads/feature")
     raise SystemExit(0)
 
 if args[:2] == ["pr", "view"]:
@@ -74,8 +76,8 @@ if args[:2] == ["pr", "view"]:
         print("42")
     elif field == "headRefOid":
         print("new-sha" if scenario == "moved" else "old-sha")
-    elif field == "state":
-        print("MERGED")
+    elif field == "state,headRefOid":
+        print("MERGED old-sha")
 elif args and args[0] == "api":
     joined = " ".join(args)
     if "check-runs" in joined:
@@ -110,7 +112,7 @@ raise SystemExit(0)
 
     def assert_no_mutation(self, calls: list[list[str]]) -> None:
         self.assertFalse(any(call[:3] == ["gh", "pr", "merge"] for call in calls))
-        self.assertFalse(any(call[:4] == ["git", "push", "origin", "--delete"] for call in calls))
+        self.assertFalse(any(call[:2] == ["git", "push"] for call in calls))
 
     def test_codex_profiles_fail_closed_without_pre_merge_mutation(self) -> None:
         plan_review = (
@@ -133,7 +135,7 @@ raise SystemExit(0)
         self.assertIn('--match-head-commit "$HEAD_SHA"', merge_pr)
         self.assertLess(
             merge_pr.index('STATE=$(gh pr view "$PR_NUMBER"'),
-            merge_pr.index('git push origin --delete "$BRANCH"'),
+            merge_pr.index('git push --force-with-lease="refs/heads/${BRANCH}:${HEAD_SHA}"'),
         )
 
     def test_claude_review_command_passes_inert_input_and_preserves_failure(self) -> None:
@@ -440,12 +442,12 @@ raise SystemExit(0)
         self.assertIn("refusing to merge", result.stdout)
         self.assert_no_mutation(calls)
 
-        result, calls = self.run_block(step_4, "failed", "PR_NUMBER=42")
+        result, calls = self.run_block(step_4, "failed", "PR_NUMBER=42\nEXPECT_HEAD=\nPLAN_COMMIT=")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CI FAILED", result.stdout)
         self.assert_no_mutation(calls)
 
-        prelude = "PR_NUMBER=42\nHEAD_SHA=old-sha\nBRANCH=feature"
+        prelude = "PR_NUMBER=42\nHEAD_SHA=old-sha\nBRANCH=feature\nEXPECT_HEAD=\nPLAN_COMMIT="
         result, calls = self.run_block(step_5, "moved", prelude)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PR head moved", result.stdout)
@@ -455,8 +457,10 @@ raise SystemExit(0)
         self.assertEqual(result.returncode, 0, result.stderr)
         merge_call = ["gh", "pr", "merge", "42", "--squash", "--match-head-commit", "old-sha"]
         self.assertIn(merge_call, calls)
-        state_at = calls.index(["gh", "pr", "view", "42", "--json", "state", "--jq", ".state"])
-        delete_at = calls.index(["git", "push", "origin", "--delete", "feature"])
+        state_at = next(at for at, call in enumerate(calls) if "state,headRefOid" in call)
+        delete_at = calls.index([
+            "git", "push", "--force-with-lease=refs/heads/feature:old-sha", "origin", ":refs/heads/feature",
+        ])
         self.assertLess(state_at, delete_at)
 
 

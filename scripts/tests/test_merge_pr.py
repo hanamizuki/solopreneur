@@ -1,0 +1,576 @@
+"""merge-pr must not delete unmerged work or publish a state that is not true.
+
+The shell lives in the body of SKILL.md, so these tests lift the fenced blocks
+out of it and run them as the skill does: against real git repositories with a
+bare `origin`, and a `gh` stub that answers from a JSON file. Every case runs in
+bash and, where it is installed, in zsh, because Claude Code runs a block in the
+user's own shell.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SKILL = REPO_ROOT / "skills/solopreneur/merge-pr/SKILL.md"
+
+GH_STUB = r'''#!/usr/bin/env python3
+import json, os, subprocess, sys
+
+path = os.environ["GH_STATE"]
+state = json.load(open(path))
+args = sys.argv[1:]
+with open(os.environ["CALL_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+
+
+def option(name, default=None):
+    return args[args.index(name) + 1] if name in args else default
+
+
+def answer(value):
+    query = option("--jq")
+    text = json.dumps(value)
+    if query is None:
+        print(text)
+        return
+    # gh prints an empty line for null, where jq prints the word.
+    query = f'({query}) | if . == null then "" else . end'
+    done = subprocess.run(["jq", "-r", query], input=text, text=True)
+    sys.exit(done.returncode)
+
+
+kind = args[:2]
+if " ".join(kind) in state.get("fail", []):
+    sys.exit("gh stub: simulated failure")
+if kind == ["pr", "list"]:
+    wanted = option("--state", "open").upper()
+    answer([
+        pr for pr in state["prs"]
+        if pr["headRefName"] == option("--head") and wanted in ("ALL", pr["state"])
+    ])
+elif kind == ["pr", "view"]:
+    if not state["prs"]:
+        sys.exit("no pull requests found")
+    answer(state["prs"][0])
+elif kind == ["pr", "merge"]:
+    pinned = option("--match-head-commit")
+    if pinned not in (None, state["prs"][0]["headRefOid"]):
+        sys.exit("gh stub: head branch was modified")
+    state["prs"][0].update(state.get("merge_result", {"state": "MERGED"}))
+    json.dump(state, open(path, "w"))
+    if "after_merge" in state:
+        subprocess.run(state["after_merge"], shell=True, check=True, capture_output=True)
+    sys.exit(state.get("merge_exit", 0))
+elif args[0] == "api" and "check-runs" in " ".join(args):
+    print('[{"total_count":1,"check_runs":[{"status":"completed","conclusion":"success","name":"unit"}]}]')
+elif args[0] == "api":
+    print('{"total_count":0,"state":"pending","statuses":[]}')
+'''
+
+PLAN = """<!--
+Plan-Branch: feature
+-->
+# Plan
+
+Status: in progress
+
+## Handoff Context (2026-01-01, branch: feature)
+
+old notes
+
+## Handoff Context (2026-01-02, branch: other)
+
+other branch
+
+## Handoff Context (2026-01-03, branch: feature)
+
+- [x] finished
+- [ ] left open
+"""
+
+
+def section(heading: str, until: str | None = None) -> str:
+    """Every bash fence between two headings, joined in order."""
+    text = SKILL.read_text(encoding="utf-8")
+    start = text.index(f"\n{heading}")
+    end = text.index(f"\n{until}", start) if until else text.index("\n### ", start + 5)
+    blocks = re.findall(
+        r"^( *)```bash\n(.*?)^\1```", text[start:end], re.MULTILINE | re.DOTALL
+    )
+    assert blocks, f"no bash block under {heading!r}"
+    return "\n".join(textwrap.dedent(body) for _, body in blocks)
+
+
+class MergePrCase:
+    shell = "/bin/bash"
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="merge-pr-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.repo = self.root / "repo"
+        self.origin = self.root / "origin.git"
+        stubs = self.root / "bin"
+        stubs.mkdir()
+        (self.root / "home").mkdir()
+        (stubs / "gh").write_text(GH_STUB, encoding="utf-8")
+        (stubs / "sleep").write_text("#!/bin/sh\n", encoding="utf-8")
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
+        self.gh_state = self.root / "gh.json"
+        self.call_log = self.root / "calls.jsonl"
+        self.env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("GIT_", "CODEX_", "CLAUDE_"))
+        } | {
+            "PATH": f"{stubs}:{os.environ['PATH']}",
+            "HOME": str(self.root / "home"),
+            "CLAUDE_CONFIG_DIR": str(self.root / "home/.claude"),
+            "GH_STATE": str(self.gh_state),
+            "CALL_LOG": str(self.call_log),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+        self.git("init", "-q", "--bare", str(self.origin), cwd=self.root)
+        self.git("init", "-q", "-b", "main", str(self.repo), cwd=self.root)
+        self.git("remote", "add", "origin", str(self.origin))
+        self.commit("README.md", "base\n")
+        self.git("push", "-q", "-u", "origin", "main")
+        self.gh()
+
+    # --- fixtures --------------------------------------------------------
+
+    def git(self, *args: str, cwd: Path | None = None, check: bool = True) -> str:
+        done = subprocess.run(
+            ["git", *args], cwd=cwd or self.repo, env=self.env,
+            capture_output=True, text=True, check=False,
+        )
+        if check and done.returncode:
+            self.fail(f"git {' '.join(args)}: {done.stderr}")
+        return done.stdout.strip()
+
+    def commit(self, name: str, text: str, cwd: Path | None = None) -> str:
+        target = (cwd or self.repo) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        self.git("add", "--", name, cwd=cwd)
+        self.git("commit", "-q", "-m", f"change {name}", cwd=cwd)
+        return self.git("rev-parse", "HEAD", cwd=cwd)
+
+    def worktree(self, branch: str = "feature", files: dict[str, str] | None = None) -> tuple[Path, str]:
+        path = self.root / f"wt {branch}"  # a space, on purpose
+        self.git("worktree", "add", "-q", "-b", branch, str(path))
+        for name, text in (files or {"work.txt": "done\n"}).items():
+            head = self.commit(name, text, cwd=path)
+        self.git("push", "-q", "-u", "origin", branch, cwd=path)
+        return path, head
+
+    def gh(self, *prs: tuple[int, str, str, str], **extra: object) -> None:
+        keys = ("number", "state", "headRefName", "headRefOid")
+        self.gh_state.write_text(json.dumps({"prs": [dict(zip(keys, pr)) for pr in prs], **extra}))
+
+    def push_to_remote(self, branch: str = "feature") -> str:
+        """A commit by somebody else, straight onto the remote branch."""
+        clone = self.root / f"someone-{branch}"
+        self.git("clone", "-q", "-b", branch, str(self.origin), str(clone), cwd=self.root)
+        head = self.commit("theirs.txt", "theirs\n", cwd=clone)
+        self.git("push", "-q", "origin", branch, cwd=clone)
+        return head
+
+    def run_shell(self, block: str, cwd: Path, **variables: str) -> subprocess.CompletedProcess[str]:
+        prelude = "".join(f"{key}='{value}'\n" for key, value in variables.items())
+        block = block.replace("${CLAUDE_SKILL_DIR}", str(SKILL.parent))
+        return subprocess.run(
+            [self.shell, "-c", prelude + block], cwd=cwd, env=self.env,
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+        )
+
+    def remote_head(self, branch: str = "feature") -> str:
+        return self.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=self.origin, check=False)
+
+    def local_head(self, branch: str = "feature") -> str:
+        return self.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False)
+
+    def calls(self, *prefix: str) -> list[list[str]]:
+        if not self.call_log.exists():
+            return []
+        lines = [json.loads(line) for line in self.call_log.read_text().splitlines()]
+        return [call for call in lines if tuple(call[: len(prefix)]) == prefix]
+
+    # --- Step 0: stale-worktree cleanup ----------------------------------
+
+    def cleanup_run(self) -> subprocess.CompletedProcess[str]:
+        result = self.run_shell(section("### Step 0:"), self.repo)
+        self.assertIn("=== Step 0 complete ===", result.stdout, result.stderr)
+        return result
+
+    def assert_kept(self, path: Path, head: str, result: subprocess.CompletedProcess[str]) -> None:
+        self.assertTrue(path.is_dir(), result.stdout)
+        self.assertEqual(self.local_head(), head)
+        self.assertTrue(self.remote_head(), "the remote branch was deleted")
+
+    def test_cleanup_removes_a_worktree_whose_tip_is_the_merged_head(self) -> None:
+        path, head = self.worktree()
+        self.gh((7, "MERGED", "feature", head))
+        result = self.cleanup_run()
+        self.assertFalse(path.exists(), result.stdout + result.stderr)
+        self.assertEqual(self.local_head(), "")
+        self.assertEqual(self.remote_head(), "")
+        self.assertEqual(self.git("config", "--get-regexp", r"^branch\.feature\.", check=False), "")
+
+    def test_cleanup_finds_the_merged_pr_among_older_ones_of_the_same_name(self) -> None:
+        path, head = self.worktree()
+        self.gh((9, "CLOSED", "feature", "b" * 40), (8, "MERGED", "feature", "a" * 40), (7, "MERGED", "feature", head))
+        self.cleanup_run()
+        self.assertFalse(path.exists())
+
+    def test_cleanup_handles_every_worktree_in_one_run(self) -> None:
+        kept, kept_head = self.worktree("aaa")
+        gone, gone_head = self.worktree("zzz")
+        (kept / "notes.txt").write_text("unsaved\n")
+        self.gh((1, "MERGED", "aaa", kept_head), (2, "MERGED", "zzz", gone_head))
+        self.cleanup_run()
+        self.assertTrue((kept / "notes.txt").exists())
+        self.assertFalse(gone.exists())
+
+    def test_cleanup_keeps_uncommitted_and_untracked_files(self) -> None:
+        for name in ("work.txt", "new/notes.txt"):
+            with self.subTest(file=name):
+                branch = f"feature-{name.partition('.')[0].replace('/', '-')}"
+                path, head = self.worktree(branch)
+                (path / name).parent.mkdir(exist_ok=True)
+                (path / name).write_text("unsaved\n")
+                # A user's own setting must not hide the untracked file.
+                self.git("config", "status.showUntrackedFiles", "no")
+                self.gh((7, "MERGED", branch, head))
+                result = self.cleanup_run()
+                self.assertTrue((path / name).exists(), result.stdout)
+                self.assertEqual(self.local_head(branch), head)
+                self.assertEqual(self.remote_head(branch), head)
+                self.assertIn(f"Kept {path}", result.stdout)
+
+    def test_cleanup_keeps_commits_made_after_the_merge(self) -> None:
+        path, merged = self.worktree()
+        later = self.commit("later.txt", "later\n", cwd=path)
+        self.gh((7, "MERGED", "feature", merged))
+        result = self.cleanup_run()
+        self.assert_kept(path, later, result)
+        self.assertIn(f"Kept {path}", result.stdout)
+
+    def test_cleanup_keeps_everything_when_a_pr_is_open_or_the_query_fails(self) -> None:
+        path, head = self.worktree()
+        self.gh((8, "OPEN", "feature", head), (7, "MERGED", "feature", head))
+        self.assert_kept(path, head, self.cleanup_run())
+
+        self.gh((7, "MERGED", "feature", head), fail=["pr list"])
+        result = self.cleanup_run()
+        self.assert_kept(path, head, result)
+        self.assertIn(f"Kept {path}", result.stdout)
+
+    def test_cleanup_stops_at_a_failed_open_pr_probe(self) -> None:
+        # The first query failing and a later one succeeding used to read as
+        # "no open PR": only the call that lists open PRs fails here.
+        path, head = self.worktree()
+        self.gh((7, "MERGED", "feature", head))
+        flaky = self.root / "bin/gh"
+        flaky.write_text(GH_STUB.replace(
+            "kind = args[:2]",
+            'kind = args[:2]\nif option("--state") in ("open", "all"):\n    sys.exit("gh stub: network")',
+        ))
+        self.assert_kept(path, head, self.cleanup_run())
+
+    def test_cleanup_touches_no_branch_when_the_worktree_cannot_be_removed(self) -> None:
+        path, head = self.worktree()
+        self.git("worktree", "lock", str(path))
+        self.gh((7, "MERGED", "feature", head))
+        result = self.cleanup_run()
+        self.assert_kept(path, head, result)
+        self.assertIn(f"Kept {path}", result.stdout)
+
+    def test_cleanup_keeps_a_remote_branch_that_moved(self) -> None:
+        path, head = self.worktree()
+        theirs = self.push_to_remote()
+        self.gh((7, "MERGED", "feature", head))
+        result = self.cleanup_run()
+        self.assertFalse(path.exists(), result.stdout)
+        self.assertEqual(self.remote_head(), theirs)
+
+    def test_the_skill_never_forces_a_removal(self) -> None:
+        text = SKILL.read_text(encoding="utf-8")
+        for forced in ("worktree remove --force", "branch -D", "push origin --delete"):
+            self.assertNotIn(forced, text)
+
+    # --- expect-head preflight -------------------------------------------
+
+    def preflight(self, expected: str) -> subprocess.CompletedProcess[str]:
+        block = section("### Preflight")
+        self.assertIn('EXPECT_HEAD=""', block)
+        return self.run_shell(block.replace('EXPECT_HEAD=""', f'EXPECT_HEAD="{expected}"'), self.repo)
+
+    def test_expect_head_is_checked_before_anything_changes(self) -> None:
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertLess(text.index("\n### Preflight"), text.index("\n### Step 0:"))
+
+        head = "a" * 40
+        self.gh((42, "OPEN", "feature", head))
+        self.assertEqual(self.preflight("").returncode, 0)
+        self.assertEqual(self.preflight(head).returncode, 0)
+        for wrong in ("b" * 40, head[:12], "HEAD", head + "a"):
+            with self.subTest(expected=wrong):
+                result = self.preflight(wrong)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("nothing was changed", result.stdout)
+
+        self.gh((42, "MERGED", "feature", head))
+        self.assertNotEqual(self.preflight(head).returncode, 0)
+        self.gh(fail=["pr view"])
+        self.assertNotEqual(self.preflight(head).returncode, 0)
+
+    def test_step_1_does_not_take_a_merged_pr_for_an_open_one(self) -> None:
+        self.gh((42, "MERGED", "feature", "a" * 40))
+        result = self.run_shell(section("### Step 1:"), self.repo)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Ready to merge", result.stdout)
+        self.assertIn("already merged", result.stdout)
+
+        self.gh((42, "OPEN", "feature", "a" * 40))
+        result = self.run_shell(section("### Step 1:"), self.repo)
+        self.assertIn("PR=#42", result.stdout)
+
+    # --- Step 3: plan consolidation --------------------------------------
+
+    def configure(self, **dirs: str) -> None:
+        home = self.root / "home/.claude"
+        home.mkdir(exist_ok=True)
+        todos = {"backlog": "todos/backlog", "doing": "todos/doing", "done": "todos/done"} | dirs
+        (home / "solopreneur.json").write_text(json.dumps({"default": {"todos": todos, "plans": {"dir": "docs/plans"}}}))
+
+    def plan_worktree(self, text: str = PLAN) -> tuple[Path, str]:
+        self.configure()
+        return self.worktree(files={"todos/doing/plan.md": text, "work.txt": "done\n"})
+
+    def consolidate(self, path: Path, expect: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
+        result = self.run_shell(
+            section("### Step 3:", "### Step 4:") + '\necho "PLAN=[$PLAN_COMMIT]"',
+            path, PR_NUMBER="42", EXPECT_HEAD=expect, PLAN_COMMIT="",
+        )
+        commit = re.search(r"PLAN=\[(.*)\]", result.stdout)
+        return result, commit[1] if commit else ""
+
+    def test_a_branch_never_says_merged_before_the_merge(self) -> None:
+        path, head = self.plan_worktree()
+        result, commit = self.consolidate(path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("parse error", result.stderr)
+        self.assertEqual(self.remote_head(), commit)
+
+        plan = self.git("show", f"{commit}:todos/done/plan.md", cwd=path)
+        self.assertNotIn("merged", plan)
+        self.assertIn("Status: lands with PR #42", plan)
+        self.assertIn("## Final Progress (branch: feature)\n\n- [x] finished\n- [ ] left open", plan)
+        self.assertIn("## Handoff Context (2026-01-02, branch: other)", plan)
+        self.assertNotIn("old notes", plan)
+
+    def test_consolidation_is_one_commit_on_top_of_the_head_it_found(self) -> None:
+        path, head = self.plan_worktree()
+        (path / "staged.txt").write_text("not part of the plan\n")
+        self.git("add", "staged.txt", cwd=path)
+        result, commit = self.consolidate(path, expect=head)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.git("rev-parse", f"{commit}^@", cwd=path), head)
+        self.assertEqual(
+            self.git("diff", "--no-renames", "--name-only", head, commit, cwd=path).split(),
+            ["todos/doing/plan.md", "todos/done/plan.md"],
+        )
+
+        result, again = self.consolidate(path)
+        self.assertEqual((result.returncode, again), (0, ""), result.stderr)
+        self.assertEqual(self.remote_head(), commit)
+
+    def test_a_handoff_added_after_a_stop_replaces_the_earlier_section(self) -> None:
+        path, _ = self.plan_worktree()
+        self.consolidate(path)
+        plan = path / "todos/done/plan.md"
+        self.commit("todos/done/plan.md", plan.read_text() + "\n## Handoff Context (2026-01-09, branch: feature)\n\nnewest\n", cwd=path)
+        result, commit = self.consolidate(path)
+        self.assertTrue(commit, result.stdout + result.stderr)
+        text = plan.read_text()
+        self.assertEqual(text.count("## Final Progress"), 1)
+        self.assertIn("## Final Progress (branch: feature)\n\nnewest", text)
+        self.assertNotIn("left open", text)
+
+    def test_consolidation_stops_before_writing_on_an_unreviewed_base(self) -> None:
+        path, head = self.plan_worktree()
+        extra = self.commit("unreviewed.txt", "x\n", cwd=path)
+        result, _ = self.consolidate(path, expect=head)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.local_head(), extra)
+        self.assertEqual(self.remote_head(), head)
+        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+
+    def test_a_failed_push_leaves_nothing_behind(self) -> None:
+        path, head = self.plan_worktree()
+        self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
+        result, _ = self.consolidate(path)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.local_head(), head)
+        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+
+    def test_consolidation_refuses_to_overwrite_a_finished_plan(self) -> None:
+        path, _ = self.plan_worktree()
+        head = self.commit("todos/done/plan.md", "another plan\n", cwd=path)
+        result, _ = self.consolidate(path)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.local_head(), head)
+        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+
+    def test_a_plan_outside_the_repository_is_updated_but_not_committed(self) -> None:
+        outside = self.root / "vault"
+        outside.mkdir()
+        (outside / "plan.md").write_text(PLAN)
+        path, head = self.worktree()
+        self.configure(doing=str(outside))
+        result, commit = self.consolidate(path)
+        self.assertEqual((result.returncode, commit), (0, ""), result.stdout + result.stderr)
+        self.assertEqual(self.local_head(), head)
+        self.assertIn("Status: lands with PR #42", (outside / "plan.md").read_text())
+
+    def test_no_plan_and_no_config_is_not_an_error(self) -> None:
+        path, head = self.worktree()
+        result, commit = self.consolidate(path)
+        self.assertEqual((result.returncode, commit), (0, ""), result.stderr)
+        self.assertEqual(self.local_head(), head)
+
+    # --- Steps 4 and 5: gate and merge -----------------------------------
+
+    def gated_head(self, path: Path, **variables: str) -> str:
+        result = self.run_shell(
+            section("### Step 4:") + '\necho "HEAD=[$HEAD_SHA]"', path,
+            **{"PR_NUMBER": "42", "EXPECT_HEAD": "", "PLAN_COMMIT": ""} | variables,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return re.search(r"HEAD=\[(.*)\]", result.stdout)[1]
+
+    def merge(self, path: Path, head: str, **variables: str) -> subprocess.CompletedProcess[str]:
+        values = {"PR_NUMBER": "42", "BRANCH": "feature", "HEAD_SHA": head, "EXPECT_HEAD": "", "PLAN_COMMIT": ""}
+        return self.run_shell(
+            section("### Step 5:") + '\necho "REMOTE=[$REMOTE_BRANCH_STATUS]"', path, **values | variables
+        )
+
+    def test_the_gate_pins_our_own_commit_then_the_expected_one(self) -> None:
+        path, _ = self.worktree()
+        self.gh((42, "OPEN", "feature", "c" * 40))
+        self.assertEqual(self.gated_head(path), "c" * 40)
+        self.assertEqual(self.gated_head(path, EXPECT_HEAD="a" * 40), "a" * 40)
+        self.assertEqual(self.gated_head(path, EXPECT_HEAD="a" * 40, PLAN_COMMIT="b" * 40), "b" * 40)
+
+    def test_a_merge_that_landed_is_a_success_whatever_gh_exits_with(self) -> None:
+        for host in ("claude", "codex"):
+            with self.subTest(host=host):
+                if host == "codex":
+                    self.env["CODEX_THREAD_ID"] = "fixture"
+                path, head = self.worktree() if host == "claude" else (path, head)
+                self.git("push", "-q", "origin", f"{head}:refs/heads/feature")
+                self.gh((42, "OPEN", "feature", head), merge_exit=1)
+                result = self.merge(path, head)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.remote_head(), "")
+                self.assertIn("REMOTE=[deleted]", result.stdout)
+                self.assertTrue(path.is_dir())
+                self.assertEqual(
+                    self.calls("pr", "merge")[-1],
+                    ["pr", "merge", "42", "--squash", "--match-head-commit", head],
+                )
+
+    def test_a_merge_that_did_not_land_is_a_failure_and_deletes_nothing(self) -> None:
+        path, head = self.worktree()
+        outcomes = {
+            "still open": {"merge_result": {"state": "OPEN"}},
+            "merged at another head": {"merge_result": {"state": "MERGED", "headRefOid": "d" * 40}},
+        }
+        for name, outcome in outcomes.items():
+            with self.subTest(outcome=name):
+                self.gh((42, "OPEN", "feature", head), **outcome)
+                self.assertNotEqual(self.merge(path, head).returncode, 0)
+                self.assertEqual(self.remote_head(), head)
+
+    def test_an_unreadable_outcome_is_not_called_a_failed_merge(self) -> None:
+        path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head))
+        unread = self.root / "bin/gh"
+        unread.write_text(GH_STUB.replace(
+            'elif kind == ["pr", "view"]:\n',
+            'elif kind == ["pr", "view"] and state["prs"][0]["state"] == "MERGED":\n'
+            '    sys.exit("gh stub: network")\nelif kind == ["pr", "view"]:\n',
+        ))
+        result = self.merge(path, head)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown", result.stdout)
+        self.assertEqual(self.remote_head(), head)
+
+    def test_the_remote_branch_is_deleted_only_at_the_merged_commit(self) -> None:
+        path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head))
+        theirs = self.push_to_remote()
+        result = self.merge(path, head)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.remote_head(), theirs)
+        self.assertIn("REMOTE=[kept", result.stdout)
+
+    def test_a_remote_branch_github_already_deleted_is_not_debt(self) -> None:
+        path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head), after_merge=f"git -C '{self.origin}' update-ref -d refs/heads/feature")
+        result = self.merge(path, head)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("REMOTE=[already gone]", result.stdout)
+
+    def test_expect_head_allows_only_itself_or_our_commit_on_top(self) -> None:
+        path, head = self.plan_worktree()
+        _, commit = self.consolidate(path, expect=head)
+        foreign = self.commit("foreign.txt", "x\n", cwd=path)
+        cases = {
+            "the expected head": (head, "", True),
+            "our commit on top of it": (commit, commit, True),
+            "a commit that is not ours": (commit, "", False),
+            "our commit with another in between": (foreign, foreign, False),
+        }
+        for name, (merged, plan_commit, allowed) in cases.items():
+            with self.subTest(case=name):
+                self.call_log.unlink(missing_ok=True)
+                self.gh((42, "OPEN", "feature", merged))
+                result = self.merge(path, merged, EXPECT_HEAD=head, PLAN_COMMIT=plan_commit)
+                self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
+                self.assertEqual(bool(self.calls("pr", "merge")), allowed)
+
+    def test_a_block_that_lost_expect_head_stops(self) -> None:
+        path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head))
+        for step in ("### Step 4:", "### Step 5:"):
+            with self.subTest(step=step):
+                result = self.run_shell(section(step), path, PR_NUMBER="42", BRANCH="feature", HEAD_SHA=head, PLAN_COMMIT="")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls("pr", "merge"), [])
+
+
+class MergePrBashTests(MergePrCase, unittest.TestCase):
+    pass
+
+
+@unittest.skipUnless(shutil.which("zsh"), "zsh is not installed")
+class MergePrZshTests(MergePrCase, unittest.TestCase):
+    shell = shutil.which("zsh") or ""
+
+
+if __name__ == "__main__":
+    unittest.main()
