@@ -206,11 +206,11 @@ find "$BACKLOG" "$DOING" -maxdepth 1 -name '*.md' | sort | while IFS= read -r to
     # An open PR wins. Otherwise the newest decides, so an old merged PR cannot speak
     # for a branch name that was used again. A fork's branch is a different branch.
     PR=$(gh pr list --state all --head "$br" --limit 100 \
-      --json number,state,headRefOid,mergeCommit,isCrossRepository --jq '
+      --json number,state,url,headRefOid,mergeCommit,isCrossRepository --jq '
         map(select(.isCrossRepository | not))
         | (map(select(.state == "OPEN")) + [max_by(.number)])[0]
-        | if . then "\(.state) #\(.number) \(.headRefOid) \(.mergeCommit.oid)" else "NONE" end' </dev/null) || PR="UNKNOWN"
-    IFS=' ' read -r STATE NUMBER HEAD MERGE <<<"$PR"
+        | if . then "\(.state) \(.url) \(.headRefOid) \(.mergeCommit.oid)" else "NONE" end' </dev/null) || PR="UNKNOWN"
+    IFS=' ' read -r STATE URL HEAD MERGE <<<"$PR"
     if [ "$STATE" = MERGED ]; then
       git merge-base --is-ancestor "$MERGE" origin/main 2>/dev/null || STATE=ELSEWHERE
       for ref in "refs/heads/$br" "refs/remotes/origin/$br"; do
@@ -218,7 +218,7 @@ find "$BACKLOG" "$DOING" -maxdepth 1 -name '*.md' | sort | while IFS= read -r to
         [ "$tip" = "$HEAD" ] || STATE=CONTINUED
       done
     fi
-    printf '%s\t%s\t%s\t%s\n' "$todo" "$br" "$where" "$STATE${NUMBER:+ $NUMBER $HEAD}"
+    printf '%s\t%s\t%s\t%s\n' "$todo" "$br" "$where" "$STATE${URL:+ $URL $HEAD}"
   done
 done
 ```
@@ -352,11 +352,11 @@ ignores do not count, and go with the worktree:
 BRANCH="{branch}"; WANT="{state}"
 keep() { echo "KEPT $BRANCH${WT:+ ($WT)}: $*"; exit 0; }
 # The network comes first, so that nobody commits between the checks and what follows.
-[ "$WANT" = MERGED ] || git fetch --quiet origin main || keep "could not fetch main"
+git fetch --quiet origin main || keep "could not fetch main"
 # Asked again here: the answers from Phase 2 may be hours old by now.
 REMOTE=$(git ls-remote origin "refs/heads/$BRANCH") || keep "origin could not be read"
-PRS=$(gh pr list --state all --head "$BRANCH" --limit 100 --json state,headRefOid,baseRefName,isCrossRepository \
-  --jq '.[] | select(.isCrossRepository | not) | "\(.state) \(.headRefOid) \(.baseRefName)"') || keep "its PRs could not be read"
+PRS=$(gh pr list --state all --head "$BRANCH" --limit 100 --json state,headRefOid,baseRefName,mergeCommit,isCrossRepository \
+  --jq '.[] | select(.isCrossRepository | not) | "\(.state) \(.headRefOid) \(.baseRefName) \(.mergeCommit.oid)"') || keep "its PRs could not be read"
 [ "$WANT" = OPEN ] || ! grep -q '^OPEN ' <<<"$PRS" || keep "a PR is open"
 
 TIP=$(git rev-parse --verify --quiet "refs/heads/$BRANCH") || { echo "No local branch $BRANCH"; exit 0; }
@@ -374,7 +374,7 @@ fi
 
 if [ "$WANT" = OPEN ]; then
   [ -n "$WT" ] || keep "it has no worktree"
-  grep -qxF "OPEN $TIP main" <<<"$PRS" || keep "its PR is not based on main"
+  grep -q "^OPEN $TIP main " <<<"$PRS" || keep "its PR is not based on main"
   # With updateRefs in the user's config, a rebase also moves other branches on the way.
   if git -C "$WT" -c rebase.updateRefs=false rebase origin/main; then
     # The lease names the commit that was checked. A bare lease compares with the last
@@ -385,6 +385,8 @@ if [ "$WANT" = OPEN ]; then
     git -C "$WT" diff --name-only --diff-filter=U
   fi
 else
+  MERGE=$(sed -n "s/^MERGED $TIP .* //p" <<<"$PRS" | head -n 1)
+  git merge-base --is-ancestor "$MERGE" origin/main 2>/dev/null || keep "its PR is merged, but not into main"
   [ -z "$WT" ] || git worktree remove "$WT" || keep "git refused to remove the worktree"
   # Compared once more in case someone committed meanwhile.
   [ "$(git rev-parse "refs/heads/$BRANCH")" = "$TIP" ] || keep "its tip moved during this check"
@@ -439,20 +441,22 @@ Plan-Branch: {branch}
 After the last move or link, in a call of its own, leaving out todos that git ignores:
 
 ```bash
-PATHS='{old and new path of each moved todo and path of each edited one, one per line}'
-# Checked and committed from a copy: another session may stage something in between.
-SNAPSHOT=$(mktemp) && cp "$(git rev-parse --git-path index)" "$SNAPSHOT" && export GIT_INDEX_FILE="$SNAPSHOT"
+PATHS=$(sort -u <<<'{old and new path of each moved todo and path of each edited one, one per line}')
 if [ "$(git branch --show-current)" != main ]; then
   echo "KEPT: this checkout is not on main, nothing was committed"
-elif [ "$(git -c core.quotePath=false diff --cached --name-only --no-renames | sort)" = "$(sort -u <<<"$PATHS")" ]; then
-  git commit -m "{message}" && git push
-else echo "KEPT: something else is staged, nothing was committed"; fi
+elif [ "$(git -c core.quotePath=false diff --cached --name-only --no-renames | sort)" != "$PATHS" ]; then
+  echo "KEPT: something else is staged, nothing was committed"
+elif git commit -m "{message}"; then
+  # Another session may have staged something between the check and the commit.
+  if [ "$(git -c core.quotePath=false show --name-only --no-renames --format= HEAD | sort)" = "$PATHS" ]; then git push
+  else echo "NOT PUSHED: the commit also holds what another session staged"; fi
+fi
 ```
 
 The message is `chore: babysit — move completed/stale todos` here and
 `chore: move {filename} to {done|later}/` in Phase 8. After `KEPT`, take back this run's
-own moves and edits, so that nobody else's commit picks them up. After that or a rejected
-push, report it and move, link or claim nothing more in this run.
+own moves and edits, so that nobody else's commit picks them up. After that, `NOT PUSHED` or
+a rejected push, report it and move, link or claim nothing more in this run.
 
 ### Phase 5: Review
 
@@ -612,10 +616,11 @@ git for-each-ref --format='%(refname) %(worktreepath)' "refs/heads/{branch}" "re
 **Claim the todo** before any work starts. The scan may be hours old, so get main again as
 in Phase 1, item 1, and run the link check and the keyword query again. If the todo is no
 longer where the scan found it, or has a link or hint it did not have, someone else may
-have taken it: skip it and report it. Otherwise move it to `$DOING` unless it is there, link it to `{branch}` and
-commit, as in "Moving todo files" (Phase 4). An interrupted run then shows up as `stale` in
-the next scan instead of being implemented a second time. If any of this fails, stop here
-and report it.
+have taken it: skip it and report it. Otherwise move it to `$DOING` unless it is there, link
+it to `{branch}` and commit, as in "Moving todo files" (Phase 4). If it was there and linked
+already, there is nothing to commit. An interrupted run then shows up as `stale` in the next
+scan instead of being implemented a second time. If any of this fails, stop here and report
+it.
 
 ```bash
 # The first form takes a branch that exists; -b makes one, from origin's if it has it.

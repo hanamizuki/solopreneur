@@ -115,7 +115,7 @@ class Repo:
         """PRs as (number, state, branch, head). The merge commit is on main unless given."""
         merge = merge or self.git("rev-parse", "origin/main")
         Path(self.env["GH_PRS"]).write_text(json.dumps([
-            {"number": n, "state": s, "headRefName": b, "headRefOid": h, "title": b, "baseRefName": base,
+            {"number": n, "state": s, "url": f"https://gh/pull/{n}", "headRefName": b, "headRefOid": h, "title": b, "baseRefName": base,
              "mergeCommit": {"oid": merge} if s == "MERGED" else None,
              "isCrossRepository": fork} for n, s, b, h in prs]))
 
@@ -170,7 +170,7 @@ class LinkCheck(unittest.TestCase):
         _, tip = repo.branch("fix/sync")
         repo.prs((7, "OPEN", "fix/sync", tip))
         found = self.links(repo, shell)
-        self.assertEqual(found["linked.md"], [f"fix/sync here OPEN #7 {tip}"])
+        self.assertEqual(found["linked.md"], [f"fix/sync here OPEN https://gh/pull/7 {tip}"])
         self.assertEqual(found["sync.md"], ["- - UNLINKED"])
         self.assertEqual(found["mentions-it.md"], ["- - UNLINKED"])
 
@@ -186,7 +186,7 @@ class LinkCheck(unittest.TestCase):
         self.assertEqual(found["other.md"], ["- - UNLINKED"])
         for state in ("OPEN", "MERGED"):
             repo.prs((3, state, "fix/a", tip))
-            self.assertEqual(self.links(repo, shell)["同步.md"], [f"fix/a branch {state} #3 {tip}"])
+            self.assertEqual(self.links(repo, shell)["同步.md"], [f"fix/a branch {state} https://gh/pull/3 {tip}"])
 
     @each_shell({"plans/backlog/a.md": "# A\n"})
     def test_a_marker_on_a_branch_that_was_never_pushed(self, repo: Repo, shell: str) -> None:
@@ -206,28 +206,28 @@ class LinkCheck(unittest.TestCase):
         tree, tip = repo.branch("fix/a")
         state = lambda: self.links(repo, shell)["a.md"]
         repo.prs((1, "MERGED", "fix/a", tip))
-        self.assertEqual(state(), [f"fix/a here MERGED #1 {tip}"])
+        self.assertEqual(state(), [f"fix/a here MERGED https://gh/pull/1 {tip}"])
         repo.prs((1, "MERGED", "fix/a", tip), (2, "CLOSED", "fix/a", tip))
-        self.assertEqual(state(), [f"fix/a here CLOSED #2 {tip}"])
+        self.assertEqual(state(), [f"fix/a here CLOSED https://gh/pull/2 {tip}"])
         repo.prs((1, "OPEN", "fix/a", tip), (2, "MERGED", "fix/a", tip))
-        self.assertEqual(state(), [f"fix/a here OPEN #1 {tip}"])
+        self.assertEqual(state(), [f"fix/a here OPEN https://gh/pull/1 {tip}"])
         repo.prs((1, "MERGED", "fix/a", tip), fork=True)
         self.assertEqual(state(), ["fix/a here NONE"])
         # Merged into another feature branch, known here or not.
         for merge in (tip, "0" * 40):
             repo.prs((1, "MERGED", "fix/a", tip), merge=merge)
-            self.assertEqual(state(), [f"fix/a here ELSEWHERE #1 {tip}"])
+            self.assertEqual(state(), [f"fix/a here ELSEWHERE https://gh/pull/1 {tip}"])
         repo.prs((1, "MERGED", "fix/a", tip))
         repo.put("more.txt", "x", tree)
         repo.commit("more", cwd=tree)
-        self.assertEqual(state(), [f"fix/a here CONTINUED #1 {tip}"])
+        self.assertEqual(state(), [f"fix/a here CONTINUED https://gh/pull/1 {tip}"])
 
     @each_shell({"plans/doing/a.md": marked("fix/a", "fix/b")})
     def test_every_branch_of_a_shared_plan_is_listed(self, repo: Repo, shell: str) -> None:
         _, tip = repo.branch("fix/a")
         repo.prs((1, "MERGED", "fix/a", tip))
         self.assertEqual(self.links(repo, shell)["a.md"],
-                         [f"fix/a here MERGED #1 {tip}", "fix/b here NONE"])
+                         [f"fix/a here MERGED https://gh/pull/1 {tip}", "fix/b here NONE"])
 
     @each_shell({"plans/doing/a.md": marked("fix/a")})
     def test_what_cannot_be_read_is_not_an_answer(self, repo: Repo, shell: str) -> None:
@@ -309,6 +309,8 @@ class Cleanup(unittest.TestCase):
         self.assert_kept(repo, self.clean(repo, shell), tree, "a PR is open")
         repo.prs((1, "CLOSED", "fix/a", tip))
         self.assert_kept(repo, self.clean(repo, shell), tree, "not the head of a PR that is MERGED")
+        repo.prs(merged, merge=tip)
+        self.assert_kept(repo, self.clean(repo, shell), tree, "not into main")
         os.remove(repo.env["GH_PRS"])
         self.assert_kept(repo, self.clean(repo, shell), tree, "could not be read")
 
@@ -477,14 +479,20 @@ class TodoMoves(unittest.TestCase):
         # Staged only after the check has passed.
         repo.git("restore", "--staged", "plans/backlog/theirs.md")
         hook = repo.main / ".git/hooks/pre-commit"
-        hook.write_text("#!/bin/sh\nunset GIT_INDEX_FILE\ngit add plans/backlog/theirs.md\n")
+        hook.write_text("#!/bin/sh\ngit add plans/backlog/theirs.md\n")
         hook.chmod(0o755)
+        self.assertIn("NOT PUSHED", self.commit(repo, shell))
+        self.assertEqual(repo.git("rev-parse", "origin/main"), head)
+        hook.unlink()
+        repo.git("reset", "-q", "--soft", head)
+
+        repo.git("restore", "--staged", "plans/backlog/theirs.md")
         self.commit(repo, shell)
         self.assertEqual(repo.git("-c", "core.quotePath=false", "show", "--name-status", "--no-renames",
                                   "--format=", "origin/main"),
                          "D\tplans/doing/同步.md\nA\tplans/done/同步.md")
         self.assertEqual(repo.git("status", "--porcelain", "-uall"),
-                         "M  plans/backlog/theirs.md\n?? plans/backlog/new.md")
+                         "M plans/backlog/theirs.md\n?? plans/backlog/new.md")
 
     @each_shell({"plans/doing/同步.md": "# A\n"})
     def test_never_changes_todos_on_a_feature_branch(self, repo: Repo, shell: str) -> None:
