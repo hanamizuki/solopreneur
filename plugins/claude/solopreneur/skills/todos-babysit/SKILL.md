@@ -60,10 +60,12 @@ source "$SOLO_CONFIG_SH"
 1. **Check plugin config:**
    ```bash
    TODOS_CONFIG=$(read_solopreneur_config todos)
-   BACKLOG=$(jq -r '.backlog // empty' <<<"$TODOS_CONFIG")
-   DOING=$(jq -r '.doing // empty' <<<"$TODOS_CONFIG")
-   DONE=$(jq -r '.done // empty' <<<"$TODOS_CONFIG")
-   LATER=$(jq -r '.later // empty' <<<"$TODOS_CONFIG")
+   # Older configs hold absolute paths; git lists files relative to the repo root.
+   ROOT="$(git rev-parse --show-toplevel)/"
+   BACKLOG=$(jq -r --arg root "$ROOT" '.backlog // empty | ltrimstr($root)' <<<"$TODOS_CONFIG")
+   DOING=$(jq -r --arg root "$ROOT" '.doing // empty | ltrimstr($root)' <<<"$TODOS_CONFIG")
+   DONE=$(jq -r --arg root "$ROOT" '.done // empty | ltrimstr($root)' <<<"$TODOS_CONFIG")
+   LATER=$(jq -r --arg root "$ROOT" '.later // empty | ltrimstr($root)' <<<"$TODOS_CONFIG")
    printf '%s\n' "BACKLOG=$BACKLOG" "DOING=$DOING" "DONE=$DONE" "LATER=$LATER"
    read_solopreneur_config discord
    ```
@@ -149,7 +151,8 @@ belongs to a todo is such a call unless a marker links them (Phase 2).
 
 ### Phase 1: Pull & Scan
 
-1. `git pull --rebase` to get latest. If it refuses because of uncommitted changes, they
+1. Stop the run and report it if `git branch --show-current` is not `main`: todos are
+   moved and committed there. Then `git pull --rebase` to get latest. If it refuses because of uncommitted changes, they
    belong to other sessions: `git fetch origin main && git merge --ff-only origin/main`
    leaves them alone. If that fails too, or the pull stops for another reason, run
    `git rebase --abort` if it left a rebase half done, stop the run and report it. Never
@@ -177,7 +180,7 @@ MARKERS='NR == 1 && !/^<!--/ { exit } /-->/ { exit }
 # worktree-handoff commits the marker on the feature branch, often before there is a
 # PR. Until the merge, only that branch's copy of the todo has it. git grep exits with 1
 # when it finds nothing. The sed only narrows down what to open; the loop compares the
-# whole name.
+# whole name. Copies match by file name, because a handoff moves the file to $DOING.
 FOUND=$(git -c core.quotePath=false grep -F 'Plan-Branch: ' \
     $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin) -- "$BACKLOG" "$DOING" ${DONE:+"$DONE"}) \
   || [ $? -eq 1 ] || { echo "HALT: the branches could not be searched for markers"; exit 1; }
@@ -268,7 +271,10 @@ or close it.
 Key difference: `$DOING` items never get `needs_review` (they're already approved
 for work). Possible causes of `stale`: PR closed without merge, PR not opened yet,
 item moved by hand, work that went on after the merge, a merge that is not in `main`, or
-a `MERGED` branch whose marker is not `here`: an older todo may have had this file name.
+a `MERGED` branch whose marker is not `here`.
+
+Two todos with one file name cannot be told apart, so a branch of one also shows up for
+the other. That never closes a todo, but it can hold one back: suggest renaming it.
 
 ### Phase 3: Confirmation Checkpoint
 
@@ -297,6 +303,8 @@ Post/print the table, then wait for user confirmation:
 - `yes` / `go` → proceed with all proposed actions
 - Override specific items (e.g., "skip add-export, move old-feature to done")
 - `stop` → abort the scan
+- The answer may come hours later: run the link check again before acting on it, and show
+  an item whose status changed again instead
 - Stale items: user picks per item (move to backlog / done / keep)
 - Hints (`#38?`): `yes` does not cover them. If the user says which PR a todo belongs
   to, link the todo to its branch (Phase 4), commit that, and run the link check again:
@@ -400,8 +408,7 @@ or edited is committed. Skip the moves in this run and report it if
 ```bash
 TODO="{todo}"; DEST="{destination}"
 keep() { echo "KEPT $TODO: $*"; exit 0; }
-# There the move would land on a feature branch.
-[ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] || keep "this session is in a linked worktree"
+[ "$(git branch --show-current)" = main ] || keep "this checkout is not on main"
 [ -n "$DEST" ] || keep "that directory is not configured"
 [ ! -e "$DEST/$(basename "$TODO")" ] || keep "$DEST already has a file of that name"
 [ -z "$(git status --porcelain -- "$TODO")" ] || keep "it has changes nobody has committed"
@@ -425,8 +432,8 @@ After the last move or link, in a call of its own, leaving out todos that git ig
 
 ```bash
 PATHS='{old and new path of each moved todo and path of each edited one, one per line}'
-if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
-  echo "KEPT: this session is in a linked worktree, nothing was committed"
+if [ "$(git branch --show-current)" != main ]; then
+  echo "KEPT: this checkout is not on main, nothing was committed"
 elif [ "$(git -c core.quotePath=false diff --cached --name-only --no-renames | sort)" = "$(sort -u <<<"$PATHS")" ]; then
   git commit -m "{message}" && git push
 else echo "KEPT: something else is staged, nothing was committed"; fi
@@ -593,8 +600,9 @@ git for-each-ref --format='%(refname) %(worktreepath)' "refs/heads/{branch}" "re
 | Anything else | Auto: notify and stop. Interactive: say what exists and ask. Then claim the todo with that branch, or with a free name, which is `{branch}` from then on |
 
 **Claim the todo** before any work starts. The scan may be hours old, so get main again as
-in Phase 1, item 1, and run the link check again. If the todo is no longer where the scan
-found it, or has a link it did not have, someone else has taken it: skip it. Otherwise move it to `$DOING` unless it is there, link it to `{branch}` and
+in Phase 1, item 1, and run the link check and the keyword query again. If the todo is no
+longer where the scan found it, or has a link or hint it did not have, someone else may
+have taken it: skip it and report it. Otherwise move it to `$DOING` unless it is there, link it to `{branch}` and
 commit, as in "Moving todo files" (Phase 4). An interrupted run then shows up as `stale` in
 the next scan instead of being implemented a second time. If any of this fails, stop here
 and report it.

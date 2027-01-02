@@ -243,11 +243,10 @@ Fill in the five sections based on context from the current conversation.
    ```bash
    : "${WT:?set it again}" "${SRC:?set it again}"
    PLAN_REL="<path from Step 5>"
+   [ ! -L "$WT/$PLAN_REL" ] || { echo "HALT: $PLAN_REL is a symlink, writing to it would change a file outside the branch"; exit 1; }
    # The branch was just cut from $SRC's HEAD, so any difference is uncommitted work.
    if [ -f "$SRC/$PLAN_REL" ] && ! cmp -s "$SRC/$PLAN_REL" "$WT/$PLAN_REL"; then
      mkdir -p "$(dirname "$WT/$PLAN_REL")"
-     # If the branch has a symlink there, cp alone would overwrite what it points to.
-     rm -f "$WT/$PLAN_REL"
      cp "$SRC/$PLAN_REL" "$WT/$PLAN_REL" && git -C "$WT" add -- "$PLAN_REL" \
        || { echo "HALT: could not bring $PLAN_REL onto the branch"; exit 1; }
      echo "Copied $PLAN_REL: it was not committed in $SRC. The original is still there."

@@ -318,7 +318,7 @@ digraph handoff {
    that PR, and rebased only when the PR is based on `main`. Anything else, or
    anything it cannot find out, leaves the worktree as it is and is reported.
 
-   Todos are moved and committed in the main checkout only. Other sessions share
+   Todos are moved and committed on `main` only. Other sessions share
    it, so a commit is made only when exactly this run's files are staged.
 
    The `## Handoff Context (<date>, branch: <branch>)` heading is a

@@ -451,18 +451,20 @@ class TodoMoves(unittest.TestCase):
                          "M plans/backlog/theirs.md\n?? plans/backlog/new.md")
 
     @each_shell({"plans/doing/同步.md": "# A\n"})
-    def test_never_commits_a_todo_change_on_a_feature_branch(self, repo: Repo, shell: str) -> None:
+    def test_never_changes_todos_on_a_feature_branch(self, repo: Repo, shell: str) -> None:
         tree, tip = repo.branch("fix/a")
-        (tree / "plans/done").mkdir()
-        repo.git("mv", "plans/doing/同步.md", "plans/done/同步.md", cwd=tree)
-        self.assertRegex(self.commit(repo, shell, cwd=tree), "KEPT.*linked worktree")
-        self.assertEqual(repo.git("rev-parse", "fix/a", "origin/fix/a").split(), [tip, tip])
+        repo.git("checkout", "-q", "-b", "fix/b")
+        for checkout in (tree, repo.main):
+            self.assertRegex(self.move(repo, shell, cwd=checkout), "KEPT .*not on main")
+            self.assertEqual(repo.git("status", "--porcelain", cwd=checkout), "")
+            head = repo.git("rev-parse", "HEAD", cwd=checkout)
+            (checkout / "plans/done").mkdir()
+            repo.git("mv", "plans/doing/同步.md", "plans/done/同步.md", cwd=checkout)
+            self.assertRegex(self.commit(repo, shell, cwd=checkout), "KEPT.*not on main")
+            self.assertEqual(repo.git("rev-parse", "HEAD", cwd=checkout), head)
 
     @each_shell({"plans/doing/同步.md": "# A\n"})
     def test_keeps_a_todo_it_cannot_move_safely(self, repo: Repo, shell: str) -> None:
-        tree, _ = repo.branch("fix/a")
-        self.assertRegex(self.move(repo, shell, cwd=tree), "KEPT .*linked worktree")
-        self.assertEqual(repo.git("status", "--porcelain", cwd=tree), "")
         self.assertRegex(self.move(repo, shell, "$NOT_SET"), "KEPT .*not configured")
         repo.put("plans/done/同步.md", "# another one\n")
         self.assertRegex(self.move(repo, shell), "KEPT .*already has a file")
@@ -486,10 +488,12 @@ class Config(unittest.TestCase):
         helpers = f'source "{SKILLS.parents[1] / "src/solopreneur/shared/config.sh"}"\n'
         read = helpers + block("todos-babysit", "LATER=$(")
         self.assertEqual(repo.run(shell, read).stdout.splitlines()[:4], ["BACKLOG=", "DOING=", "DONE=", "LATER="])
-        repo.config({"default": {"todos": TODOS, "discord": {"channel_id": "1", "guild_id": "2"}}})
-        done = repo.run(shell, read)
-        self.assertEqual(done.stdout.splitlines()[:4], DIRS.splitlines())
-        self.assertEqual(done.stderr, "")
+        # Both as documented and as the absolute paths older configs hold.
+        for todos in (TODOS, {k: str(repo.main / v) for k, v in TODOS.items()}):
+            repo.config({"default": {"todos": todos, "discord": {"channel_id": "1", "guild_id": "2"}}})
+            done = repo.run(shell, read)
+            self.assertEqual(done.stdout.splitlines()[:4], DIRS.splitlines())
+            self.assertEqual(done.stderr, "")
 
     def test_no_default_adds_a_brace_to_a_configured_value(self) -> None:
         # "${VAR:-{}}" ends at its first brace, so a set value prints as `{"a":1}}`.
@@ -554,11 +558,12 @@ class Handoff(unittest.TestCase):
     def test_a_plan_that_is_not_committed_yet_reaches_the_branch(self, repo: Repo, shell: str) -> None:
         repo.config({"default": {"todos": TODOS}})
         head = repo.git("rev-parse", "HEAD")
-        repo.put("plans/backlog/new.md", "# New\n")
+        repo.put("plans/backlog/new.md", marked("fix/old"))
         self.assertIn("The original is still there", self.handoff(repo, shell, "plans/backlog/new.md"))
         self.assert_main_untouched(repo, head, "?? plans/backlog/new.md")
         self.assertEqual(self.committed(repo), "A\tplans/doing/new.md")
-        self.assertEqual(repo.git("show", "origin/fix/sync:plans/doing/new.md"), "# New\n## Handoff Context")
+        self.assertEqual(repo.git("show", "origin/fix/sync:plans/doing/new.md"),
+                         marked("fix/old", "fix/sync") + "## Handoff Context")
 
     @each_shell({"plans/doing/sync.md": "# Sync\n"})
     def test_uncommitted_edits_to_a_plan_reach_the_branch(self, repo: Repo, shell: str) -> None:
@@ -570,18 +575,19 @@ class Handoff(unittest.TestCase):
         self.assertIn("edited", repo.git("show", "origin/fix/sync:plans/doing/sync.md"))
 
     @each_shell()
-    def test_a_copied_plan_does_not_go_through_a_symlink(self, repo: Repo, shell: str) -> None:
-        repo.config({"default": {"todos": TODOS}})
-        plan, target = repo.main / "plans/doing/sync.md", repo.box / "target.md"
+    def test_a_plan_that_is_a_symlink_is_not_written_to(self, repo: Repo, shell: str) -> None:
+        plan, target = repo.main / "plans/backlog/sync.md", repo.box / "target.md"
         target.write_text("# Theirs\n")
         plan.parent.mkdir(parents=True)
         plan.symlink_to(target)
         repo.commit("a linked plan", push="main")
+        tree, _ = repo.branch("fix/sync")
+        bring = f'SRC="{repo.main}"; WT="{tree}"\n{BRING}'
+        self.assertIn("HALT", repo.run(shell, bring).stdout)
         plan.unlink()
-        repo.put("plans/doing/sync.md", "# Mine\n")
-        self.handoff(repo, shell, "plans/doing/sync.md", move=False)
+        repo.put("plans/backlog/sync.md", "# Mine\n")
+        self.assertIn("HALT", repo.run(shell, bring).stdout)
         self.assertEqual(target.read_text(), "# Theirs\n")
-        self.assertIn("# Mine", repo.git("show", "origin/fix/sync:plans/doing/sync.md"))
 
     @each_shell({"docs/solopreneur/plans/sync.md": "# Sync\n"})
     def test_directories_outside_the_repo_count_as_not_configured(self, repo: Repo, shell: str) -> None:
