@@ -97,7 +97,7 @@ with `mapping values are not allowed here`. Claude Code's loader is lenient and
 accepts it, so the defect is invisible on the platform where these skills have
 always run.
 
-A repo-wide scan found two skills in this state:
+Of the skills a repo-wide scan found in this state, two still exist:
 `neo4j-dev:neo4j-migration` and `neo4j-dev:neo4j-cli-tools`.
 
 Two consequences:

@@ -29,19 +29,6 @@
         "pushed_back": 0,
         "note": "Manual resume; CodeRabbit rate-limited pass; CI green"
       }
-    },
-    "pr3": {
-      "number": 145,
-      "status": "merged",
-      "worktree": null,
-      "error": null,
-      "retry_count": 0,
-      "review_summary": {
-        "rounds": 0,
-        "fixed": 0,
-        "pushed_back": 0,
-        "note": "Completed by Grok subagent before 402; CI+CodeRabbit green"
-      }
     }
   }
 }

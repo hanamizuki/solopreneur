@@ -68,7 +68,7 @@ loads every first-party body the way Claude Code does with arguments and fails
 on any line that comes out different. Vendored bodies are left to their sync,
 which escapes the token and leaves it alone where upstream means a placeholder.
 
-Escaped-`$N` occurrences in native bodies today: `merge-pr` 10,
+Escaped-`$N` occurrences measured in native bodies that still exist: `merge-pr` 10,
 `todos-cleanup` 5, `greenlight` 5
 (greenlight's are all in the inlined config-helper block). Vendored plugins'
 `\$` content is upstream's and is out of scope here.
