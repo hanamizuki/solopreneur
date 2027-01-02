@@ -5,8 +5,8 @@ edits will be overwritten on the next `scripts/sync-vendored.sh` run.
 
 - **Source repo**: https://github.com/pbakaus/impeccable
 - **Source path**: `.claude/skills/impeccable`
-- **Pinned commit**: 9675a0585dc029209807bc9cf8ae61a3a0999ca2
-- **Synced at**: 2027-01-01T11:45:30Z
+- **Pinned commit**: a4c486206b5f17c7aab885bc314046352c62877a
+- **Synced at**: 2027-01-02T17:02:00Z
 - **License**: see `../../vendor/LICENSES/impeccable-LICENSE` (source repo: `src/designer/vendor/LICENSES/impeccable-LICENSE`)
 
 **Not a byte-for-byte mirror.** The sync mechanically rewrites the copied
