@@ -43,6 +43,13 @@ claude plugin update ios-dev@solopreneur
 
 Then start a new session.
 
+These commands use the `user` scope. If you installed `ios-dev` for one project,
+run them in that project and add `--scope project` or `--scope local` to each
+`plugin install` and `plugin update`.
+
+In the desktop app, or with `--plugin-dir`, update Claude Code to 2.1.243 or
+later first. Earlier versions do not recognize the dependency there.
+
 If you update `ios-dev` first, all of it stops loading, including the `ios-dev`
 agent and `ios-patterns`, and `claude plugin list` shows an error for the
 missing dependency `asc@rorkai`. Adding the marketplace and installing

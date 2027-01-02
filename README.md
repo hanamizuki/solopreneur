@@ -212,8 +212,8 @@ claude plugin install ios-dev@solopreneur
 Without the `rorkai` marketplace, the install still reports success, but
 `ios-dev` does not load and `claude plugin list` shows an error for the missing
 dependency `asc@rorkai`. To fix it, add the marketplace as above, run
-`claude plugin install asc@rorkai`, and start a new session. Updating from a version that bundled the `asc-*`
-skills needs the same step; see [MIGRATION.md](./MIGRATION.md#ios-dev-app-store-connect-skills-move-to-the-asc-plugin).
+`claude plugin install asc@rorkai`, and start a new session. Updating from a
+version that bundled the `asc-*` skills needs the same step; see [MIGRATION.md](./MIGRATION.md#ios-dev-app-store-connect-skills-move-to-the-asc-plugin).
 
 #### Bundled skills
 
@@ -223,6 +223,7 @@ skills needs the same step; see [MIGRATION.md](./MIGRATION.md#ios-dev-app-store-
 
 #### Requirements
 
+- **Claude Code 2.1.243+** in the desktop app or with `--plugin-dir`. Earlier versions [do not recognize the `asc` dependency there](https://github.com/anthropics/claude-code/issues/77801), so `ios-dev` does not load. Plugins installed from the terminal work from 2.1.110.
 - **`asc` plugin** ([rorkai/app-store-connect-cli-skills](https://github.com/rorkai/app-store-connect-cli-skills)): **required** on Claude Code. End-to-end App Store Connect workflows: TestFlight, releases, metadata, IAP, signing, screenshots, crash triage, ASO audit, RevenueCat catalog sync, notarization, submission health. Invoke its skills as `asc:<skill>`, for example `asc:asc-release-flow`.
 - **`asc` CLI**: **required** by every skill in the `asc` plugin. Without it, those skills won't run. Install from [rorkai/App-Store-Connect-CLI](https://github.com/rorkai/App-Store-Connect-CLI).
 - **[Axiom](https://github.com/CharlesWiltgen/Axiom)** plugin: 200+ skills covering SwiftUI, SwiftData, concurrency, testing, App Store, camera, AI, graphics. After install, run `/rebuild-skill-index` once and the iOS-relevant skills appear in the `ios-dev` agent's extended index. Install: `claude plugin marketplace add CharlesWiltgen/Axiom` then `claude plugin install axiom@axiom-marketplace`.
