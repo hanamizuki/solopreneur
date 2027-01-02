@@ -1,71 +1,46 @@
-# Worktree Handoff & Plans Redesign
+# Plan Files in `merge-pr` & Config Cascade
 
 **Status:** Design draft
 **Date:** 2026-05-01
 **Affected plugins:** `solopreneur`
-**Affected skills:** `worktree-handoff`, `merge-pr` (new), `todos-cleanup`, `todos-babysit`, `todos-review`, `greenlight`
+**Affected skills:** `merge-pr` (new), `todos-cleanup`, `greenlight`
 
 ## Problem
 
-Three interlocking issues in the current `worktree-handoff` flow:
-
-1. **CONTEXT.md lives in limbo.** `worktree-handoff` writes `docs/CONTEXT.md` into the
-   worktree but never commits it. The next session reads it, but it's invisible to
-   anyone reviewing the PR, never lands on `main`, and gets `git rm`'d at merge time —
-   so the original "why" of the work is lost the moment the PR merges.
-
-2. **Complicates `greenlight` clean-tree precondition.** `greenlight` PR mode
-   (`skills/solopreneur/greenlight/SKILL.md:120`) checks `git status
-   --porcelain` and asks the user whether to commit first — not a hard refusal,
-   but a friction point. More importantly, the fix subagents in Phase 2/3
-   auto-commit + push anything in the working tree, so an uncommitted
-   `CONTEXT.md` risks getting swept into a review-fix commit and pushed by
-   accident.
-
-3. **Duplicates user-managed plans.** Users who already track planning docs in
-   `todos/backlog/` (or anywhere else) end up with two sources of truth: the planning
-   doc that drove the work, and a brand-new `CONTEXT.md` that restates it. The
-   handoff doc rots; the plan doc rots; merge time reconciles neither.
-
-A secondary issue surfaced during design: `~/.claude/solopreneur.json` is
-hardcoded across 15 sites in 4 skills (14 operational read/write + 1 doc-comment
-schema example in `todos-babysit/SKILL.md:52`). Users with multiple Claude Code
-configs (`CLAUDE_CONFIG_DIR=...`) have no way to override per-config — which is
-the entire point of multi-config setup.
+1. **Plans drift from the work they describe.** A plan kept in `todos/backlog/`
+   (or anywhere else) says what a branch is for, but nothing updates or moves it
+   when the PR merges. The plan rots, and the original "why" of the work is hard
+   to find afterwards.
+2. **The config path is fixed.** `~/.claude/solopreneur.json` is hardcoded in
+   several skills. Users with multiple Claude Code configs
+   (`CLAUDE_CONFIG_DIR=...`) have no way to override per-config — which is the
+   entire point of multi-config setup.
 
 ## Goals
 
-- Handoff context lives in a single file that is **committed to the branch**, so it
+- The plan of a branch is a single file that is **committed to the branch**, so it
   travels with the PR, survives merge as historical record, and doesn't fight
-  `greenlight`.
-- Reuse the user's existing planning doc (`todos/doing/<task>.md` or wherever) when
-  one exists; only create a new file when no plan exists.
+  `greenlight`'s clean-tree check.
 - Make the planning-doc location **configurable per Claude Code config**, with a
   sensible default (`docs/solopreneur/plans/`) for users who don't customize.
-- Bring `merge-pr` into the plugin so the lifecycle (`plan → handoff → merge`) is
-  governed by one consistent set of paths.
+- Bring `merge-pr` into the plugin so the lifecycle (`plan → merge`) is governed
+  by one consistent set of paths.
 
 ## Non-Goals
 
 - Changing how `greenlight` works internally. Its clean-tree precondition stays.
-- Rewriting `todos-cleanup` / `todos-babysit` / `todos-review` semantics. Only the
-  config-read path changes.
-- Auto-detecting plan files by content similarity. Slug match + interactive picker
-  is enough.
-- Building any sort of plan template. Existing `## ...` structure from CONTEXT.md
-  is fine.
+- Rewriting `todos-cleanup` semantics. Only the config-read path changes.
+- Auto-detecting plan files by content similarity.
+- Building any sort of plan template.
 
 ## Solution Overview
 
-Three coordinated changes shipped in a single PR:
+Two coordinated changes shipped in a single PR:
 
 1. **Cascade config helper** — read from `$CLAUDE_CONFIG_DIR/solopreneur.json` with
    fallback to `~/.claude/solopreneur.json`. Writes go to the primary (per-config)
    location, creating overrides on first save.
-2. **Redesigned `worktree-handoff`** — discovers existing plan files, appends a
-   dated `## Handoff Context` section, commits everything before exit. Only
-   creates a new file when no plan matches.
-3. **`merge-pr` migrated into the plugin** — extends Step 3 with a plan-file
+2. **`merge-pr` migrated into the plugin** — extends Step 3 with a plan-file
    consolidation pass before moving to `done/`.
 
 ## Detailed Design
@@ -98,7 +73,7 @@ Three coordinated changes shipped in a single PR:
 | **Flat** | `.todos` absent (or no match), `.plans.dir` available | `<plans.dir>/<file>.md`, stays put after merge | single dir, no movement |
 
 When both `.todos` and `.plans.dir` are configured, state-machine wins for
-discovery and creation. Flat mode is the fallback.
+discovery. Flat mode is the fallback.
 
 ### 2. Cascade config helper
 
@@ -196,131 +171,28 @@ Subagents dispatched via the `Agent` tool also run their bash via the same
 mechanism, so they inherit the same env. The fallback `:-$HOME/.claude` keeps
 the helpers safe even if a future runtime strips the var.
 
-### 3. `worktree-handoff` redesign
+### 3. Plan file markers
 
-```dot
-digraph handoff {
-  "Read .todos + .plans.dir" -> "Mode = state-machine?";
-  "Mode = state-machine?" -> "Scan .todos.backlog + .todos.doing" [label="yes"];
-  "Mode = state-machine?" -> "Scan .plans.dir" [label="no"];
-  "Scan .todos.backlog + .todos.doing" -> "Show candidates to user";
-  "Scan .plans.dir" -> "Show candidates to user";
-  "Show candidates to user" -> "User picked existing?" ;
-  "User picked existing?" -> "From backlog?" [label="yes"];
-  "User picked existing?" -> "Create new file" [label="no"];
-  "From backlog?" -> "git mv to .todos.doing" [label="yes"];
-  "From backlog?" -> "Append section in place" [label="no"];
-  "git mv to .todos.doing" -> "Append section";
-  "Append section in place" -> "Append section";
-  "Create new file" -> "Append section";
-  "Append section" -> "git add + commit + push";
-  "git add + commit + push" -> "Output handoff message";
-}
+`merge-pr` recognizes the plan of a branch by two markers in the file. Whoever
+writes the plan adds them:
+
+```markdown
+<!--
+Plan-Branch: fix/sleep-calc
+Plan-Branch: feature/another-branch-that-reused-this-plan
+-->
+
+## Handoff Context (2026-05-01, branch: fix/sleep-calc)
 ```
 
-#### Step-by-step
+The HTML-comment block at the top is **machine-readable**: each
+`Plan-Branch: <branch>` line records a branch that uses (or used) this plan. The
+block is invisible in rendered markdown but trivially greppable. One plan can
+list multiple branches (when the same plan spans several PRs).
 
-1. **Resolve mode and paths.** Read `.todos` and `.plans.dir` via cascade
-   helper. State-machine if `.todos.backlog` and `.todos.doing` both present;
-   else flat with `.plans.dir` (default `docs/solopreneur/plans`).
-
-2. **Create the worktree.** Unchanged from current flow (`git worktree add
-   .worktrees/<slug> -b <branch>`).
-
-3. **Copy gitignored env config.** Unchanged (`.env`, `*.xcconfig`, etc.).
-
-4. **Discover candidate plan files.** List existing `*.md` in:
-   - State-machine: `<backlog>/` and `<doing>/`
-   - Flat: `<plans.dir>/`
-
-   Show the candidates to the user with index numbers and ask:
-
-   > "Which plan does this worktree belong to? Pick a number, or 'new' to
-   > create a fresh plan file."
-
-   This is choice **(a)** from S1 — interactive picker, no auto-detection.
-   Auto-matching by branch slug was rejected because branches are often named
-   after symptoms ("fix-sleep-calc") while plans are named after intent
-   ("healthkit-dedup-strategy") — false matches would silently corrupt the
-   wrong plan.
-
-5. **If user picked an existing plan in `<backlog>/`:** `git mv` it to
-   `<doing>/` (state-machine mode only). In flat mode this step is skipped.
-
-6. **Append handoff section.** Open the chosen file (or create a new one with
-   filename `<YYYY-MM-DD>-<branch-slug>.md` per S2). For new files, write a
-   top-of-file marker block; for existing files, ensure a `Plan-Branch` line
-   is present in the marker block (append the branch if absent). Then append:
-
-   ```markdown
-   <!--
-   Plan-Branch: fix/sleep-calc
-   Plan-Branch: feature/another-branch-that-reused-this-plan
-   -->
-
-   ## Handoff Context (2026-05-01, branch: fix/sleep-calc)
-
-   ### Problem Background
-   <why is this being done — user reports, screenshots, logs>
-
-   ### Root Cause
-   <known technical issues, with file paths + line numbers>
-
-   ### Items to Fix / Implement
-   - [ ] <item with expected approach>
-
-   ### Key Files
-   | path | description |
-
-   ### Current Progress
-   <not started / steps done so far>
-   ```
-
-   The HTML-comment block at the top is **machine-readable**: each
-   `Plan-Branch: <branch>` line records a branch that uses (or used) this
-   plan. The block is invisible in rendered markdown but trivially greppable
-   by `merge-pr`. One plan can list multiple branches (when the same plan
-   spans several PRs).
-
-   The `## Handoff Context (<date>, branch: <branch>)` heading is a
-   secondary marker for matching specific handoff sections within a
-   multi-branch plan — date for ordering, branch name for scoping. Date
-   format `YYYY-MM-DD`.
-
-7. **Commit and push.** Single commit:
-   `docs(handoff): context for <branch-name>`. Push so the doc is visible to
-   the next session and to PR reviewers.
-
-8. **Output the handoff message.** Same shape as today, with the plan file
-   path stated explicitly so the next session doesn't have to discover it:
-
-   ```text
-   cd /path/to/repo/.worktrees/<slug>
-
-   Plan file: <relative/path/to/plan.md>
-   Read the plan file for the full context — branch <branch> is tracked under
-   the `Plan-Branch:` marker, and the latest `## Handoff Context` section
-   captures the current state.
-   Branch: <branch>, <one-line task description>.
-   ```
-
-#### File-naming convention (S2)
-
-New plan files created by `worktree-handoff` use:
-
-```text
-<YYYY-MM-DD>-<branch-slug>.md
-```
-
-Example: `2026-05-01-fix-sleep-calculation.md`. The date prefix:
-
-- Sorts naturally by creation order in the directory listing
-- Matches the existing convention in the user's `todos/done/` (per
-  observation in current `merge-pr` Step 3 line 104)
-- Gets reused as the basis for the merge-time rename if needed
-
-When the user picks an **existing** plan file, the filename is left alone —
-appending happens in place. No renaming.
+The `## Handoff Context (<date>, branch: <branch>)` heading is a secondary marker
+for matching specific sections within a multi-branch plan — date (`YYYY-MM-DD`)
+for ordering, branch name for scoping.
 
 ### 4. `merge-pr` migration into plugin
 
@@ -458,21 +330,17 @@ which are already reviewed by humans at merge time.
 
 ### 5. Sweep existing skills for cascade config path
 
-15 hardcoded references to `~/.claude/solopreneur.json` total: 14
-operational read/write sites + 1 doc-comment schema example.
+Hardcoded references to `~/.claude/solopreneur.json`:
 
 | Skill | Sites | Action |
 |-------|-------|--------|
 | `todos-cleanup` | 3 | Replace read at line 22, write at lines 43–49 |
-| `todos-babysit` | 5 operational + 1 doc-example | Replace reads at lines 25–26, 40, 268–269; update the JSON schema example at line 52 to reference `${CLAUDE_CONFIG_DIR:-~/.claude}` so docs match the cascade |
-| `todos-review` | 1 | Replace read at line 21 |
 | `greenlight` | 5 | Replace read at line 130, write at lines 718–725; update doc references at 700, 718 |
 
 Each operational replacement is mechanical: swap the inline `jq -r '.<key>
 // empty' ~/.claude/solopreneur.json` with `read_solopreneur_config <key>`
 (and the helper-function preamble at the top of each skill that uses it).
-Same for writes. The doc-comment schema example in `todos-babysit/SKILL.md:52`
-gets a path update only — no functional change there.
+Same for writes.
 
 The shared helper definition lives in `_shared/config.md` as the single
 canonical source. SKILL.md files are LLM-interpreted markdown, not executed
@@ -501,9 +369,6 @@ manually (or via a future sync script — out of scope here).
   `docs/superpowers/`** continue to merge cleanly — `merge-pr` Step 2 keeps
   both legacy `git rm` lines (with `|| true`) for one release. Both lines
   are dropped in the next minor bump (tracked in Open Questions).
-- **First-time `worktree-handoff` after upgrade** with no `.plans.dir`
-  set: defaults to `docs/solopreneur/plans/`, creates the directory on
-  first use. No prompt unless the user wants to customize.
 - **Users without `.todos` configured** automatically land in flat mode.
   No state-machine surprises.
 - **Plan files predating this redesign** (no `Plan-Branch:` marker)
@@ -515,52 +380,34 @@ manually (or via a future sync script — out of scope here).
 
 Manual test scenarios (no automated test infra exists in this repo):
 
-1. **State-machine + existing plan in backlog.** User has `.todos` set and a
-   `todos/backlog/healthkit-dedup.md`. Run `worktree-handoff`, pick the file.
-   Verify: file moves to `todos/doing/`, `## Handoff Context` appended,
-   single commit, working tree clean post-handoff.
-
-2. **State-machine + no existing plan.** User has `.todos` set but no
-   matching file. Pick "new". Verify: new file created in `todos/doing/`
-   with date-prefixed name, content has the five-section template, single
-   commit.
-
-3. **Flat mode + no plan dir yet.** User has only `.plans.dir` (or nothing,
-   defaults to `docs/solopreneur/plans/`). Run handoff. Verify: directory
-   created, file written there, committed.
-
-4. **Cascade override.** User has `~/.claude/solopreneur.json` with
+1. **Cascade override.** User has `~/.claude/solopreneur.json` with
    `.todos`, sets `CLAUDE_CONFIG_DIR` and creates a primary
    `solopreneur.json` with only `.greenlight` overridden. Verify: `.todos`
    reads from `~/.claude` (fallback), `.greenlight` reads from primary.
 
-5. **`greenlight` PR mode after handoff.** Run handoff (which commits
-   plan), then `greenlight`. Verify: pre-flight clean-tree check passes
-   without prompting.
-
-6. **`merge-pr` consolidation, single branch.** Plan file with two
+2. **`merge-pr` consolidation, single branch.** Plan file with two
    `## Handoff Context` sections (separate dates, same branch) and unchecked
    items. Run `merge-pr`. Verify: only the latest matching section remains,
    renamed to `## Final Progress (merged ...)`, **checkboxes preserved
    verbatim** (not flipped), older same-branch section deleted, file moved
    to `todos/done/`.
 
-7. **`merge-pr` consolidation, multi-branch plan.** Plan with `Plan-Branch:`
+3. **`merge-pr` consolidation, multi-branch plan.** Plan with `Plan-Branch:`
    listing two branches and one `## Handoff Context` section per branch.
    Merge from the first branch. Verify: only the first branch's section is
    renamed to `## Final Progress`; the second branch's `## Handoff Context`
    section is untouched.
 
-8. **`merge-pr` flat mode.** Plan in `docs/solopreneur/plans/`, no
+4. **`merge-pr` flat mode.** Plan in `docs/solopreneur/plans/`, no
    `.todos` config. Run merge. Verify: consolidation runs, file stays in
    `docs/solopreneur/plans/`, no movement.
 
-9. **`merge-pr` legacy worktree compatibility.** Worktree predating the
+5. **`merge-pr` legacy worktree compatibility.** Worktree predating the
    redesign with uncommitted `docs/CONTEXT.md`. Run merge. Verify: legacy
    `git rm` removes the file, clean-tree refusal does not fire, merge
    proceeds.
 
-10. **`merge-pr` plan-file resolution fallback.** Plan file present in
+6. **`merge-pr` plan-file resolution fallback.** Plan file present in
     `.plans.dir` but no `Plan-Branch:` marker (manually edited by user).
     Run merge. Verify: commit-history grep finds the file via
     `docs(handoff): context for <branch>` commit, consolidation runs.
@@ -569,8 +416,6 @@ Manual test scenarios (no automated test infra exists in this repo):
 
 | ID | Question | Decision | Rationale |
 |----|----------|----------|-----------|
-| S1 | How does `worktree-handoff` find the matching plan file? | Interactive picker over candidate list | Branch names ≠ plan names; auto-match would silently corrupt wrong plans |
-| S2 | New plan file naming convention | `<YYYY-MM-DD>-<branch-slug>.md` | Matches existing `todos/done/` convention; sorts naturally |
 | S3 | Merge-time consolidation: rule-based or subagent? | Rule-based + rename `## Handoff Context` → `## Final Progress (merged <date>)` | Predictable, reviewable, cheap; no info loss risk |
 | S7 | Auto-flip `[ ]` → `[x]` at consolidation? | **No** | Aspirational/skipped items would be falsely marked done. Reviewer reads the section and infers shipped vs. not-shipped from commit history |
 | S8 | Concurrent-write safety for cascade write helper | Re-read primary at write time + atomic `mv` via tempfile | Different keys can be written from concurrent sessions without clobbering |
@@ -602,17 +447,15 @@ Manual test scenarios (no automated test infra exists in this repo):
 Suggested commit sequence inside the PR:
 
 1. Add `plugins/solopreneur/skills/_shared/config.md` (cascade helper spec).
-2. Sweep existing 14 hardcoded `~/.claude/solopreneur.json` references to
+2. Sweep the existing hardcoded `~/.claude/solopreneur.json` references to
    inline the cascade helper.
-3. Rewrite `worktree-handoff/SKILL.md` (state-machine + flat modes,
-   interactive picker, append-or-create flow).
-4. Move `merge-pr` from `~/Agents/skills/hana/` into
+3. Move `merge-pr` from `~/Agents/skills/hana/` into
    `skills/solopreneur/merge-pr/` and extend Step 3 with the
    consolidation pass.
-5. Update `.claude-plugin/marketplace.json` if `merge-pr` needs an entry
+4. Update `.claude-plugin/marketplace.json` if `merge-pr` needs an entry
    (verify how other skills are listed first — they may be auto-discovered
    from `skills/`).
-6. Update top-level `CLAUDE.md` if any user-facing convention changed
+5. Update top-level `CLAUDE.md` if any user-facing convention changed
    (probably not — config schema is internal).
-7. Bump `src/solopreneur/plugin.json` patch version on
+6. Bump `src/solopreneur/plugin.json` patch version on
    release via `/release` skill (don't touch the version manually).

@@ -119,7 +119,7 @@ surfaces.
 |----------|-------------|---------|
 | `external` | Skip Phase 1 + 2 (internal review), jump to Phase 3 (PR mode only) | `/greenlight external` |
 | `codex bot` / `codex cli` / `gemini` | Specify starting reviewer (combinable with `external`, PR mode only) | `/greenlight external gemini` |
-| `unattended` | Never prompt — on reviewer exhaustion, log and exit non-zero (fail fast). Passed by unattended callers (todos-babysit auto mode, autopilot dispatch). | `/greenlight external unattended` |
+| `unattended` | Never prompt — on reviewer exhaustion, log and exit non-zero (fail fast). Passed by unattended callers (autopilot dispatch). | `/greenlight external unattended` |
 | `size=s\|m\|l` | Advisory starting size for the [S/M/L profile](#sizing-sml-risk-profile). **Upward-only** — greenlight recomputes size from the real diff and takes `max`, so this can raise but never lower review weight. Passed by autopilot from the plan's `size` field. | `/greenlight size=m` |
 | `select=<ids>` | Comma-separated [registry](#reviewer-registry) recipe_ids to run this round — never more reviewers than it names. Omit to use every reviewer that acts on this repo. | `/greenlight select=coderabbit,codex-bot` |
 | `gate=<id>` | The recipe_id whose clean pass ends the loop (see [Reviewer selection](#reviewer-selection-pr-mode)). Omit to take the first available `fallback_order` entry. | `/greenlight gate=codex-bot` |
@@ -336,7 +336,7 @@ here — which is why `verify` must stay fast and E2E stays in CI (see config
 ## Escalation taxonomy (halt / flag / note)
 
 Every escalation in this skill resolves to one of **three levels**. The model is
-**unattended-first** (greenlight runs unattended under autopilot / todos-babysit), with
+**unattended-first** (greenlight runs unattended under autopilot), with
 an [attended projection](#attended-projection) for manual runs. The operational
 mechanics — how a halt payload is written, the orchestrator's obligation on a halt —
 live in [Halt / flag primitive](#halt--flag-primitive); this section is the model that
@@ -926,7 +926,7 @@ current_reviewer = reviewer_args non-empty ? reviewer_args : "codex bot"
 # ago, and a stale token must not turn an unattended run into an empty one.
 SELECTED_RECIPES = select_arg
 
-# `unattended` (set by todos-babysit auto mode / autopilot dispatch): every
+# `unattended` (set by autopilot dispatch): every
 # "ask the user" branch in Reviewer selection / Fallback Logic below becomes
 # "log the reason and exit non-zero" — never block on input.
 
@@ -1697,12 +1697,12 @@ be exactly the stale-cache problem `triggerable` self-healing exists to avoid.
    it. `TIMESTAMP` in ISO 8601.)
 
 **Unattended callers never prompt.** When greenlight is invoked with the
-`unattended` argument (todos-babysit auto mode, autopilot dispatch), every "ask the
+`unattended` argument (autopilot dispatch), every "ask the
 user" / wizard branch above is replaced by a **halt** with
 `reason_class: transient-dependency` (external reviewers are down but may recover —
 see [Escalation taxonomy](#escalation-taxonomy-halt--flag--note)): log the reviewer
 exhaustion, write the halt payload, and exit non-zero. The caller's own fail-safe then
-takes over — todos-babysit leaves the PR and notifies; autopilot's orchestrator
+takes over — autopilot's orchestrator
 consumes the `reason_class` and routes a `transient-dependency` halt to wait-and-retry
 rather than straight to blocked. Never block on input.
 

@@ -16,16 +16,8 @@ LEGACY_BASELINE = Path(__file__).resolve().parents[1] / "codex-legacy-skill-base
 CORE_SKILLS = (
     "autopilot",
     "merge-pr",
-    "mvp",
     "plan-review",
     "preview",
-    "todos-babysit",
-    "worktree-handoff",
-)
-GUARDED_SKILLS = (
-    "mvp",
-    "todos-babysit",
-    "worktree-handoff",
 )
 
 
@@ -42,7 +34,6 @@ class ValidateSkillsCompatibilityTests(unittest.TestCase):
         baseline.parent.mkdir(parents=True)
         baseline.write_bytes(LEGACY_BASELINE.read_bytes())
 
-        guard_paths = {}
         mode_gates = {}
         skill_ids = []
         for skill in CORE_SKILLS:
@@ -66,14 +57,6 @@ class ValidateSkillsCompatibilityTests(unittest.TestCase):
                     "entrypoint": str(path.relative_to(self.repo_root)),
                     "resolver": str(resolver.relative_to(self.repo_root)),
                 }
-            elif skill in GUARDED_SKILLS:
-                path.write_text(
-                    "## Codex host guard\n"
-                    "Before any other action, check whether `CODEX_THREAD_ID` is set. "
-                    "If it is, stop now. This workflow runs only on Claude Code.\n",
-                    encoding="utf-8",
-                )
-                guard_paths[skill_id] = str(path.relative_to(self.repo_root))
             else:
                 path.write_text(f"# {skill}\n", encoding="utf-8")
             skill_ids.append(skill_id)
@@ -96,7 +79,6 @@ class ValidateSkillsCompatibilityTests(unittest.TestCase):
                 "native_engines": sorted(skill_ids),
             },
             "skills": {},
-            "codexHostGuards": guard_paths,
             "codexModeGates": mode_gates,
         }
         self.write_registry()
@@ -167,7 +149,7 @@ class ValidateSkillsCompatibilityTests(unittest.TestCase):
         result = self.run_validator()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("7 skills", result.stdout)
+        self.assertIn("4 skills", result.stdout)
         self.assertIn("Codex included=0", result.stdout)
 
     def test_codex_default_must_remain_excluded(self) -> None:
@@ -287,31 +269,6 @@ class ValidateSkillsCompatibilityTests(unittest.TestCase):
         result = self.run_validator()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_guard_path_must_be_canonical(self) -> None:
-        self.registry["codexHostGuards"]["solopreneur:mvp"] = "legacy.md"
-        self.write_registry()
-
-        self.assert_failure_contains(
-            "codexHostGuards.solopreneur:mvp must reference "
-            "skills/solopreneur/mvp/SKILL.md"
-        )
-
-    def test_guard_must_be_early(self) -> None:
-        path = self.repo_root / self.registry["codexHostGuards"]["solopreneur:mvp"]
-        path.write_text("# No guard\n", encoding="utf-8")
-
-        self.assert_failure_contains(
-            "codexHostGuards.solopreneur:mvp lacks an early fail-closed guard"
-        )
-
-    def test_guard_must_precede_other_instructions(self) -> None:
-        path = self.repo_root / self.registry["codexHostGuards"]["solopreneur:mvp"]
-        path.write_text("Do something first.\n\n" + path.read_text(), encoding="utf-8")
-
-        self.assert_failure_contains(
-            "codexHostGuards.solopreneur:mvp lacks an early fail-closed guard"
-        )
 
     def test_preview_mode_gate_must_be_early(self) -> None:
         path = self.repo_root / self.registry["codexModeGates"]["solopreneur:preview"]["entrypoint"]

@@ -228,7 +228,6 @@ raise SystemExit(0)
             ],
         )
         self.assertEqual(entry["publication"]["codex"], "include")
-        self.assertNotIn("solopreneur:autopilot", registry["codexHostGuards"])
 
         with tempfile.TemporaryDirectory(prefix="autopilot-v1-contract-") as temp:
             root = Path(temp)

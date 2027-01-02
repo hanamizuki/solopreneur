@@ -16,12 +16,7 @@ CODEX_SURFACES = SURFACES[1:]
 STATUSES = {"full", "degraded", "unsupported", "legacy"}
 SHAPES = {"shared", "shared_with_seams", "native_engines"}
 PUBLICATION = {"include", "exclude"}
-LEGACY_BASELINE_SHA256 = "65f0701418237730a2cd1fbe912b475ea8d83c848ec14ec50d24f58668cf60df"
-REQUIRED_GUARDS = {
-    "solopreneur:mvp",
-    "solopreneur:todos-babysit",
-    "solopreneur:worktree-handoff",
-}
+LEGACY_BASELINE_SHA256 = "80d63b6f26a478bfd78a7cda95f44074c5ddf35158a4541f6a7178e248b979d2"
 REQUIRED_MODE_GATES = {"solopreneur:preview"}
 
 
@@ -114,7 +109,6 @@ def main() -> int:
         "defaults",
         "sourceShapes",
         "skills",
-        "codexHostGuards",
         "codexModeGates",
     }
     if set(registry) != expected_root:
@@ -383,54 +377,6 @@ def main() -> int:
     new_legacy = sorted(legacy_ids - set(baseline_ids))
     if new_legacy:
         errors.append(f"new skills cannot inherit claude-code legacy: {', '.join(new_legacy)}")
-
-    guard_paths = registry.get("codexHostGuards", {})
-    if not isinstance(guard_paths, dict):
-        errors.append("codexHostGuards must be an object")
-        guard_paths = {}
-    if set(guard_paths) != REQUIRED_GUARDS:
-        errors.append(f"codexHostGuards must declare exactly {sorted(REQUIRED_GUARDS)}")
-    for skill_id, raw_path in guard_paths.items():
-        if skill_id not in REQUIRED_GUARDS:
-            continue
-        plugin, skill = skill_id.split(":", 1)
-        expected_path = repo / "skills" / plugin / skill / "SKILL.md"
-        expected_reference = str(expected_path.relative_to(repo))
-        if raw_path != expected_reference:
-            errors.append(f"codexHostGuards.{skill_id} must reference {expected_reference}")
-            continue
-        path = referenced_path(repo, raw_path) if isinstance(raw_path, str) else None
-        if skill_id not in discovered or path is None or not path.is_file():
-            errors.append(f"codexHostGuards.{skill_id} references a missing skill file")
-            continue
-        lines = path.read_text().splitlines()
-        body_start = 0
-        if lines[:1] == ["---"]:
-            try:
-                body_start = lines.index("---", 1) + 1
-            except ValueError:
-                body_start = len(lines)
-        guard_index = body_start
-        while guard_index < len(lines) and not lines[guard_index].strip():
-            guard_index += 1
-        if guard_index < len(lines) and lines[guard_index].startswith("# "):
-            guard_index += 1
-            while guard_index < len(lines) and not lines[guard_index].strip():
-                guard_index += 1
-
-        required_guard_text = (
-            "Before any other action, check whether `CODEX_THREAD_ID` is set. If it is, stop",
-            "only on Claude Code",
-        )
-        guard_lines = []
-        if guard_index < len(lines) and lines[guard_index] == "## Codex host guard":
-            for line in lines[guard_index + 1 :]:
-                if line.startswith("#"):
-                    break
-                guard_lines.append(line)
-        guard_text = " ".join(" ".join(guard_lines).split())
-        if not guard_lines or any(text not in guard_text for text in required_guard_text):
-            errors.append(f"codexHostGuards.{skill_id} lacks an early fail-closed guard")
 
     mode_gates = registry.get("codexModeGates", {})
     if not isinstance(mode_gates, dict):

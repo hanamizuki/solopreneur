@@ -1,4 +1,3 @@
-ai-engineer:ai-app-templates
 ai-engineer:senior-prompt-engineer
 android-dev:accessibility
 android-dev:agp-9-upgrade
@@ -89,7 +88,6 @@ solopreneur:codex-agents-bootstrap
 solopreneur:greenlight
 solopreneur:handoff
 solopreneur:merge-pr
-solopreneur:mvp
 solopreneur:perspective
 solopreneur:plan-review
 solopreneur:post-mortem
@@ -97,7 +95,4 @@ solopreneur:preview
 solopreneur:rebuild-skill-index
 solopreneur:session-retro
 solopreneur:specialist-review
-solopreneur:todos-babysit
 solopreneur:todos-cleanup
-solopreneur:todos-review
-solopreneur:worktree-handoff

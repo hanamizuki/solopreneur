@@ -254,17 +254,16 @@ the hard dependency closure.
 
 `legacy` satisfies only unchanged Claude-to-Claude dependency closure. It
 cannot satisfy a gate for new behavior, a changed control flow, or any Codex
-promotion. `scripts/codex-legacy-skill-baseline.txt` freezes the original 106
-identities, with its bytes pinned by the validator. A promoted original skill
-may leave `legacy` without changing that list; a later skill cannot enter it.
+promotion. `scripts/codex-legacy-skill-baseline.txt` freezes the original
+identities that still exist, with its bytes pinned by the validator. A promoted
+original skill may leave `legacy` without changing that list; a removed skill
+leaves the list; a later skill cannot enter it.
 
 For Codex, the validator rejects publication when any reachable surface is
 unsupported. A future surface-guard exception requires a separately reviewed
 schema, a reliable discriminator, and executable evidence; an arbitrary file
 reference cannot authorize publication. `allow_implicit_invocation: false` is
-not a guard because explicit invocation remains possible. Canonical host guards
-for wholly unsupported side-effecting skills are separately bound to each
-skill's entrypoint and must contain the early stop contract.
+not a guard because explicit invocation remains possible.
 
 Registry structure checks are conditional on support. A future Codex engine
 path is not required while all Codex surfaces are `unsupported`. The validator
@@ -364,14 +363,14 @@ update the registry and its behavioral scenarios in the same change.
 
 ## Source-shape inventory
 
-The registry enumerates and validates all 94 canonical skills. Source shape is
+The registry enumerates and validates all 91 canonical skills. Source shape is
 a maintenance classification, not a Codex support claim.
 
 | Source shape | Count | Initial scope |
 | --- | ---: | --- |
-| `shared` | 77 | All Android, iOS, AI engineering, and Neo4j skills; one designer skill (`taste-skill`); six marketer skills; `perspective` and `post-mortem` |
-| `shared_with_seams` | 11 | `impeccable`, `codex-agents-bootstrap`, `handoff`, `merge-pr`, `preview`, `rebuild-skill-index`, `session-retro`, `specialist-review`, `todos-cleanup`, `todos-review`, `worktree-handoff` |
-| `native_engines` | 6 | `greenlight`, `autopilot`, `mvp`, `plan-review`, `todos-babysit`, `using-marketer` |
+| `shared` | 78 | All Android, iOS, AI engineering, and Neo4j skills; two designer skills (`palette` and `taste-skill`); six marketer skills; `perspective`, `post-mortem`, and `sign-offs` |
+| `shared_with_seams` | 9 | `impeccable`, `codex-agents-bootstrap`, `handoff`, `merge-pr`, `preview`, `rebuild-skill-index`, `session-retro`, `specialist-review`, `todos-cleanup` |
+| `native_engines` | 4 | `greenlight`, `autopilot`, `plan-review`, `using-marketer` |
 
 `handoff` is at least a seam because delivery tools differ. `plan-review` and
 `using-marketer` require native engines because reviewer independence and
@@ -501,7 +500,7 @@ the agent-distribution prerequisite and does not certify marketer skill parity.
 | 9. Autopilot Codex V1 | Complete — run-now, single-PR orchestration is included with explicit worktree ownership and a built-in worker fallback | PR #174 completed plan review, implementation, Greenlight, exact-head CI, atomic merge, parent verification, cleanup, and structured reporting; merged as `1b0dd7f` |
 | 10. Core workflow expansion | Add Greenlight's remaining modes, then Autopilot multi-PR waves | Each mode earns its own support status and preserves the shared contract |
 | 11. Scheduling | Add Codex App scheduling as a separate capability | No CLI or run-now path claims Claude Cron parity |
-| 12. Remaining core | Port `mvp`, `todos-babysit`, and other core seams in dependency-sized changes | No bundled control-plane rewrite |
+| 12. Remaining core | Port the remaining core seams in dependency-sized changes | No bundled control-plane rewrite |
 | 13. Deferred plugin breadth | Resume marketer domain-skill parity, remaining specialist agents and routers, and portable-skill batches | Per-skill registry evidence; loadability alone is insufficient |
 
 Autopilot must not begin its Codex engine merely because Greenlight's contract

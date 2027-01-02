@@ -15,7 +15,6 @@
   },
   "sourceShapes": {
     "shared": [
-      "ai-engineer:ai-app-templates",
       "ai-engineer:senior-prompt-engineer",
       "android-dev:accessibility",
       "android-dev:agp-9-upgrade",
@@ -104,17 +103,13 @@
       "solopreneur:rebuild-skill-index",
       "solopreneur:session-retro",
       "solopreneur:specialist-review",
-      "solopreneur:todos-cleanup",
-      "solopreneur:todos-review",
-      "solopreneur:worktree-handoff"
+      "solopreneur:todos-cleanup"
     ],
     "native_engines": [
       "marketer:using-marketer",
       "solopreneur:autopilot",
       "solopreneur:greenlight",
-      "solopreneur:mvp",
-      "solopreneur:plan-review",
-      "solopreneur:todos-babysit"
+      "solopreneur:plan-review"
     ]
   },
   "skills": {
@@ -1137,11 +1132,6 @@
         "specialist-knowledge-plugins"
       ]
     }
-  },
-  "codexHostGuards": {
-    "solopreneur:mvp": "skills/solopreneur/mvp/SKILL.md",
-    "solopreneur:todos-babysit": "skills/solopreneur/todos-babysit/SKILL.md",
-    "solopreneur:worktree-handoff": "skills/solopreneur/worktree-handoff/SKILL.md"
   },
   "codexModeGates": {
     "solopreneur:preview": {

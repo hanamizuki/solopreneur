@@ -65,7 +65,7 @@ fi
 fail=0
 
 # --- Gate: registry ----------------------------------------------------------
-echo "==> registry: classification, support evidence, and host guards"
+echo "==> registry: classification, support evidence, and mode gates"
 if ! env PYTHONDONTWRITEBYTECODE=1 \
   python3 "$REPO_ROOT/scripts/validate-skills-compatibility.py" "$REPO_ROOT"; then
   fail=1

@@ -30,12 +30,12 @@ See the [full install guide](#install).
 
 | Plugin | What you get |
 |---|---|
-| [`solopreneur`](#solopreneur-core) | 18 in-house skills (16 product workflows + merge and Codex-agent plumbing) |
+| [`solopreneur`](#solopreneur-core) | 14 in-house skills (12 product workflows + merge and Codex-agent plumbing) |
 | [`marketer`](#marketer) | `marketer` agent + 7 in-house skills (6 marketing workflows + agent router) |
 | [`designer`](#designer) | `palette`, the `designer` agent, and 2 vendored design skills (`impeccable` + `taste-skill`) |
 | [`ios-dev`](#ios-dev) | `ios-dev` agent + `ios-patterns` + `ios-app-templates` (reference apps) + 24 vendored skills (`apple-design` + `asc-*` + `iphone-apps`) |
 | [`android-dev`](#android-dev) | `android-dev` agent + `android-patterns` + 35 vendored skills (Compose + `gplay-*` + Android official) |
-| [`ai-engineer`](#ai-engineer) | `ai-engineer` agent + `ai-app-templates` + 1 vendored skill (`senior-prompt-engineer`) |
+| [`ai-engineer`](#ai-engineer) | `ai-engineer` agent + 1 vendored skill (`senior-prompt-engineer`) |
 | [`neo4j-dev`](#neo4j-dev) | `neo4j-dev` agent + 4 vendored Neo4j skills |
 
 On Claude Code, installing any sub-plugin auto-pulls `solopreneur`. Requires Claude Code
@@ -91,16 +91,14 @@ explicitly; everything else is recommended and degrades gracefully if absent.
 
 ### `solopreneur` (core)
 
-The foundation. Every other plugin depends on this one. No agent, just 18
-skills: 16 product workflows plus merge and Codex-agent plumbing.
+The foundation. Every other plugin depends on this one. No agent, just 14
+skills: 12 product workflows plus merge and Codex-agent plumbing.
 
 #### Your Virtual Product Team
 
 | Skill | What it does |
 |---|---|
-| [`/mvp`](./skills/solopreneur/mvp/SKILL.md) | **PM.** Drives the full new-product flow end-to-end: brainstorming → PRD visual confirmation → template lookup (auto-discovers `*-app-templates` in installed plugins) → plan → execution. Use when starting from scratch |
 | [`/plan-review`](./skills/solopreneur/plan-review/SKILL.md) | **Tech Lead.** Vets a spec, plan, or design doc in three stages — latest official docs + platform best practices, a leanness pass that cuts what the plan doesn't need, and an independent outside reviewer challenging it across 5 dimensions — then walks you through every finding. `internal` runs the first two stages only and reports findings without adjudication or write-back |
-| [`/worktree-handoff`](./skills/solopreneur/worktree-handoff/SKILL.md) | **Coworker.** Creates an isolated git worktree with a CONTEXT.md so the next session picks up exactly where you left off |
 | [`/handoff`](./skills/solopreneur/handoff/SKILL.md) | **Scribe.** Packages the current session into a self-contained markdown context doc, printed inline so you can copy and paste it into any other agent (Codex, ChatGPT, a fresh Claude session, an agent on another machine). Also saved under `/tmp/handoff/`. No worktree |
 | [`/preview`](./skills/solopreneur/preview/SKILL.md) | **Presenter.** Turns any proposal / plan / idea into an interactive page in your private **Library** (path-scoped config, catalog sidebar, provenance footer, in-page comments) — built locally by default and opened over `file://`, no deployment. Explicitly temporary work (or a repo with no Library config) gets one self-contained HTML file instead; explicit Vercel, online, cross-device, or external-sharing requests publish the same Library, or an isolated **Share**, on Claude Code. Codex supports both local modes and fails closed on Vercel |
 | [`/sign-offs`](./skills/solopreneur/sign-offs/SKILL.md) | **Approver's desk.** Publishes a temporary review page when a decision needs screenshots or item-by-item rulings: the reader taps approve / revise / reject (or your own choices) per item, adds notes, edits the wording under review in place, and copies one structured reply back. Pages expire after 7 days by default and every link is read back before it is handed out. Publishes to a local folder until configured, to a folder your web server already serves, or to a bundled server behind Tailscale Serve or any reverse proxy; first use inspects your setup and proposes options. English or Traditional Chinese UI. On Codex, `static` and `server` publishing needs your approval to leave the sandbox |
@@ -116,7 +114,6 @@ This repo dogfoods the backlog workflow with public task files under
 
 | Skill | What it does |
 |---|---|
-| [`/todos-review`](./skills/solopreneur/todos-review/SKILL.md) | **Backlog Reviewer.** Deep-reviews a single todo/backlog item for feasibility and priority — is it worth building? Dispatches platform-specific expert agents and outputs a readiness rating. Specs and implementation plans go to `/plan-review` |
 | [`/todos-cleanup`](./skills/solopreneur/todos-cleanup/SKILL.md) | **Backlog Janitor.** Batch-scans backlog, matches against git history, moves completed/partial items to done/ or doing/ |
 
 #### Automation Pipelines
@@ -127,7 +124,6 @@ Start them and walk away. They loop until the job is done.
 |---|---|
 | [`/autopilot`](./skills/solopreneur/autopilot/SKILL.md) | **Auto Build.** Splits a large feature into multiple PRs and orchestrates unattended implementation, review, and merge. Supports scheduling for off-hours execution |
 | [`/greenlight`](./skills/solopreneur/greenlight/SKILL.md) | **Code Review Loop.** Triggers external reviewers (Codex bot + CLI, the Gemini bot when active on the repo, CodeRabbit), fixes issues, re-triggers. Review depth scales with PR risk (S/M/L sizing). Loops until the PR is clean |
-| [`/todos-babysit`](./skills/solopreneur/todos-babysit/SKILL.md) | **Backlog Monitor.** Scans backlog and in-progress todos, cross-references PR status, reviews new items, and maintains worktrees. **Interactive mode**: presents a confirmation checkpoint before acting. **Loop mode** (`/loop 24h /todos-babysit`): auto-executes safe operations and auto-implements bug fixes that pass the readiness gate. Notifies only for items that need human judgment |
 | [`/merge-pr`](./skills/solopreneur/merge-pr/SKILL.md) | **Merge Gate.** Verifies reviews, checks, branch state, and mergeability before merging the current pull request and cleaning up its worktree |
 
 #### Discovery and platform plumbing
@@ -139,7 +135,7 @@ Start them and walk away. They loop until the job is done.
 
 #### Requirements
 
-- **`git`**, **`gh`** (GitHub CLI), **`jq`**: required CLIs. Used across `/greenlight`, `/autopilot`, `/post-mortem`, `/todos-babysit`, and `scripts/sync-vendored.sh`; `jq` is also required by `codex-agents-bootstrap`.
+- **`git`**, **`gh`** (GitHub CLI), **`jq`**: required CLIs. Used across `/greenlight`, `/autopilot`, `/post-mortem`, and `scripts/sync-vendored.sh`; `jq` is also required by `codex-agents-bootstrap`.
 - **[Codex CLI](https://github.com/openai/codex)**: **required** for `codex-agents-bootstrap` and `/greenlight` uncommitted mode (the only path on `main` with uncommitted changes). Also used by `/plan-review` on Claude Code (stage 3, the external reviewer), `/greenlight` PR mode (one reviewer option), and `/naming` (multi-model candidate generation). On Codex, `/plan-review` uses a subscription-authenticated Claude CLI for stage 3 instead. The custom-agent bootstrap and delegation pilot is validated against Codex CLI 0.147.0.
 - **Python 3.9+**: **required by** `codex-agents-bootstrap` to validate agent TOML before installation, and by `/sign-offs`, whose publisher and server use the standard library only. The bootstrap's fixed Tomli 2.4.1 parser is bundled, so no `pip` install or network access is required. Other workflows may also invoke `python3`, but do not establish this minimum version.
 - **Node.js 20+**: **required by** `/preview` to resolve delivery mode and reserve a collision-safe local output path before writing HTML.
@@ -243,12 +239,10 @@ from 5 different upstream repos.
 ### `ai-engineer`
 
 The `ai-engineer` agent for LangGraph / LangChain / streaming / tool calling /
-structured output, plus the in-house `ai-app-templates` skill and 1 vendored
-skill.
+structured output, plus 1 vendored skill.
 
 #### Bundled skills
 
-- [**`ai-app-templates`**](./skills/ai-engineer/ai-app-templates/SKILL.md) (in-house): reference implementations for common AI backend shapes (currently `simple-llm-api`: minimal FastAPI service with one `POST /chat` endpoint, provider chosen at scaffold time — Anthropic / Gemini / OpenRouter).
 - [**`senior-prompt-engineer`**](./skills/ai-engineer/senior-prompt-engineer/SKILL.md): vendored from [alirezarezvani/claude-skills](https://github.com/alirezarezvani/claude-skills/tree/main/engineering-team/skills/senior-prompt-engineer). Advanced prompt patterns + LLM eval frameworks + agent orchestration.
 
 (No external requirements.)
@@ -285,12 +279,8 @@ need domain expertise.
 ```
 Idea
  │
- ├─ /mvp ────────────── Brainstorm → PRD → template → plan → execute
- │                       dispatches: ios-dev · android-dev · ai-engineer
- │
  ├─ /plan-review ────── Vet the spec: official docs · leanness · outside reviewer
  │
- ├─ /worktree-handoff ─ Isolate the work in a git worktree
  ├─ /autopilot ──────── Split into PRs, auto-implement, review, merge
  │   │                   dispatches: ios-dev · android-dev · ai-engineer
  │   │                               designer · marketer
@@ -308,9 +298,7 @@ Idea
  ├─ /session-retro ────── Capture lessons from this session
  │
  └─ Backlog
-     ├─ /todos-review ──── Deep-review before implementing
-     ├─ /todos-cleanup ─── Batch-triage against git history
-     └─ /todos-babysit ─── Periodic: review → implement → merge
+     └─ /todos-cleanup ─── Batch-triage against git history
 ```
 
 Agents can also be called directly — ask the `designer` to critique a UI,
@@ -323,12 +311,6 @@ the `marketer` to draft copy, or the `ios-dev` to review SwiftUI patterns.
 Give `/autopilot` a spec. It splits the work into PRs, dispatches the right
 agents to implement each one, runs `/greenlight` review loops until clean,
 and merges. You come back to merged code.
-
-### Build an app from zero
-
-`/mvp` walks you through brainstorming, PRD, template selection (discovers
-`ios-app-templates`, `ai-app-templates`, etc. from installed plugins), plan,
-and implementation. Dispatches `ios-dev` or `android-dev` for platform work.
 
 ### Call the designer to polish a page
 
@@ -350,12 +332,6 @@ Gemini-family reviewer alongside Codex.
 `/gtm` analyzes your codebase and interviews you to produce 4 strategy docs.
 Follow up with `/naming` for product names, then `/x-writing` and
 `/linkedin-growth` for content strategy.
-
-### Backlog on auto-pilot
-
-Run `/loop 24h /todos-babysit`. It scans your backlog, auto-implements bug
-fixes that pass the readiness gate, and notifies you only for items that
-need human judgment.
 
 ### Vet the plan before building
 

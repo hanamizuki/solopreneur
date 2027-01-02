@@ -2,7 +2,7 @@ name: Validate shared config tests
 
 # The suite has two halves and they need different triggers: the behaviour tests
 # follow shared/config.md, while the drift tests compare that file against the
-# five SKILL.md bodies that inline its helper block. Editing only a consumer is
+# SKILL.md bodies that inline its helper block. Editing only a consumer is
 # exactly the drift this gate exists to catch, so every consumer is listed.
 #
 # The two path lists are duplicated rather than shared through a YAML anchor:
@@ -14,8 +14,6 @@ on:
       - 'src/solopreneur/shared/**'
       - 'skills/solopreneur/greenlight/SKILL.md'
       - 'skills/solopreneur/merge-pr/SKILL.md'
-      - 'skills/solopreneur/worktree-handoff/SKILL.md'
-      - 'skills/solopreneur/todos-babysit/SKILL.md'
       - 'skills/solopreneur/todos-cleanup/SKILL.md'
       - '.github/workflows/validate-shared-config-tests.yml'
   push:
@@ -24,8 +22,6 @@ on:
       - 'src/solopreneur/shared/**'
       - 'skills/solopreneur/greenlight/SKILL.md'
       - 'skills/solopreneur/merge-pr/SKILL.md'
-      - 'skills/solopreneur/worktree-handoff/SKILL.md'
-      - 'skills/solopreneur/todos-babysit/SKILL.md'
       - 'skills/solopreneur/todos-cleanup/SKILL.md'
       - '.github/workflows/validate-shared-config-tests.yml'
 

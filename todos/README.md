@@ -1,8 +1,8 @@
 # Solopreneur Dogfood Backlog
 
 This directory is the public dogfood backlog for the solopreneur marketplace
-repo. It shows the file shape used by the `todos-*`, `worktree-handoff`, and
-`autopilot` workflows on real repository work.
+repo. It shows the file shape used by the `todos-cleanup` and `autopilot`
+workflows on real repository work.
 
 ## Layout
 
