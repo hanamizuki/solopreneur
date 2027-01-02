@@ -2386,6 +2386,8 @@ part of 3c's resolve list; they have nothing to resolve.
    ceilings now, before dispatching.** The subagent
    commits *and pushes*, and that push wakes every `auto` reviewer — so this is
    the last moment at which a ceiling is guaranteed to sit below their response.
+   Exception: when Step 0 or the pre-loop check sent this round straight here and
+   the caller kept ceilings, leave those in place, because nothing has read past them.
    Capturing at the top of the next round instead would place the ceiling above
    it, dropping that feedback from the next round and, since ceilings only rise,
    from every round after. Use the same three commands as Step 1.
@@ -2442,7 +2444,9 @@ push by itself, and its threads are picked up by the next round's Step 2 poll.
 ### Exit Conditions
 
 After each Step 3 fix-and-push, **must return to Step 1 for another round** until one of
-these conditions is met (1 and 2 only after a [range check](#step-1-trigger-reviewer)):
+these conditions is met. 1 and 2 need a closing [range check](#step-1-trigger-reviewer)
+that prints the same `headSha` as this round's Step 1 check did; with any other, the
+loop would end on a commit the gate never judged, so return to Step 1:
 
 ### 1. No new suggestions (clean pass)
 - The round classified as **`clean`** in [Step 2b](#step-2b-classify-the-round):
@@ -2456,9 +2460,7 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 - All suggestions this round were already pushed back in previous rounds (same file + same topic)
 - Or all suggestions this round were evaluated as not worth fixing (with solid technical reasoning)
 - Stop fixing — end the loop, but only when this round triggered its reviewers
-  (Step 1), its gate has given a verdict, and nothing was pushed since: the closing
-  range check prints the same `headSha` as this round's Step 1 check did. Otherwise
-  the loop ends on a commit the gate never judged. A quota notice is not a verdict:
+  (Step 1) and its gate has given a verdict. A quota notice is not a verdict:
   handle the round as `quota`, and as `timeout` when the gate stayed silent for its
   whole window. Feedback that was already on the PR before any trigger, a window
   another reviewer's finding closed before the gate answered, or a push-back that

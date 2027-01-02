@@ -290,7 +290,9 @@ foreground command to the background once it has run for 180 seconds.)
   Absence of checks is never a pass.
 - All checks green for `REVIEWED_SHA` → invoke `/merge-pr expect-head <REVIEWED_SHA>`
   with the full SHA. It re-verifies CI itself, and stops before changing anything
-  when the PR head is another commit; treat that stop as a moved head, as above.
+  when the PR head is another commit; treat that stop as a moved head, as above. If
+  it stops later, after pushing its own plan commit, call it once more with
+  the `expect-head` value it names; that is not a moved head.
 - Any check failed (even while others are still running) → read the PR head again:
   if it moved, the failure may be another commit's, so handle the moved head as
   above. Otherwise read the CI log and attempt one fix, once in this run:

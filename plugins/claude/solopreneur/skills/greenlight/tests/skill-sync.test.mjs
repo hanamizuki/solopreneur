@@ -122,6 +122,14 @@ test('mode detection hands over its own PR, with no file another run could overw
   assert.deepEqual(fixed, [], 'a fixed /tmp path is shared by every concurrent run');
 });
 
+test('the loop ends only on the commit its gate judged, and says which one', () => {
+  // Autopilot merges the headSha this report names, so losing either half lets a
+  // commit nobody reviewed through.
+  const exits = md.slice(md.indexOf('### Exit Conditions'));
+  assert.match(exits, /prints the same `headSha` as this round's Step 1 check/);
+  assert.match(exits.slice(exits.indexOf('### On exit')), /on exits 1 and 2 the full `headSha`/);
+});
+
 test('the grok probe runs for every name a caller can give it', () => {
   // `resolve` turns an alias into its recipe, but admits a local CLI only when the
   // probe before it ran. A name the probe misses gets another reviewer instead.

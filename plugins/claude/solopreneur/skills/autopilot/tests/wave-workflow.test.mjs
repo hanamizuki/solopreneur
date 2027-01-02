@@ -327,7 +327,7 @@ test('only the commit greenlight passed can reach the merge', () => {
   assert.match(review, /^ +REVIEWED_SHA=<headSha>$/m, 'the review step records what was reviewed');
   // CI and merge are pinned to that value. Reading HEAD again here is how a CI
   // fix nobody reviewed used to be merged.
-  assert.doesNotMatch(gate, /SHA=\$\(git rev-parse HEAD\)/);
+  assert.doesNotMatch(gate, /SHA=\$\(/);
   assert.match(gate, /must equal\s+`REVIEWED_SHA`/);
   assert.match(gate, /`\/merge-pr expect-head <REVIEWED_SHA>`/);
   assert.match(gate, /After pushing the fix,\s+go back to Step 5/);
