@@ -420,7 +420,9 @@ After the last move or link, in a call of its own, leaving out todos that git ig
 
 ```bash
 PATHS='{old and new path of each moved todo and path of each edited one, one per line}'
-if [ "$(git -c core.quotePath=false diff --cached --name-only --no-renames | sort)" = "$(sort -u <<<"$PATHS")" ]; then
+if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
+  echo "KEPT: this session is in a linked worktree, nothing was committed"
+elif [ "$(git -c core.quotePath=false diff --cached --name-only --no-renames | sort)" = "$(sort -u <<<"$PATHS")" ]; then
   git commit -m "{message}" && git push
 else echo "KEPT: something else is staged, nothing was committed"; fi
 ```

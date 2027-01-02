@@ -382,10 +382,10 @@ class TodoMoves(unittest.TestCase):
         done = repo.run(shell, DIRS + script, cwd)
         return done.stdout + done.stderr
 
-    def commit(self, repo: Repo, shell: str) -> str:
+    def commit(self, repo: Repo, shell: str, cwd: Path | None = None) -> str:
         script = re.sub(r"\{old and new.*?\}", "plans/doing/同步.md\nplans/done/同步.md",
                         block("todos-babysit", "--no-renames"))
-        done = repo.run(shell, fill(script, {"{message}": "chore: x"}))
+        done = repo.run(shell, fill(script, {"{message}": "chore: x"}), cwd)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return done.stdout
 
@@ -407,6 +407,14 @@ class TodoMoves(unittest.TestCase):
                          "D\tplans/doing/同步.md\nA\tplans/done/同步.md")
         self.assertEqual(repo.git("status", "--porcelain", "-uall"),
                          "M plans/backlog/theirs.md\n?? plans/backlog/new.md")
+
+    @each_shell({"plans/doing/同步.md": "# A\n"})
+    def test_never_commits_a_todo_change_on_a_feature_branch(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a")
+        (tree / "plans/done").mkdir()
+        repo.git("mv", "plans/doing/同步.md", "plans/done/同步.md", cwd=tree)
+        self.assertRegex(self.commit(repo, shell, cwd=tree), "KEPT.*linked worktree")
+        self.assertEqual(repo.git("rev-parse", "fix/a", "origin/fix/a").split(), [tip, tip])
 
     @each_shell({"plans/doing/同步.md": "# A\n"})
     def test_keeps_a_todo_it_cannot_move_safely(self, repo: Repo, shell: str) -> None:
