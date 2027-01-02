@@ -715,14 +715,47 @@ class MergePrCase:
     def test_a_plan_outside_the_repository_is_updated_but_not_committed(self) -> None:
         outside = self.root / "vault"
         outside.mkdir()
-        (outside / "plan.md").write_text(PLAN)
+        plan = outside / "plan.md"
+        plan.write_text(PLAN)
         path, head = self.worktree()
         self.gh((42, "OPEN", "feature", head))
         self.configure(doing=str(outside))
-        result, commit = self.consolidate(path)
-        self.assertEqual((result.returncode, commit), (0, ""), result.stdout + result.stderr)
-        self.assertEqual(self.local_head(), head)
-        self.assertIn("Status: lands with PR #42", (outside / "plan.md").read_text())
+
+        def run() -> str:
+            result, commit = self.consolidate(path)
+            self.assertEqual((result.returncode, commit), (0, ""), result.stdout + result.stderr)
+            self.assertEqual(self.local_head(), head)
+            return plan.read_text()
+
+        first = run()
+        self.assertIn("Status: lands with PR #42", first)
+        self.assertEqual(run(), first)
+
+        # Still this PR's plan on a later run, with Windows line endings as well.
+        later = first + "\n## Handoff Context (2026-01-09, branch: feature)\n\nnewest\n"
+        plan.write_bytes(later.replace("\n", "\r\n").encode())
+        self.assertIn("## Final Progress (PR #42, branch: feature)\n\nnewest", run())
+
+    def test_an_earlier_prs_plan_outside_the_repository_is_left_alone(self) -> None:
+        outside = self.root / "vault"
+        outside.mkdir()
+        plan = outside / "plan.md"
+        path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head))
+        for folder in ("doing", "done"):
+            self.configure(**{folder: str(outside)})
+            for status in ("lands with PR #4", "lands with PR #421", "merged 2026-01-01"):
+                with self.subTest(folder=folder, status=status):
+                    record = PLAN.replace("in progress", status)
+                    plan.write_text(record)
+                    result, commit = self.consolidate(path)
+                    self.assertEqual((result.returncode, commit), (0, ""), result.stdout + result.stderr)
+                    self.assertEqual(plan.read_text(), record)
+
+        # Without such a status nothing says it is another PR's, wherever it lies.
+        plan.write_text(PLAN)
+        self.assertEqual(self.consolidate(path)[0].returncode, 0)
+        self.assertIn("Status: lands with PR #42", plan.read_text())
 
     def test_no_plan_and_no_config_is_not_an_error(self) -> None:
         path, head = self.worktree()

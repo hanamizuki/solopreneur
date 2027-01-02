@@ -284,9 +284,15 @@ for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
   [ -d "$root" ] || continue
   while IFS= read -r match; do
     [ -n "$match" ] || continue
-    # A finished plan counts only if this PR's commits touch it. Otherwise it is the
-    # record of an earlier PR under the same branch name, and not ours to rewrite.
-    if [ "$root" = "$DONE_DIR" ] || grep -qE '^Status: (lands with PR|merged)' "$match"; then
+    # A finished plan can be the record of an earlier PR under the same branch name,
+    # and is not ours to rewrite then. Ours names this PR or is touched by its commits;
+    # one git does not track has no history to ask, so its Status alone decides.
+    STATUS=$(grep -m 1 -E '^Status: (lands with PR|merged)' "$match")
+    if [ "${STATUS%$'\r'}" = "Status: lands with PR #$PR_NUMBER" ]; then
+      :
+    elif [ -z "$(git ls-files -- "$match" 2>/dev/null)" ]; then
+      [ -z "$STATUS" ] || continue
+    elif [ -n "$STATUS" ] || [ "$root" = "$DONE_DIR" ]; then
       TOUCHED=$(git log --format=%H "origin/$BASE..HEAD" -- "$match") \
         || { echo "Cannot tell whether $match is this PR's plan without origin/$BASE. Run \`git fetch origin ${BASE}:refs/remotes/origin/${BASE}\`, then /merge-pr again. Stopping."; exit 1; }
       [ -n "$TOUCHED" ] || continue
