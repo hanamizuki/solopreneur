@@ -303,6 +303,8 @@ hand-off when the review stage never ran):
    ✅ #82 feat(core): worker — 3 rounds, fixed 3, pushed back 1
    ❌ #83 feat(core): router — blocked: test_auth_required keeps failing
    ⏭️ #84 docs — skipped (depends on #83)
+
+   Worktrees left in place: <each recorded `worktree` still on disk>
    ```
 
 3. Only when **every** PR in the plan is `merged` (Status: done — a plan with

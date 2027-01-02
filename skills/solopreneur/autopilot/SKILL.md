@@ -647,7 +647,7 @@ Autopilot Single-PR done
 ✅ #91 feat(scope): <summary> — 2 rounds, fixed 1, pushed back 0
    merged into main
    spec: docs/loops/<YYYY-MM-DD>_<short-name>/pr1-<short>.md
-   left in place: <worktree_path> and branch <branch>, local and remote   (Claude Code only)
+   left in place: <worktree_path> and local branch <branch>   (Claude Code only)
 ```
 
 **Post-merge acceptance reminder.** Before printing the success report, check

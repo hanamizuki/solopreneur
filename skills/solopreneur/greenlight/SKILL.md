@@ -2465,8 +2465,9 @@ loop would end on a commit the gate never judged, so return to Step 1:
   whole window. Feedback that was already on the PR before any trigger, a window
   another reviewer's finding closed before the gate answered, or a push-back that
   pushed even a code comment returns to Step 1
-- Before ending, do the same final sweep as exit 1: what arrived during the push-back
-  has no next round to catch it
+- Before ending, do the same final sweep as exit 1, read from the ceilings this round
+  started with rather than the ones Step 3b took: what arrived since the window
+  closed has no next round to catch it
 
 ### 3. Maximum round protection
 - Max **`SIZE_MAX_ROUNDS` rounds** — **S 3 / M 5 / L 10** by effective size (see [Sizing](#sizing-sml-risk-profile)). If exceeded, stop and notify user, let them decide whether to continue
