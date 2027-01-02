@@ -443,12 +443,15 @@ class Resume(unittest.TestCase):
             if where == "both":
                 repo.git("remote", "add", "fork", str(repo.box / "origin.git"))
                 repo.git("fetch", "-q", "fork")
+                repo.git("config", "checkout.defaultRemote", "fork")
             path = name.replace("/", "-")
             done = repo.run(shell, fill(create, {"{dir}": path, "{branch}": name}))
             self.assertEqual(done.returncode, 0, done.stderr)
             tree = repo.main / ".worktrees" / path
             self.assertEqual(repo.git("rev-parse", "HEAD", cwd=tree), tip)
             self.assertEqual(repo.git("branch", "--show-current", cwd=tree), name)
+            if where in ("origin", "both"):
+                self.assertEqual(repo.git("rev-parse", "--abbrev-ref", "@{u}", cwd=tree), f"origin/{name}")
 
 
 class TodoMoves(unittest.TestCase):
@@ -481,12 +484,16 @@ class TodoMoves(unittest.TestCase):
         hook = repo.main / ".git/hooks/pre-commit"
         hook.write_text("#!/bin/sh\ngit add plans/backlog/theirs.md\n")
         hook.chmod(0o755)
-        self.assertIn("NOT PUSHED", self.commit(repo, shell))
-        self.assertEqual(repo.git("rev-parse", "origin/main"), head)
-        hook.unlink()
-        repo.git("reset", "-q", "--soft", head)
+        staged = "plans/backlog/theirs.md\nplans/doing/同步.md\nplans/done/同步.md"
+        self.assertRegex(self.commit(repo, shell), "KEPT.*taken back")
+        self.assertEqual(repo.git("rev-parse", "HEAD", "origin/main").split(), [head, head])
+        self.assertEqual(repo.git("-c", "core.quotePath=false", "diff", "--cached", "--name-only", "--no-renames"), staged)
 
         repo.git("restore", "--staged", "plans/backlog/theirs.md")
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        self.assertIn("KEPT: git refused", self.commit(repo, shell))
+        hook.unlink()
+
         self.commit(repo, shell)
         self.assertEqual(repo.git("-c", "core.quotePath=false", "show", "--name-status", "--no-renames",
                                   "--format=", "origin/main"),

@@ -333,7 +333,7 @@ Execute non-review actions confirmed in Phase 3:
 
 3. **In-progress items** (both sources) → maintain the worktree of each `OPEN` branch
    (next section, `OPEN`). If this prints no path after the branch, no worktree has it, so
-   create one first with `git worktree add .worktrees/{dir} {branch}`, where `{dir}` is
+   create one first with the command in the Implementation Flow, Step 3, where `{dir}` is
    `{branch}` with each `/` as `-`:
    ```bash
    git for-each-ref --format='%(refname) %(worktreepath)' "refs/heads/{branch}" "refs/remotes/origin/{branch}"
@@ -375,6 +375,7 @@ fi
 if [ "$WANT" = OPEN ]; then
   [ -n "$WT" ] || keep "it has no worktree"
   grep -q "^OPEN $TIP main " <<<"$PRS" || keep "its PR is not based on main"
+  [ "$(git rev-parse "refs/heads/$BRANCH")" = "$TIP" ] || keep "its tip moved during this check"
   # With updateRefs in the user's config, a rebase also moves other branches on the way.
   if git -C "$WT" -c rebase.updateRefs=false rebase origin/main; then
     # The lease names the commit that was checked. A bare lease compares with the last
@@ -442,21 +443,20 @@ After the last move or link, in a call of its own, leaving out todos that git ig
 
 ```bash
 PATHS=$(sort -u <<<'{old and new path of each moved todo and path of each edited one, one per line}')
-if [ "$(git branch --show-current)" != main ]; then
-  echo "KEPT: this checkout is not on main, nothing was committed"
-elif [ "$(git -c core.quotePath=false diff --cached --name-only --no-renames | sort)" != "$PATHS" ]; then
-  echo "KEPT: something else is staged, nothing was committed"
-elif git commit -m "{message}"; then
-  # Another session may have staged something between the check and the commit.
-  if [ "$(git -c core.quotePath=false show --name-only --no-renames --format= HEAD | sort)" = "$PATHS" ]; then git push
-  else echo "NOT PUSHED: the commit also holds what another session staged"; fi
-fi
+files() { git -c core.quotePath=false "$@" --name-only --no-renames | sort; }
+if [ "$(git branch --show-current)" != main ]; then echo "KEPT: this checkout is not on main"
+elif [ "$(files diff --cached)" != "$PATHS" ]; then echo "KEPT: something else is staged"
+elif ! git commit -m "{message}"; then echo "KEPT: git refused the commit"
+# Another session may have staged something between the check and the commit.
+elif [ "$(files show --format= HEAD)" != "$PATHS" ]; then
+  git reset --soft HEAD^ && echo "KEPT: something else was staged meanwhile, the commit is taken back"
+else git push; fi
 ```
 
 The message is `chore: babysit — move completed/stale todos` here and
 `chore: move {filename} to {done|later}/` in Phase 8. After `KEPT`, take back this run's
-own moves and edits, so that nobody else's commit picks them up. After that, `NOT PUSHED` or
-a rejected push, report it and move, link or claim nothing more in this run.
+own moves and edits, so that nobody else's commit picks them up. After that or a rejected
+push, report it and move, link or claim nothing more in this run.
 
 ### Phase 5: Review
 
@@ -623,9 +623,9 @@ scan instead of being implemented a second time. If any of this fails, stop here
 it.
 
 ```bash
-# The first form takes a branch that exists; -b makes one, from origin's if it has it.
-git worktree add .worktrees/{dir} {branch} 2>/dev/null || git worktree add .worktrees/{dir} -b {branch} \
-  $(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/{branch}")
+if git show-ref --verify --quiet "refs/heads/{branch}"; then git worktree add .worktrees/{dir} {branch}
+# From origin's branch if it has one. Left to itself, git may pick another remote.
+else git worktree add .worktrees/{dir} -b {branch} $(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/{branch}"); fi
 ```
 
 Enter the worktree using `EnterWorktree`, implement the feature, then stage the files
