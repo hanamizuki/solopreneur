@@ -87,8 +87,7 @@ initial prompt, and an exec run stops at the printed report.
   the active sandbox's workspace-write boundary.
 - These three skills carry no Codex-side automation of their own. They do not
   gain agents, scheduling, or retry behaviour on any surface.
-- This slice publishes no additional side-effecting workflow. `mvp`, `preview`,
-  `todos-babysit`, and `worktree-handoff` keep their early host guards.
+- This slice publishes no additional side-effecting workflow.
 
 ## Acceptance
 

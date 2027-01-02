@@ -7,8 +7,7 @@ description: |
   machine. Use when the user says /handoff, "write context for the next
   session", "package this for handoff", "hand off to another agent", or wants
   to capture the current session's state in a portable form. Output is printed
-  inline AND written to `/tmp/handoff/<YYYY-MM-DD>_<slug>.md`. No worktree is created (use
-  worktree-handoff if a git worktree is needed).
+  inline AND written to `/tmp/handoff/<YYYY-MM-DD>_<slug>.md`. No worktree is created.
 ---
 
 # Handoff
@@ -29,7 +28,8 @@ machine, or hand off to a teammate's agent, and the new agent needs to know
 **what's done, what's next, what NOT to relitigate, and what dead ends to skip**.
 
 Not the right tool when:
-- The user wants a git worktree created — use `worktree-handoff` instead.
+- The user wants a git worktree created. This skill never creates one; tell the
+  user to run `git worktree add` themselves.
 - The user wants a recap of what just happened. Handoff is forward-looking;
   a recap is retrospective.
 

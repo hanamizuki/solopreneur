@@ -1,4 +1,3 @@
-ai-engineer:ai-app-templates
 ai-engineer:senior-prompt-engineer
 android-dev:accessibility
 android-dev:agp-9-upgrade
@@ -69,7 +68,6 @@ ios-dev:asc-wall-submit
 ios-dev:asc-whats-new-writer
 ios-dev:asc-workflow
 ios-dev:asc-xcode-build
-ios-dev:ios-app-templates
 ios-dev:ios-patterns
 ios-dev:iphone-apps
 marketer:gtm
@@ -89,7 +87,6 @@ solopreneur:codex-agents-bootstrap
 solopreneur:greenlight
 solopreneur:handoff
 solopreneur:merge-pr
-solopreneur:mvp
 solopreneur:perspective
 solopreneur:plan-review
 solopreneur:post-mortem
@@ -97,7 +94,4 @@ solopreneur:preview
 solopreneur:rebuild-skill-index
 solopreneur:session-retro
 solopreneur:specialist-review
-solopreneur:todos-babysit
 solopreneur:todos-cleanup
-solopreneur:todos-review
-solopreneur:worktree-handoff

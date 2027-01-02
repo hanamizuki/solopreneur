@@ -302,7 +302,7 @@ degradation; a skill that requires a remote service owns that requirement.
 Validation is layered so deterministic failures do not consume model calls:
 
 1. **Registry and publication** — classify every canonical skill, validate
-   support evidence and early host guards, and require generated install roots
+   support evidence and mode gates, and require generated install roots
    to contain exactly the registry-included skill IDs.
 2. **Generation drift** — regenerate both platform package trees and fail on
    any diff.

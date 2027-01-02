@@ -26,15 +26,6 @@ follow it when invoking explicitly via the Skill tool.
 Vendored from third-party sources (see `vendor/manifest.json` for
 upstream URLs and pinned commits; `scripts/sync-vendored.sh` re-pulls):
 
-- `ai-engineer:ai-engineering` — Production AI-system fundamentals:
-  LLM provider trade-offs (OpenAI / Anthropic / Ollama / LiteLLM), vector
-  DB selection (Chroma / Pinecone / Qdrant / pgvector), RAG vs fine-tuning
-  decision framework, full RAG pipeline (chunk / embed / retrieve / re-rank),
-  evals, MLflow versioning, drift detection.
-  **Read when** designing or building any LLM application from scratch —
-  especially when picking providers / vector DBs / chunking strategy, or
-  when the user asks "should we use RAG or fine-tune?".
-
 - `ai-engineer:senior-prompt-engineer` — Advanced prompt-engineering
   patterns + LLM evaluation frameworks + agentic system design. Includes
   helper scripts: prompt optimizer (token + clarity audit), RAG evaluator,
@@ -42,14 +33,6 @@ upstream URLs and pinned commits; `scripts/sync-vendored.sh` re-pulls):
   **Read when** the task is system-level prompt design, prompt optimization
   for cost/latency, or building structured eval harnesses for an LLM
   pipeline.
-
-- `ai-engineer:prompt-architect` — Single-prompt design discipline:
-  ingest → clarify (5–10 questions) → structure → ship. Forces a clarifying
-  loop before generating, then outputs an optimized prompt in a code block.
-  **Read when** the user asks "write me a prompt for X", "improve this
-  prompt", "fix this prompt", or pastes a vague idea expecting a prompt
-  back. Skip when the user wants the prompt's *output* (run it directly
-  instead).
 
 ## Optional: context7 Documentation Lookup
 

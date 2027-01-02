@@ -61,13 +61,13 @@ does not enable the mode. Whatever remains is the file path; empty is legal.
 (Same shape as [greenlight's argument parsing](../greenlight/SKILL.md#arguments).)
 
 `internal` is what unattended callers pass: `/autopilot`'s PR subagent runs it
-on every PR, `/todos-babysit` on every todo the user approves. No mode skips
-stage 2 — it runs inline and costs nothing beyond this session.
+on every PR. No mode skips stage 2 — it runs inline and costs nothing beyond
+this session.
 
 ## Step 0: Get the document
 
 - A file path was given → read it.
-- No path, but the plan is in the conversation → use that. Both machine callers
+- No path, but the plan is in the conversation → use that. Machine callers
   hand over a plan written in conversation and never saved.
 - Neither → ask for the path or the pasted plan. **In `internal` mode do not
   ask** — emit `Verdict: Needs revision — no plan provided` and stop. The
@@ -450,8 +450,7 @@ without it is a broken run.
 
 ## Notes
 
-- **Don't overlap with `/todos-review`**: it asks "should we build this at all"
-  (product decision, priority); this asks "is this the right way to build it"
-  (technical). A backlog item not yet green-lit goes there first.
+- **Stay technical**: this asks "is this the right way to build it", not "should
+  we build this at all" (product decision, priority).
 - **Don't over-query context7**: only look up APIs the document actually uses.
 - **Brevity first**: don't belabor what is fine — findings and adjustments only.

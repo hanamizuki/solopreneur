@@ -4,7 +4,8 @@ description: |
   Trace when a bug was introduced, find the root cause commit, understand why
   it happened, and produce a structured post-mortem report. Use when the user
   says "post-mortem", "trace this bug", "when was this regression introduced",
-  "find the root cause commit", "what commit broke this", or when they describe
+  "find the root cause commit", "what commit broke this", "事後檢討", "事故檢討",
+  "這個 bug 是哪個 commit 引進的", "什麼時候壞的", or when they describe
   a crash/bug that appeared in a specific version. Works with any git repository.
 ---
 

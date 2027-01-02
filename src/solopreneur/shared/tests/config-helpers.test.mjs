@@ -47,7 +47,7 @@ function extractBlock(file) {
 }
 
 /** Every skill that uses the helpers. Adding one here is the point. */
-const CONSUMERS = ['greenlight', 'merge-pr', 'worktree-handoff', 'todos-babysit', 'todos-cleanup'];
+const CONSUMERS = ['greenlight', 'merge-pr', 'todos-cleanup'];
 
 // --- drift ---------------------------------------------------------------
 

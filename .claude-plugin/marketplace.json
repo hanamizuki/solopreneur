@@ -22,7 +22,7 @@
     {
       "name": "ios-dev",
       "source": "./plugins/claude/ios-dev",
-      "description": "iOS/macOS SwiftUI expertise. Ships the ios-dev agent, ios-patterns, ios-app-templates (reference apps), and 24 vendored third-party skills (apple-design + iphone-apps + asc-* App Store Connect CLI).",
+      "description": "iOS/macOS SwiftUI expertise. Ships the ios-dev agent, ios-patterns, and 24 vendored third-party skills (apple-design + iphone-apps + asc-* App Store Connect CLI).",
       "license": "MIT"
     },
     {
@@ -34,7 +34,7 @@
     {
       "name": "ai-engineer",
       "source": "./plugins/claude/ai-engineer",
-      "description": "AI / LLM application engineering expertise. Ships the ai-engineer agent plus the in-house ai-app-templates skill and 1 vendored skill (senior-prompt-engineer) for production LLM systems, RAG, agents, and prompt design.",
+      "description": "AI / LLM application engineering expertise. Ships the ai-engineer agent and 1 vendored skill (senior-prompt-engineer) for production LLM systems, RAG, agents, and prompt design.",
       "license": "MIT"
     },
     {
