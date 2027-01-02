@@ -171,11 +171,11 @@ class MergePrCase:
         self.git("push", "-q", "-u", "origin", branch, cwd=path)
         return path, head
 
-    def gh(self, *prs: tuple[int, str, str, str], head_repo: str = "acme/widgets", **extra: object) -> None:
+    def gh(self, *prs: tuple[int, str, str, str], head_repo: str = "acme/widgets", base: str = "main", **extra: object) -> None:
         keys = ("number", "state", "headRefName", "headRefOid")
         owner, _, name = head_repo.partition("/")
-        head = {"headRepositoryOwner": {"login": owner}, "headRepository": {"name": name} if name else None}
-        self.gh_state.write_text(json.dumps({"prs": [dict(zip(keys, pr)) | head for pr in prs], **extra}))
+        rest = {"headRepositoryOwner": {"login": owner}, "headRepository": {"name": name} if name else None, "baseRefName": base}
+        self.gh_state.write_text(json.dumps({"prs": [dict(zip(keys, pr)) | rest for pr in prs], **extra}))
 
     def push_to_remote(self, branch: str = "feature") -> str:
         """A commit by somebody else, straight onto the remote branch."""
@@ -288,6 +288,16 @@ class MergePrCase:
         result = self.cleanup_run()
         self.assert_kept(path, head, result)
         self.assertIn(f"Kept {path}", result.stdout)
+
+    def test_cleanup_reads_a_prs_state_not_its_repositorys_name(self) -> None:
+        path, head = self.worktree()
+        self.gh((7, "CLOSED", "feature", head), head_repo="acme/MERGED-tools")
+        self.assertNotIn("Kept", self.cleanup_run().stdout)
+        self.assertTrue(path.is_dir())
+
+        self.gh((7, "MERGED", "feature", head), head_repo="acme/OPEN-tools")
+        self.cleanup_run()
+        self.assertFalse(path.exists())
 
     def test_cleanup_never_removes_the_worktree_it_runs_in(self) -> None:
         path, head = self.worktree()
@@ -525,6 +535,7 @@ class MergePrCase:
         self.commit("todos/doing/b-other.md", other.replace("\n", "\r\n"))
         self.git("push", "-q", "origin", "main")
         path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head))
         result, commit = self.consolidate(path)
         self.assertEqual((result.returncode, commit), (0, ""), result.stdout + result.stderr)
         self.assertEqual(self.local_head(), head)
@@ -537,6 +548,20 @@ class MergePrCase:
             self.git("diff", "--no-renames", "--name-only", head, commit, cwd=path).split(),
             ["todos/doing/plan.md", "todos/done/plan.md"],
         )
+
+    def test_an_earlier_prs_plan_is_told_by_this_prs_own_base(self) -> None:
+        self.configure()
+        self.git("checkout", "-q", "-b", "release")
+        self.commit("todos/done/a-old.md", PLAN)
+        self.git("push", "-q", "origin", "release")
+        path, head = self.worktree()
+        for base, goes_on in (("release", True), ("never-fetched", True), ("", False)):
+            with self.subTest(base=base):
+                self.gh((42, "OPEN", "feature", head), base=base)
+                result, commit = self.consolidate(path)
+                self.assertEqual((result.returncode == 0, commit), (goes_on, ""), result.stdout + result.stderr)
+                self.assertEqual(self.local_head(), head)
+                self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
 
     def test_consolidation_stops_before_writing_on_an_unreviewed_base(self) -> None:
         path, head = self.plan_worktree()
@@ -637,11 +662,24 @@ class MergePrCase:
                     self.assertIn("another session committed", result.stdout)
                     self.assertEqual(self.remote_head(), head)
 
-    def test_the_plan_push_needs_the_prs_branch_name_under_expect_head(self) -> None:
+    def test_the_plan_goes_to_origin_only_if_the_pr_branch_lives_there_under_expect_head(self) -> None:
+        # origin has a branch of the same name at the same commit every time.
         path, head = self.plan_worktree()
-        self.gh((42, "OPEN", "feature", head), fail=["pr view"])
-        result, _ = self.consolidate(path, expect=head)
-        self.assertNotEqual(result.returncode, 0)
+        for head_repo, fail in (("someone/widgets", []), ("acme", []), ("acme/widgets", ["headRefName"])):
+            with self.subTest(head_repo=head_repo, fail=fail):
+                self.git("reset", "-q", "--hard", head, cwd=path)
+                self.gh((42, "OPEN", "feature", head), head_repo=head_repo, fail=fail)
+                result, _ = self.consolidate(path, expect=head)
+                commit = self.local_head()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("not on origin", result.stdout)
+                self.assertIn(f"expect-head {commit}", result.stdout)
+                self.assertEqual(self.remote_head(), head)
+
+        # The user has pushed it to the fork by hand.
+        self.gh((42, "OPEN", "feature", commit), head_repo="someone/widgets")
+        result, again = self.consolidate(path, expect=commit)
+        self.assertEqual((result.returncode, again), (0, ""), result.stdout + result.stderr)
         self.assertEqual(self.remote_head(), head)
 
     def test_consolidation_refuses_to_overwrite_a_finished_plan(self) -> None:
@@ -657,6 +695,7 @@ class MergePrCase:
         outside.mkdir()
         (outside / "plan.md").write_text(PLAN)
         path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head))
         self.configure(doing=str(outside))
         result, commit = self.consolidate(path)
         self.assertEqual((result.returncode, commit), (0, ""), result.stdout + result.stderr)
@@ -665,6 +704,7 @@ class MergePrCase:
 
     def test_no_plan_and_no_config_is_not_an_error(self) -> None:
         path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head))
         result, commit = self.consolidate(path)
         self.assertEqual((result.returncode, commit), (0, ""), result.stderr)
         self.assertEqual(self.local_head(), head)

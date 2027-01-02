@@ -128,7 +128,7 @@ done | while IFS=$'\t' read -r wt br; do
     --jq '.[] | "\(.state) \(.headRefOid) \(.headRepositoryOwner.login)/\(.headRepository.name) #\(.number)"') \
     || { echo "Kept $wt ($br): could not list its PRs."; continue; }
   # Still open (possibly a reused branch name), or never merged: not stale.
-  [[ "$PRS" == *MERGED* && "$PRS" != *OPEN* ]] || continue
+  grep -q '^MERGED ' <<<"$PRS" && ! grep -q '^OPEN ' <<<"$PRS" || continue
 
   TIP=$(git rev-parse --verify "refs/heads/$br") \
     || { echo "Kept $wt ($br): could not read its branch tip."; continue; }
@@ -244,6 +244,7 @@ branch; failing that, take the file of the newest handoff commit. Finding none i
 normal, since not every branch has a plan. Step 3b then does nothing.
 
 ```bash
+: "${PR_NUMBER:?}"
 # --- solopreneur config helpers (sourced from shared/config.sh) ---
 # One real shell file, so no harness rewrites the helpers on the way to the
 # shell. Claude Code replaces the ${CLAUDE_SKILL_DIR} token below when it loads
@@ -280,6 +281,8 @@ DONE_DIR=$(jq -r '.done // empty' <<<"$TODOS_CONFIG")
 PLANS_DIR=$(jq -r '.dir // empty' <<<"$PLANS_CONFIG")
 PLANS_DIR="${PLANS_DIR:-docs/solopreneur/plans}"
 
+BASE=$(gh pr view "$PR_NUMBER" --json baseRefName --jq '.baseRefName') && [ -n "$BASE" ] \
+  || { echo "Could not read the base branch of PR #$PR_NUMBER — stopping."; exit 1; }
 BRANCH=$(git branch --show-current)
 PLAN_FILE=""
 MARKER="Plan-Branch: $BRANCH"
@@ -287,10 +290,10 @@ for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
   [ -d "$root" ] || continue
   while IFS= read -r match; do
     [ -n "$match" ] || continue
-    # A finished plan this branch never touched is the record of an earlier PR
-    # under the same branch name. It is not ours to rewrite.
+    # A finished plan counts only if this PR's commits touch it. Otherwise it is the
+    # record of an earlier PR under the same branch name, and not ours to rewrite.
     if [ "$root" = "$DONE_DIR" ] || grep -qE '^Status: (lands with PR|merged)' "$match"; then
-      TOUCHED=$(git log --format=%H origin/main..HEAD -- "$match") && [ -z "$TOUCHED" ] && continue
+      [ -n "$(git log --format=%H "origin/$BASE..HEAD" -- "$match")" ] || continue
     fi
     PLAN_FILE="$match"
     break 2
@@ -414,14 +417,23 @@ PYEOF
         || { echo "Could not commit the plan — stopping. The edit is still in the working tree."; exit 1; }
       PLAN_COMMIT=$(git rev-parse HEAD)
       if [ -n "$EXPECT_HEAD" ]; then
-        # Exactly our commit onto exactly that head: no other session's commit goes
-        # out with it, and a PR branch rewound since the preflight stays rewound.
-        # The lease rewrites nothing, because our parent is the commit it names.
-        # Keep the braces: zsh takes the `:r` in an unbraced `NAME:refs` as a modifier.
-        PR_BRANCH=$(gh pr view "$PR_NUMBER" --json headRefName --jq '.headRefName') && [ -n "$PR_BRANCH" ] \
-          && { [ "$(git rev-parse "$PLAN_COMMIT^@")" = "$EXPECT_HEAD" ] \
-            || { echo "$PLAN_COMMIT is not directly on $EXPECT_HEAD: another session committed here meanwhile."; false; }; } \
-          && git push --force-with-lease="refs/heads/${PR_BRANCH}:${EXPECT_HEAD}" origin "${PLAN_COMMIT}:refs/heads/${PR_BRANCH}"
+        PUSH_URL=$(git remote get-url --push origin)
+        PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefName,headRepositoryOwner,headRepository \
+          --jq '"\(.headRepositoryOwner.login)/\(.headRepository.name) \(.headRefName)"')
+        PR_BRANCH="${PR_HEAD#* }"
+        if [[ "${PUSH_URL%.git}" != *[/:]"${PR_HEAD%% *}" ]]; then
+          echo "The PR's branch is not on origin, or could not be read (${PR_HEAD:-no answer})."
+          false
+        elif [ "$(git rev-parse "$PLAN_COMMIT^@")" != "$EXPECT_HEAD" ]; then
+          echo "$PLAN_COMMIT is not directly on $EXPECT_HEAD: another session committed here meanwhile."
+          false
+        else
+          # Exactly our commit onto exactly that head: no other session's commit goes
+          # out with it, and a PR branch rewound since the preflight stays rewound.
+          # The lease rewrites nothing, because our parent is the commit it names.
+          # Keep the braces: zsh takes the `:r` in an unbraced `NAME:refs` as a modifier.
+          git push --force-with-lease="refs/heads/${PR_BRANCH}:${EXPECT_HEAD}" origin "${PLAN_COMMIT}:refs/heads/${PR_BRANCH}"
+        fi
       else
         git push
       fi || {
