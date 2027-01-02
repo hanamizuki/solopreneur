@@ -126,7 +126,7 @@ that looks like:
 The section is subdivided by source (Plugin-bundled / Third-party / …).
 Collect names from all subsections — they form the per-agent dedup blacklist
 and should not be re-included in that agent's extended index. Names may be
-bare (`asc-release-flow`) or namespaced (`ios-dev:ios-patterns`,
+bare (`apple-design`) or namespaced (`ios-dev:ios-patterns`,
 `axiom:axiom-ios-ui`) — strip any `<plugin>:` prefix before comparing
 against candidate skill names.
 

@@ -82,7 +82,7 @@ generated_skills="$(
 
 # The specialist plugins publish a subset, so each generated tree
 # must hold exactly its include set — an over-broad filter would ship the
-# release-automation families (asc-*, gplay-*) that were never accepted.
+# release-automation family (gplay-*) that was never accepted.
 assert_codex_skills() {
   local plugin="$1" expected="$2" actual
   actual="$(

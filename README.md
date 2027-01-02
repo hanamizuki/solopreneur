@@ -33,12 +33,13 @@ See the [full install guide](#install).
 | [`solopreneur`](#solopreneur-core) | 14 in-house skills (12 product workflows + merge and Codex-agent plumbing) |
 | [`marketer`](#marketer) | `marketer` agent + 7 in-house skills (6 marketing workflows + agent router) |
 | [`designer`](#designer) | `palette`, the `designer` agent, and 2 vendored design skills (`impeccable` + `taste-skill`) |
-| [`ios-dev`](#ios-dev) | `ios-dev` agent + `ios-patterns` + 24 vendored skills (`apple-design` + `asc-*` + `iphone-apps`) |
+| [`ios-dev`](#ios-dev) | `ios-dev` agent + `ios-patterns` + 2 vendored skills (`apple-design` + `iphone-apps`); App Store Connect skills come from the upstream [`asc` plugin](#ios-dev) |
 | [`android-dev`](#android-dev) | `android-dev` agent + `android-patterns` + 35 vendored skills (Compose + `gplay-*` + Android official) |
 | [`ai-engineer`](#ai-engineer) | `ai-engineer` agent + 1 vendored skill (`senior-prompt-engineer`) |
 | [`neo4j-dev`](#neo4j-dev) | `neo4j-dev` agent + 4 vendored Neo4j skills |
 
-On Claude Code, installing any sub-plugin auto-pulls `solopreneur`. Requires Claude Code
+On Claude Code, installing any sub-plugin auto-pulls `solopreneur`. `ios-dev` also
+needs the `asc` plugin from [another marketplace](#ios-dev). Requires Claude Code
 **≥ v2.1.110** for plugin dependency resolution.
 
 Codex currently publishes the compatible `solopreneur` core subset:
@@ -194,20 +195,42 @@ the `designer` agent for web, iOS, and Android and two vendored design skills.
 ### `ios-dev`
 
 The `ios-dev` agent (SwiftUI / SwiftData / concurrency / testing / App Store)
-plus the in-house `ios-patterns` skill and 24 vendored skills covering Apple
-design principles, App Store Connect CLI workflows, and full iPhone app
-build/debug/ship.
+plus the in-house `ios-patterns` skill and 2 vendored skills covering Apple
+design principles and full iPhone app build/debug/ship. App Store Connect
+workflows come from the upstream `asc` plugin, which `ios-dev` depends on.
+
+#### Install
+
+Claude Code never adds another marketplace for you, so add `rorkai` **before**
+installing `ios-dev`. The `asc` plugin then installs with it:
+
+```bash
+claude plugin marketplace add rorkai/app-store-connect-cli-skills
+claude plugin install ios-dev@solopreneur
+```
+
+Without the `rorkai` marketplace, the install still reports success, but
+`ios-dev` does not load and `claude plugin list` shows an error for the missing
+dependency `asc@rorkai`. To fix it, run:
+
+```bash
+claude plugin marketplace add rorkai/app-store-connect-cli-skills
+claude plugin install asc@rorkai
+```
+
+Then start a new session. Updating from a version that bundled the `asc-*`
+skills needs the same step; see [MIGRATION.md](./MIGRATION.md#ios-dev-app-store-connect-skills-move-to-the-asc-plugin).
 
 #### Bundled skills
 
 - [**`ios-patterns`**](./skills/ios-dev/ios-patterns/SKILL.md) (in-house): SwiftUI conventions: i18n, date parsing, Previews, state management, sheet & navigation, list spacing, expandable animation, keyboard Done button.
-- **`asc-cli` skills** (22): vendored from [rorkai/app-store-connect-cli-skills](https://github.com/rorkai/app-store-connect-cli-skills). End-to-end App Store Connect workflows: TestFlight, releases, metadata, IAP, signing, screenshots, crash triage, ASO audit, RevenueCat catalog sync, notarization, submission health. ([`asc-app-create-ui`](./skills/ios-dev/asc-app-create-ui/SKILL.md), [`asc-aso-audit`](./skills/ios-dev/asc-aso-audit/SKILL.md), [`asc-build-lifecycle`](./skills/ios-dev/asc-build-lifecycle/SKILL.md), [`asc-cli-usage`](./skills/ios-dev/asc-cli-usage/SKILL.md), [`asc-crash-triage`](./skills/ios-dev/asc-crash-triage/SKILL.md), [`asc-id-resolver`](./skills/ios-dev/asc-id-resolver/SKILL.md), [`asc-localize-metadata`](./skills/ios-dev/asc-localize-metadata/SKILL.md), [`asc-metadata-sync`](./skills/ios-dev/asc-metadata-sync/SKILL.md), [`asc-notarization`](./skills/ios-dev/asc-notarization/SKILL.md), [`asc-ppp-pricing`](./skills/ios-dev/asc-ppp-pricing/SKILL.md), [`asc-release-flow`](./skills/ios-dev/asc-release-flow/SKILL.md), [`asc-revenuecat-catalog-sync`](./skills/ios-dev/asc-revenuecat-catalog-sync/SKILL.md), [`asc-screenshot-resize`](./skills/ios-dev/asc-screenshot-resize/SKILL.md), [`asc-shots-pipeline`](./skills/ios-dev/asc-shots-pipeline/SKILL.md), [`asc-signing-setup`](./skills/ios-dev/asc-signing-setup/SKILL.md), [`asc-submission-health`](./skills/ios-dev/asc-submission-health/SKILL.md), [`asc-subscription-localization`](./skills/ios-dev/asc-subscription-localization/SKILL.md), [`asc-testflight-orchestration`](./skills/ios-dev/asc-testflight-orchestration/SKILL.md), [`asc-wall-submit`](./skills/ios-dev/asc-wall-submit/SKILL.md), [`asc-whats-new-writer`](./skills/ios-dev/asc-whats-new-writer/SKILL.md), [`asc-workflow`](./skills/ios-dev/asc-workflow/SKILL.md), [`asc-xcode-build`](./skills/ios-dev/asc-xcode-build/SKILL.md))
 - [**`apple-design`**](./skills/ios-dev/apple-design/SKILL.md): vendored from [emilkowalski/skills](https://github.com/emilkowalski/skills/tree/main/skills/apple-design). Apple's fluid interface design principles translated for the web — spring animations, gesture-driven UI, momentum projection, translucent materials, typography, reduced-motion.
 - [**`iphone-apps`**](./skills/ios-dev/iphone-apps/SKILL.md): vendored from [glittercowboy/taches-cc-resources](https://github.com/glittercowboy/taches-cc-resources/tree/main/skills/expertise/iphone-apps). CLI-only iPhone app workflow (build, debug, test, ship).
 
 #### Requirements
 
-- **`asc` CLI**: **required** by every `asc-*` skill. Without it, those 22 skills won't run. Install from [rorkai/App-Store-Connect-CLI](https://github.com/rorkai/App-Store-Connect-CLI).
+- **`asc` plugin** ([rorkai/app-store-connect-cli-skills](https://github.com/rorkai/app-store-connect-cli-skills)): **required** on Claude Code. End-to-end App Store Connect workflows: TestFlight, releases, metadata, IAP, signing, screenshots, crash triage, ASO audit, RevenueCat catalog sync, notarization, submission health. Invoke its skills as `asc:<skill>`, for example `asc:asc-release-flow`.
+- **`asc` CLI**: **required** by every skill in the `asc` plugin. Without it, those skills won't run. Install from [rorkai/App-Store-Connect-CLI](https://github.com/rorkai/App-Store-Connect-CLI).
 - **[Axiom](https://github.com/CharlesWiltgen/Axiom)** plugin: 200+ skills covering SwiftUI, SwiftData, concurrency, testing, App Store, camera, AI, graphics. After install, run `/rebuild-skill-index` once and the iOS-relevant skills appear in the `ios-dev` agent's extended index. Install: `claude plugin marketplace add CharlesWiltgen/Axiom` then `claude plugin install axiom@axiom-marketplace`.
 
 ---
@@ -354,6 +377,7 @@ claude plugin install solopreneur@solopreneur
 # Then install whichever roles apply
 claude plugin install marketer@solopreneur
 claude plugin install designer@solopreneur
+claude plugin marketplace add rorkai/app-store-connect-cli-skills   # ios-dev needs this first
 claude plugin install ios-dev@solopreneur
 claude plugin install android-dev@solopreneur
 claude plugin install ai-engineer@solopreneur
@@ -390,6 +414,14 @@ something to read:
 
 ```bash
 codex plugin add android-dev@solopreneur   # or ios-dev / ai-engineer / neo4j-dev
+```
+
+The Codex `ios-dev` package does not include the App Store Connect skills. To
+use them, install the upstream plugin yourself:
+
+```bash
+codex plugin marketplace add rorkai/app-store-connect-cli-skills
+codex plugin add asc@rorkai
 ```
 
 Install Palette with the Codex designer package:

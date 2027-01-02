@@ -2,14 +2,52 @@
 
 Breaking renames in this marketplace's history. The plugin renames need an
 uninstall + reinstall; the skill renames only need a plugin update, but the old
-command names stop resolving.
+command names stop resolving. The `asc` move needs one extra marketplace.
 
+- [`ios-dev`: App Store Connect skills move to the `asc` plugin](#ios-dev-app-store-connect-skills-move-to-the-asc-plugin):
+  add the `rorkai` marketplace or `ios-dev` stops loading.
 - [Skill consolidation: `/plan-review`](#skill-consolidation-plan-review):
   `/tech-vetting` renamed, `/second-opinion` retired, both folded into one skill.
 - [v0.5.x → v0.5.3](#v05x--v053): drop the `solo-` prefix on sub-plugins.
 - [v0.3.0 → v0.5.x](#v030--v05x): rename the `solopreneur-*` family to
   `solopreneur` + `solo-*`, split out the designer agent, add `solo-marketer`
   and `solo-neo4j-dev`, drop `solopreneur-nextjs` and `solopreneur-python`.
+
+---
+
+## `ios-dev`: App Store Connect skills move to the `asc` plugin
+
+Lands in the first `ios-dev` release after `ios-dev--v0.4.16`. Affects `ios-dev`
+only.
+
+### What changed
+
+`ios-dev` no longer bundles copies of the 22 `asc-*` skills. It depends on their
+upstream source instead, the `asc` plugin in the `rorkai` marketplace
+([rorkai/app-store-connect-cli-skills](https://github.com/rorkai/app-store-connect-cli-skills)).
+
+| Before | After |
+|---|---|
+| `ios-dev:asc-release-flow` | `asc:asc-release-flow` |
+| `ios-dev:asc-<name>` | `asc:asc-<name>` |
+
+### What to run
+
+```bash
+claude plugin marketplace add rorkai/app-store-connect-cli-skills
+claude plugin install asc@rorkai
+claude plugin marketplace update solopreneur
+claude plugin update ios-dev@solopreneur
+```
+
+Then start a new session.
+
+If you update `ios-dev` first, all of it stops loading, including the `ios-dev`
+agent and `ios-patterns`, and `claude plugin list` shows an error for the
+missing dependency `asc@rorkai`. The first two commands fix it.
+
+The Codex `ios-dev` package never included these skills, so nothing changes
+there.
 
 ---
 

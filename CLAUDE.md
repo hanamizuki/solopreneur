@@ -7,7 +7,7 @@ This repo ships **seven sub-plugins** from a single marketplace:
 | `solopreneur` | `skills/solopreneur/` | `src/solopreneur/` | — |
 | `designer` | `skills/designer/` | `src/designer/` | `solopreneur` |
 | `marketer` | `skills/marketer/` | `src/marketer/` | `solopreneur` |
-| `ios-dev` | `skills/ios-dev/` | `src/ios-dev/` | `solopreneur` |
+| `ios-dev` | `skills/ios-dev/` | `src/ios-dev/` | `solopreneur`, `asc@rorkai` |
 | `android-dev` | `skills/android-dev/` | `src/android-dev/` | `solopreneur` |
 | `ai-engineer` | `skills/ai-engineer/` | `src/ai-engineer/` | `solopreneur` |
 | `neo4j-dev` | `skills/neo4j-dev/` | `src/neo4j-dev/` | `solopreneur` |

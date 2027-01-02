@@ -295,6 +295,13 @@ if ! CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" \
   echo "error: Claude marketplace add failed for $REPO_ROOT" >&2
   exit 1
 fi
+# ios-dev depends on asc@rorkai, and Claude Code never adds another marketplace
+# on its own. Users add it first, so the smoke does too.
+if ! CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" \
+  claude plugin marketplace add rorkai/app-store-connect-cli-skills; then
+  echo "error: Claude marketplace add failed for rorkai" >&2
+  exit 1
+fi
 while IFS= read -r plugin; do
   if CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" \
     claude plugin install "$plugin@$claude_marketplace_name" --scope user; then
@@ -304,6 +311,16 @@ while IFS= read -r plugin; do
     fail=1
   fi
 done < <(jq -r '.plugins[].name' "$CLAUDE_MARKETPLACE")
+# `plugin install` exits 0 even when a dependency is missing and the plugin
+# cannot load; only the listing shows it.
+if ! claude_listing="$(CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" claude plugin list --json)" \
+   || ! load_errors="$(jq -r '.[] | select(.errors) | "\(.id): \(.errors | join("; "))"' <<<"$claude_listing")"; then
+  echo "error: cannot read the Claude plugin listing" >&2
+  fail=1
+elif [[ -n "$load_errors" ]]; then
+  printf 'error: installed plugin does not load: %s\n' "$load_errors" >&2
+  fail=1
+fi
 
 # Keep the non-empty publication path covered independently of production
 # registry entries with a hermetic canary and a real Codex install.

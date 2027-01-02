@@ -1,7 +1,7 @@
 {
   "name": "ios-dev",
   "version": "0.4.16",
-  "description": "iOS/macOS SwiftUI expertise. Ships the ios-dev agent, ios-patterns, and 24 vendored third-party skills (apple-design + iphone-apps + asc-* App Store Connect CLI).",
+  "description": "iOS/macOS SwiftUI expertise. Ships the ios-dev agent, ios-patterns, and 2 vendored third-party skills (apple-design + iphone-apps). App Store Connect skills come from the upstream asc plugin.",
   "license": "MIT",
   "author": {
     "name": "Hana Chang"
@@ -9,8 +9,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "iOS Dev",
-    "shortDescription": "iOS/macOS SwiftUI expertise. Ships the ios-dev agent, ios-patterns, and 24 vendored third-party skills (apple-design + iphone-apps + asc-* App Store Connect CLI).",
-    "longDescription": "iOS/macOS SwiftUI expertise. Ships the ios-dev agent, ios-patterns, and 24 vendored third-party skills (apple-design + iphone-apps + asc-* App Store Connect CLI).",
+    "shortDescription": "iOS/macOS SwiftUI expertise. Ships the ios-dev agent, ios-patterns, and 2 vendored third-party skills (apple-design + iphone-apps). App Store Connect skills come from the upstream asc plugin.",
+    "longDescription": "iOS/macOS SwiftUI expertise. Ships the ios-dev agent, ios-patterns, and 2 vendored third-party skills (apple-design + iphone-apps). App Store Connect skills come from the upstream asc plugin.",
     "developerName": "Hana Chang",
     "category": "Developer Tools",
     "capabilities": [

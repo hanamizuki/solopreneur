@@ -362,12 +362,12 @@ update the registry and its behavioral scenarios in the same change.
 
 ## Source-shape inventory
 
-The registry enumerates and validates all 89 canonical skills. Source shape is
+The registry enumerates and validates all 67 canonical skills. Source shape is
 a maintenance classification, not a Codex support claim.
 
 | Source shape | Count | Initial scope |
 | --- | ---: | --- |
-| `shared` | 77 | All Android, iOS, AI engineering, and Neo4j skills; two designer skills (`palette` and `taste-skill`); six marketer skills; `perspective`, `post-mortem`, and `sign-offs` |
+| `shared` | 55 | All Android, iOS, AI engineering, and Neo4j skills; two designer skills (`palette` and `taste-skill`); six marketer skills; `perspective`, `post-mortem`, and `sign-offs` |
 | `shared_with_seams` | 8 | `impeccable`, `codex-agents-bootstrap`, `handoff`, `preview`, `rebuild-skill-index`, `session-retro`, `specialist-review`, `todos-cleanup` |
 | `native_engines` | 4 | `greenlight`, `autopilot`, `plan-review`, `using-marketer` |
 
