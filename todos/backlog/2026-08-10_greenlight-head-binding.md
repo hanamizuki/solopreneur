@@ -94,5 +94,5 @@ push-back exit no longer ends on a commit pushed after its reviewers were trigge
 What is left is everything inside the loop, as described above: `REVIEWED_SHA` is
 the commit Greenlight ended on, not proof that the gate's verdict was about that
 commit. A late verdict on an older commit can still end the loop, and would then
-vouch for the newer one. A person who runs `/greenlight` and then `/merge-pr` by
-hand gets no binding unless they pass `expect-head` themselves.
+vouch for the newer one. A person who runs `/greenlight` and then merges by
+hand gets no binding unless they pass `gh pr merge --match-head-commit` themselves.

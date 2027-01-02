@@ -183,8 +183,8 @@ For each executable PR, run its two stages as two Agent calls:
    A review agent that dies, is refused, or returns no Result JSON still ends
    this PR: its final result is `failed`, with the hand-off's `github_number`
    and `worktree_path` and an `error` saying what happened and to check the PR
-   (if it is still open, it can be finished with `/greenlight` and
-   `/merge-pr`) — the row the wave script reports.
+   (if it is still open, it can be finished with `/greenlight` and a merge by
+   hand) — the row the wave script reports.
 
 Dispatch every PR's implement agent first — as background agents
 (`run_in_background: true`) where the Agent tool offers that, otherwise together
@@ -325,8 +325,8 @@ hand-off when the review stage never ran):
 | Test failure (after retries) | blocked |
 | PR creation failure | retry once |
 | Review loop halt (greenlight returns a halt) | No separate round cap here — defer to greenlight's own per-size round bound (S 3 / M 5 / L 10). Route by the `reason_class` the review agent put in `error` (the payload itself stays in the PR's worktree): `transient-dependency` → wait and re-dispatch the PR's review agent only, as Step 3's exception prescribes — its PR and worktree already exist; `invariant-violation` / `authority-boundary` → blocked. See greenlight's [Escalation taxonomy](../../greenlight/SKILL.md#escalation-taxonomy-halt--flag--note). |
-| CI failure | read CI log, dispatch fix subagent |
-| Merge conflict | auto rebase + force push |
+| CI failure | the review agent's own gate handles it (template Step 6); what it cannot fix → blocked |
+| Merge refused, conflicts included | blocked — never rebase, force-push, or merge another way |
 | GitHub API unavailable | wait 60s and retry, blocked after 2 attempts |
 
 ### state.json Write Rules

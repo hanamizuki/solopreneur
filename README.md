@@ -42,7 +42,7 @@ On Claude Code, installing any sub-plugin auto-pulls `solopreneur`. Requires Cla
 **≥ v2.1.110** for plugin dependency resolution.
 
 Codex currently publishes the compatible `solopreneur` core subset:
-`autopilot`, `greenlight`, `handoff`, `merge-pr`, `perspective`,
+`autopilot`, `greenlight`, `handoff`, `perspective`,
 `plan-review`, `post-mortem`, `preview`, `sign-offs`, and
 `specialist-review`; the specialist plugins publish their own vendored
 knowledge skills alongside it,
@@ -58,7 +58,6 @@ Codex V1 is intentionally a smaller, fail-closed surface:
 | `$solopreneur:autopilot` | One natural PR, run now, from a clean and up-to-date `main`. No multi-PR waves or scheduling. |
 | `$solopreneur:greenlight external` | Open PRs sized S or M, with an authenticated Claude CLI as the independent final gate. No uncommitted, post-commit, or L-size runs. |
 | `$solopreneur:handoff` | Document printed inline, plus a best-effort `/tmp` file. A read-only sandbox blocks the file; the printed document is the deliverable. |
-| `$solopreneur:merge-pr` | Merge-only flow with exact-head checks; no pre-merge plan or worktree mutation. |
 | `$solopreneur:perspective` | Same ten perspectives. Name the one you want up front in `codex exec` — the menu needs a conversational surface. |
 | `$solopreneur:plan-review internal` | Technical and lean findings only; no outside review, adjudication, or write-back. |
 | `$solopreneur:plan-review` | Full review with a Claude CLI outside opinion, then user adjudication and approved write-back. Requires a Claude subscription for the outside opinion; skips it when unavailable. |
@@ -124,7 +123,6 @@ Start them and walk away. They loop until the job is done.
 |---|---|
 | [`/autopilot`](./skills/solopreneur/autopilot/SKILL.md) | **Auto Build.** Splits a large feature into multiple PRs and orchestrates unattended implementation, review, and merge. Supports scheduling for off-hours execution |
 | [`/greenlight`](./skills/solopreneur/greenlight/SKILL.md) | **Code Review Loop.** Triggers external reviewers (Codex bot + CLI, the Gemini bot when active on the repo, CodeRabbit), fixes issues, re-triggers. Review depth scales with PR risk (S/M/L sizing). Loops until the PR is clean |
-| [`/merge-pr`](./skills/solopreneur/merge-pr/SKILL.md) | **Merge Gate.** Verifies reviews, checks, branch state, and mergeability before merging the current pull request and cleaning up its worktree |
 
 #### Discovery and platform plumbing
 

@@ -97,7 +97,6 @@
       "designer:impeccable",
       "solopreneur:codex-agents-bootstrap",
       "solopreneur:handoff",
-      "solopreneur:merge-pr",
       "solopreneur:preview",
       "solopreneur:rebuild-skill-index",
       "solopreneur:session-retro",
@@ -583,7 +582,6 @@
       },
       "dependencies": [
         "solopreneur:greenlight",
-        "solopreneur:merge-pr",
         "solopreneur:plan-review"
       ],
       "requiredCapabilities": {
@@ -733,65 +731,6 @@
         "codex-app": [
           "git",
           "bash"
-        ]
-      },
-      "optionalEnhancements": []
-    },
-    "solopreneur:merge-pr": {
-      "support": {
-        "codex-exec": "degraded",
-        "codex-tui": "degraded",
-        "codex-app": "degraded"
-      },
-      "publication": {
-        "codex": "include"
-      },
-      "sharedContract": "skills/solopreneur/merge-pr/SKILL.md",
-      "platformResources": [
-        "src/solopreneur/shared/config.sh",
-        "skills/solopreneur/merge-pr/SKILL.md"
-      ],
-      "limitations": {
-        "codex-exec": "docs/spec/2026-08-11-codex-autopilot-dependencies.md",
-        "codex-tui": "docs/spec/2026-08-11-codex-autopilot-dependencies.md",
-        "codex-app": "docs/spec/2026-08-11-codex-autopilot-dependencies.md"
-      },
-      "acceptance": {
-        "codex-exec": [
-          "docs/spec/2026-08-11-codex-autopilot-dependencies.md#a5-merge-fail-closed-boundaries",
-          "docs/spec/2026-08-11-codex-autopilot-dependencies.md#a6-atomic-live-merge"
-        ],
-        "codex-tui": [
-          "docs/spec/2026-08-11-codex-autopilot-dependencies.md#a5-merge-fail-closed-boundaries",
-          "docs/spec/2026-08-11-codex-autopilot-dependencies.md#a6-atomic-live-merge"
-        ],
-        "codex-app": [
-          "docs/spec/2026-08-11-codex-autopilot-dependencies.md#a5-merge-fail-closed-boundaries",
-          "docs/spec/2026-08-11-codex-autopilot-dependencies.md#a6-atomic-live-merge"
-        ]
-      },
-      "dependencies": [],
-      "requiredCapabilities": {
-        "codex-exec": [
-          "git",
-          "gh",
-          "jq",
-          "bash",
-          "github-network"
-        ],
-        "codex-tui": [
-          "git",
-          "gh",
-          "jq",
-          "bash",
-          "github-network"
-        ],
-        "codex-app": [
-          "git",
-          "gh",
-          "jq",
-          "bash",
-          "github-network"
         ]
       },
       "optionalEnhancements": []

@@ -1,7 +1,7 @@
 # Codex Skill Portability Architecture
 
 **Status:** Approved design; rollout rows 3–9 complete; Greenlight, Plan Review,
-Merge PR, Autopilot V1, and Preview are included as degraded on Codex exec,
+Autopilot V1, and Preview are included as degraded on Codex exec,
 TUI, and App
 
 **Date:** 2026-08-09
@@ -93,8 +93,7 @@ The core critical path is:
 3. Publish Greenlight Codex pull-request mode with unattended review,
    independent final-diff coverage, objective verification, and structured
    halt and result outputs.
-4. Close only the Autopilot-critical `plan-review internal` and safe
-   `merge-pr` seams.
+4. Close only the Autopilot-critical `plan-review internal` seam.
 5. Deliver Autopilot Codex V1 as run-now, single-pull-request orchestration with
    explicit worktree ownership. An unavailable specialist uses a generic Codex
    worker under the same brief and contract; it does not block core V1.
@@ -363,13 +362,13 @@ update the registry and its behavioral scenarios in the same change.
 
 ## Source-shape inventory
 
-The registry enumerates and validates all 90 canonical skills. Source shape is
+The registry enumerates and validates all 89 canonical skills. Source shape is
 a maintenance classification, not a Codex support claim.
 
 | Source shape | Count | Initial scope |
 | --- | ---: | --- |
 | `shared` | 77 | All Android, iOS, AI engineering, and Neo4j skills; two designer skills (`palette` and `taste-skill`); six marketer skills; `perspective`, `post-mortem`, and `sign-offs` |
-| `shared_with_seams` | 9 | `impeccable`, `codex-agents-bootstrap`, `handoff`, `merge-pr`, `preview`, `rebuild-skill-index`, `session-retro`, `specialist-review`, `todos-cleanup` |
+| `shared_with_seams` | 8 | `impeccable`, `codex-agents-bootstrap`, `handoff`, `preview`, `rebuild-skill-index`, `session-retro`, `specialist-review`, `todos-cleanup` |
 | `native_engines` | 4 | `greenlight`, `autopilot`, `plan-review`, `using-marketer` |
 
 `handoff` is at least a seam because delivery tools differ. `plan-review` and
@@ -496,7 +495,7 @@ the agent-distribution prerequisite and does not certify marketer skill parity.
 | 5. Shared core foundations | Add one executable config/plugin-root resolver and platform-resource validation | Greenlight scripts and prompts resolve the same platform-aware config; existing Claude behavior remains unchanged |
 | 6. Greenlight baseline | Complete — A2 run 1 ended in push-back on a non-convergent fixture; run 2 produced the accepted seeded-finding → fix → re-review → clean terminal path | The `external` subset runs from the same skill body on both hosts; divergences and the clean-pass size ceiling are recorded in the Greenlight port spec |
 | 7. Greenlight Codex PR mode | Complete — the degraded `external` S/M surface is accepted on exec, TUI, and App and included in the filtered publication | Structured pass, halt, and failure results; no clean result without an independent final-diff reviewer. Reviewed-head binding remains a shared defect, not a Codex parity gate |
-| 8. Autopilot dependency closure | Complete — degraded `plan-review internal` and mutation-free `merge-pr` profiles are accepted on exec, TUI, and App and included in filtered publication | Internal Plan Review is findings-only; attended full mode uses Claude CLI for Stage 3 and user-approved write-back. Merge PR performs no pre-merge mutation, pins CI to the head, and uses GitHub's atomic head precondition |
+| 8. Autopilot dependency closure | Complete — the degraded `plan-review internal` profile is accepted on exec, TUI, and App and included in filtered publication | Internal Plan Review is findings-only; attended full mode uses Claude CLI for Stage 3 and user-approved write-back. |
 | 9. Autopilot Codex V1 | Complete — run-now, single-PR orchestration is included with explicit worktree ownership and a built-in worker fallback | PR #174 completed plan review, implementation, Greenlight, exact-head CI, atomic merge, parent verification, cleanup, and structured reporting; merged as `1b0dd7f` |
 | 10. Core workflow expansion | Add Greenlight's remaining modes, then Autopilot multi-PR waves | Each mode earns its own support status and preserves the shared contract |
 | 11. Scheduling | Add Codex App scheduling as a separate capability | No CLI or run-now path claims Claude Cron parity |
@@ -507,12 +506,11 @@ Autopilot must not begin its Codex engine merely because Greenlight's contract
 exists. On each target surface, Greenlight must be `full`, or its `degraded`
 contract must retain unattended pull-request review, structured halt and reason
 results, independent final-diff coverage, objective verification, and the final
-result summary that Autopilot consumes. `plan-review internal` and `merge-pr`
+result summary that Autopilot consumes. `plan-review internal`
 must also have a supported dependency closure on that surface. A CI repair or
 any other head mutation invalidates the prior Greenlight result: Greenlight and
-CI must run again before merge. The V1 `merge-pr` seam must not perform a new
-post-Greenlight consolidation mutation unless it reruns both gates afterward;
-prefer moving consolidation before final review.
+CI must run again before merge. Autopilot's merge step
+commits nothing of its own and merges only the commit Greenlight ended on.
 
 App scheduling is a later capability. The initial Autopilot Codex scope is
 run-now and single-PR only; a mapping must not pretend to reproduce Claude Cron,
@@ -522,7 +520,7 @@ orchestrator uses a generic Codex worker with the same self-contained brief and
 acceptance contract.
 
 The agent-distribution and filtered-publication prerequisites are complete.
-The registry includes degraded Greenlight, Plan Review, Merge PR, Autopilot V1,
+The registry includes degraded Greenlight, Plan Review, Autopilot V1,
 and local-only Preview on exec, TUI, and App; reviewed-head binding remains in
 the shared backlog and does not block Codex publication. Preview's explicit
 Vercel mode fails closed on every Codex surface. Autopilot V1 is accepted, so

@@ -166,9 +166,7 @@ resets between commands, so:
   path under it. The
   one repository path outside it you may touch is the spec below, read-only; a
   skill's own files, config and temp files are not covered by this rule.
-- Do not create, rename, remove, or switch a worktree or branch yourself. What
-  `/merge-pr` does on its own — deleting the merged branch, cleaning up other
-  already-merged worktrees — is expected; let it run.
+- Do not create, rename, remove, or switch a worktree or branch.
 - First verify all five: `git rev-parse --show-toplevel` is exactly that path,
   `git branch --show-current` is `{BRANCH}`,
   `git status --porcelain --untracked-files=all` lists nothing but untracked
@@ -288,11 +286,7 @@ foreground command to the background once it has run for 180 seconds.)
 - Then read `gh pr checks {PR_NUMBER}`. **"No checks reported yet" for
   `REVIEWED_SHA` is treated as pending — keep polling, never as success.**
   Absence of checks is never a pass.
-- All checks green for `REVIEWED_SHA` → invoke `/merge-pr expect-head <REVIEWED_SHA>`
-  with the full SHA. It re-verifies CI itself, and stops before changing anything
-  when the PR head is another commit; treat that stop as a moved head, as above. If
-  it stops later, after pushing its own plan commit, call it once more with
-  the `expect-head` value it names; that is not a moved head.
+- All checks green for `REVIEWED_SHA` (skipped ones count as green) → merge, as below.
 - Any check failed (even while others are still running) → read the PR head again:
   if it moved, the failure may be another commit's, so handle the moved head as
   above. Otherwise read the CI log and attempt one fix, once in this run:
@@ -308,13 +302,37 @@ foreground command to the background once it has run for 180 seconds.)
 - A repo with **zero CI configured** is indistinguishable from "checks not
   registered yet" at this poll, so autopilot deliberately keeps treating it as
   pending and stops rather than auto-merging with no signal — an unattended run
-  must not merge blind. To land a genuinely CI-less repo, run `/merge-pr`
-  directly; its gate merges with an explicit `merged with no CI signal` flag.
+  must not merge blind. Say in `error` that no check was ever reported, so the
+  user can merge the PR by hand.
+
+**Merge.** First run `git diff --quiet HEAD` in the PR's worktree: a tracked
+change left there is work the merge would not contain, so stop. Then run exactly
+this, once, with the full SHA:
+
+    gh pr merge {PR_NUMBER} --squash --match-head-commit <REVIEWED_SHA>
+
+GitHub refuses it when the PR head is any other commit. Add no other flag:
+`--admin` and `--auto` go around the checks, and `--delete-branch` fails inside a
+worktree after the merge went through.
+
+Whatever it printed or returned, read the PR back:
+`gh pr view {PR_NUMBER} --json state,headRefOid`. Exit status 0 is not proof — with
+a merge queue, `gh` exits 0 having only queued the PR or switched on auto-merge.
+If the read fails, or still says `OPEN` after an exit 0, repeat the read (never the
+merge) up to 5 times, 10 seconds apart.
+- `MERGED` with `headRefOid` equal to `REVIEWED_SHA` → `success`.
+- Anything else → `blocked`, with `gh`'s own message in `error`. This covers a moved
+  head, a conflict, a merge queue, missing permission, and a repo that does not
+  allow squash merges. Do not retry, rebase, or merge another way. If the
+  command exited 0 but the PR is still open, run
+  `gh pr merge {PR_NUMBER} --disable-auto` and ignore its result: auto-merge left on
+  could land a later push nobody reviewed. Say in `error` that the PR may still be
+  in the merge queue. If no read succeeded, say that the outcome is unknown.
 
 ### 7. Cleanup
-- Claude Code: do not remove the worktree yourself. `/merge-pr` leaves it for a
-  later cleanup pass (its own Step 0 on the next run, or the Orchestrator's
-  Phase 0).
+- Claude Code: do not remove the worktree or any branch. The Orchestrator's next
+  Phase 0 removes the worktree of a scheduled run; after a run-now it is the
+  user's to remove. The branches stay.
 - Codex: do not remove the worktree or local branch. The parent owns cleanup and
   performs it only after independently verifying the merge. Leave the assigned
   worktree clean and report its exact path.
@@ -365,8 +383,9 @@ How you emit the result depends on how you were dispatched:
 - Legacy Agent dispatch (spawned directly via the Agent tool): print the same
   JSON as today (the Result JSON block above), exactly as prior versions did.
 - Codex `spawn_agent` dispatch: FINAL output MUST be exactly the result object —
-  no surrounding prose, markdown, or code fence. `success` means `/merge-pr`
-  verified `MERGED`; the parent still independently verifies before cleanup.
+  no surrounding prose, markdown, or code fence. `success` means Step 6
+  read the PR back as `MERGED`; the parent still independently verifies before
+  cleanup.
 ```
 
 ---

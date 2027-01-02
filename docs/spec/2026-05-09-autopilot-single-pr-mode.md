@@ -12,14 +12,14 @@
 > If the task only needs 1 PR (no splitting needed), suggest the user
 > implement directly without this skill.
 
-This pushes single-PR work back to the user, who then has to manually orchestrate the same lifecycle that `/autopilot` already automates: open a worktree, run `/preflight`, implement, push, create PR, run `/greenlight`, wait for CI, run `/merge-pr`. The full automation chain exists; the skill just refuses to expose it for the small-scope case.
+This pushes single-PR work back to the user, who then has to manually orchestrate the same lifecycle that `/autopilot` already automates: open a worktree, run `/preflight`, implement, push, create PR, run `/greenlight`, wait for CI, merge. The full automation chain exists; the skill just refuses to expose it for the small-scope case.
 
 The user wants `/autopilot` to handle single-PR tasks too, with the **same end-to-end flow** (preflight → worktree → implement → PR → greenlight → CI → merge), minus the parts that only matter for multiple PRs (dependency graph, parallel safety, batch execution loop, multi-entry state).
 
 ## Goals
 
 - Single-PR tasks can run through `/autopilot` without dummy-splitting into 1 fake PR.
-- The full automation flow still runs — preflight, isolated worktree, greenlight, CI gate, `/merge-pr`. None of these are skipped.
+- The full automation flow still runs — preflight, isolated worktree, greenlight, CI gate, merge. None of these are skipped.
 - Multi-PR flow is unchanged.
 - `references/orchestrator.md` and `references/pr-subagent-template.md` do **not** need to be modified.
 - Single-PR mode kicks in organically during planning — no new commands, flags, or sibling skills.
@@ -28,7 +28,7 @@ The user wants `/autopilot` to handle single-PR tasks too, with the **same end-t
 
 - Adding a "run now" option to multi-PR mode. The user did not ask for it; CronCreate scheduling has real value when N subagents run in parallel for an unknown duration.
 - Recovery for the single-PR + run-now path. If the session dies mid-execution, the user re-runs `/autopilot`. If they want crash recovery, they pick the schedule path.
-- Creating new dependency-skill checks. Step 0's existing verification of `/preflight`, `/greenlight`, `/merge-pr` is sufficient — single-PR mode reuses the same `pr-subagent-template.md`, which calls all three.
+- Creating new dependency-skill checks. Step 0's existing verification of `/preflight` and `/greenlight` is sufficient — single-PR mode reuses the same `pr-subagent-template.md`, which calls both.
 
 ## Detection: how single-PR mode is triggered
 
@@ -45,7 +45,7 @@ No new flag, argument, or sibling skill. One skill, two internal branches.
 
 ### Step 0 — Verify dependency skills
 
-Unchanged. Single-PR mode reuses `pr-subagent-template.md`, which already invokes `/preflight`, `/greenlight`, and `/merge-pr`.
+Unchanged. Single-PR mode reuses `pr-subagent-template.md`, which already invokes `/preflight` and `/greenlight`.
 
 ### Step 1 — Understand the task
 
@@ -146,7 +146,7 @@ The 10-30 minute estimate is intentional. The user should know that "run now" bl
 
 Worktree branch renaming is handled inside the subagent prompt (the standard prefix in `pr-subagent-template.md` issues `git branch -m {BRANCH}`). This is identical to multi-PR mode.
 
-**The full lifecycle still runs**: Plan Mode → `/preflight` → implement + test → commit + push + `gh pr create` → `/greenlight` → CI poll → `/merge-pr` → cleanup → result JSON. All defined by the unchanged `pr-subagent-template.md`.
+**The full lifecycle still runs**: Plan Mode → `/preflight` → implement + test → commit + push + `gh pr create` → `/greenlight` → CI poll → merge → cleanup → result JSON. All defined by the unchanged `pr-subagent-template.md`.
 
 ## Failure / interruption matrix
 

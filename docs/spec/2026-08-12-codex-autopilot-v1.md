@@ -13,7 +13,7 @@
 The canonical Autopilot skill is published to Codex with one degraded but
 complete execution profile: plan and run one pull request immediately. The
 same child owns plan review, implementation, tests, pull-request creation,
-Greenlight, exact-head CI, and Merge PR. The parent owns explicit worktree
+Greenlight, exact-head CI, and the merge. The parent owns explicit worktree
 creation, independent merge verification, cleanup, and the final report.
 
 Claude Code keeps its existing single-PR, multi-PR, Workflow, Agent isolation,
@@ -44,8 +44,8 @@ worktree path.
 The child replaces Claude Plan Mode with an inline implementation plan, runs
 Plan Review in internal mode, implements and tests the spec, creates a pull
 request against the captured base, runs Greenlight unattended, pins CI to the
-final pushed head, and invokes Merge PR. It emits only the existing result
-object. The parent rejects malformed output and independently binds the
+commit Greenlight ended on, and merges only that commit. It emits only the
+existing result object. The parent rejects malformed output and independently binds the
 reported pull request's `headRefOid` to the exact child worktree head, then
 confirms its head name, base, merged state, merge commit, and remote-base
 ancestry before cleanup. It independently verifies remote-branch deletion on
@@ -59,7 +59,7 @@ the report carries the exact recovery action instead of rewriting remote truth.
 ## Dependency closure
 
 The filtered Codex publication includes Autopilot with explicit dependencies
-on Greenlight, Plan Review, and Merge PR. The profile therefore inherits their
+on Greenlight and Plan Review. The profile therefore inherits their
 documented requirements: repository read/write access, Bash, git, GitHub CLI,
 jq, GitHub network access, and the Claude CLI gate used by Greenlight.
 
@@ -72,8 +72,9 @@ jq, GitHub network access, and the Claude CLI gate used by Greenlight.
   rejected. Stacked pull requests require a future shared Greenlight base-range
   contract and are outside Codex V1.
 - Failure recovery is manual because run-now has no resumable state file.
-- Greenlight and Merge PR retain the degraded contracts documented in their
+- Greenlight and Plan Review retain the degraded contracts documented in their
   own specs.
+- A2 predates the current merge step, which has no live Codex run of its own.
 
 ## Acceptance
 
@@ -84,7 +85,7 @@ canonical preflight against a temporary repository with a bare remote, and
 asserts the publication closure, worker fallback, single-child contract,
 explicit base, worktree ownership, partial-checkout cleanup, symlink refusal,
 PR-head binding, retained failure state, and parent remote cleanup boundary.
-The filtered-publication fixture installed Autopilot plus its three
+The filtered-publication fixture installed Autopilot plus its
 dependencies and no unsupported sibling skills. `validate-codex.sh` passed 46
 Python tests, 68 bootstrap tests, registry and agent validation, generated-root
 drift checks, local install smoke, and the filtered publication fixture. The
@@ -106,7 +107,7 @@ The child opened PR #174 from `main` at head
 two-file scope, and diff checks passed. Greenlight completed one round with an
 independent Claude CLI gate, a clean Codex CLI review, a successful CodeRabbit
 check, a Codex bot handshake, zero fixes, four evidence-backed push-backs, and
-zero unresolved threads. Exact-head CI remained bound to that head. Merge PR
+zero unresolved threads. Exact-head CI remained bound to that head. The child
 re-read both GitHub check surfaces and squash-merged with the atomic head
 precondition as `1b0dd7f900b40a4d8a591e0cf0b73c48899379e3`.
 

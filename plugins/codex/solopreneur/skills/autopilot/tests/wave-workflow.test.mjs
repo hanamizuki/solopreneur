@@ -329,6 +329,12 @@ test('only the commit greenlight passed can reach the merge', () => {
   // fix nobody reviewed used to be merged.
   assert.doesNotMatch(gate, /SHA=\$\(/);
   assert.match(gate, /must equal\s+`REVIEWED_SHA`/);
-  assert.match(gate, /`\/merge-pr expect-head <REVIEWED_SHA>`/);
+  // Exactly two `gh pr merge` calls: the pinned merge, and the one that takes back
+  // an auto-merge. gh exits 0 when it only queued the PR, so the state is read back.
+  assert.deepEqual(gate.match(/gh pr merge [^`\n]*/g), [
+    'gh pr merge {PR_NUMBER} --squash --match-head-commit <REVIEWED_SHA>',
+    'gh pr merge {PR_NUMBER} --disable-auto',
+  ]);
+  assert.match(gate, /`MERGED` with `headRefOid` equal to `REVIEWED_SHA` → `success`/);
   assert.match(gate, /After pushing the fix,\s+go back to Step 5/);
 });

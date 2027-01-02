@@ -77,7 +77,7 @@ generated_skills="$(
   find "$FIXTURE_ROOT/plugins/codex/solopreneur/skills" \
     -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort
 )"
-[[ "$generated_skills" == $'autopilot\nfilter-canary\ngreenlight\nhandoff\nmerge-pr\nperspective\nplan-review\npost-mortem\npreview\nsign-offs\nspecialist-review' ]]
+[[ "$generated_skills" == $'autopilot\nfilter-canary\ngreenlight\nhandoff\nperspective\nplan-review\npost-mortem\npreview\nsign-offs\nspecialist-review' ]]
 [[ -f "$FIXTURE_ROOT/plugins/codex/solopreneur/skills/autopilot/SKILL.md" ]]
 
 # The specialist plugins publish a subset, so each generated tree

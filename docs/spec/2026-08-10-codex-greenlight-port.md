@@ -68,8 +68,7 @@ loads every first-party body the way Claude Code does with arguments and fails
 on any line that comes out different. Vendored bodies are left to their sync,
 which escapes the token and leaves it alone where upstream means a placeholder.
 
-Escaped-`$N` occurrences measured in native bodies that still exist: `merge-pr` 10,
-`todos-cleanup` 5, `greenlight` 5
+Escaped-`$N` occurrences measured in native bodies that still exist: `todos-cleanup` 5, `greenlight` 5
 (greenlight's are all in the inlined config-helper block). Vendored plugins'
 `\$` content is upstream's and is out of scope here.
 
@@ -222,7 +221,7 @@ The five consumers inline one marker-delimited block
    `read_solopreneur_config`, `write_solopreneur_config`,
    `write_solopreneur_repo_config`) exactly as they appear in `config.md`
    today, **with bare `$1`/`$2`** — a real shell file no harness rewrites.
-2. In each SKILL.md consumer (`greenlight`, `merge-pr`, `todos-cleanup`), replace the marker
+2. In each SKILL.md consumer (`greenlight`, `todos-cleanup`), replace the marker
    block's function definitions with a one-line source instruction: resolve
    `../../shared/config.sh` against this skill document's absolute path (both
    harnesses provide it — M2) and `source` it at the top of every shell block
@@ -233,11 +232,8 @@ The five consumers inline one marker-delimited block
    longer needed), execute `config.sh` directly for the behavior tests, and
    turn the drift check into "each consumer's marker block sources the script
    and contains no function definitions".
-5. `merge-pr` additionally carries awk one-liners with
-   escaped field refs (`\$0`/`\$1`/`\$2`) outside the marker block. Per site:
-   move into a small script under the skill's `scripts/`, or rewrite without
-   positional refs (`cut`, `jq`). Judgement call at implementation time; the
-   acceptance bar is simply "no `\$N` remains in any native SKILL.md body".
+5. No `\$N` may remain in any native SKILL.md body: move the code into a small script
+   under the skill's `scripts/`, or rewrite it without positional refs (`cut`, `jq`).
 6. Skill-directory resolution: replace `SCRIPTS="${CLAUDE_SKILL_DIR}/scripts"`
    (`greenlight/SKILL.md:1653`) with the harness-neutral instruction already
    used for the source line — resolve against this skill document's absolute
@@ -550,10 +546,9 @@ Codex surfaces.
 | Deferred | Where |
 | --- | --- |
 | Freezing the reviewed head SHA and binding evidence to it | [todo](../../todos/backlog/2026-08-10_greenlight-head-binding.md) |
-| Atomic merge precondition and post-review mutation in `merge-pr` | [todo](../../todos/backlog/2026-08-10_merge-pr-atomic-merge.md) |
 | Internal review on Codex | platform spawn is proven; blocked on the missing reviewer-agent definitions, briefs, and routing coverage |
 | Uncommitted and post-commit modes | after PR mode works |
 
-The first two are defects in current Claude Code behavior, not gaps in the
-port. Fixing them in the single shared skill body fixes them for both hosts at
+The first is a defect in current Claude Code behavior, not a gap in the
+port. Fixing it in the single shared skill body fixes it for both hosts at
 once, which is the main reason not to fork.

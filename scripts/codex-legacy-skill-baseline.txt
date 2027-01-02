@@ -86,7 +86,6 @@ solopreneur:autopilot
 solopreneur:codex-agents-bootstrap
 solopreneur:greenlight
 solopreneur:handoff
-solopreneur:merge-pr
 solopreneur:perspective
 solopreneur:plan-review
 solopreneur:post-mortem

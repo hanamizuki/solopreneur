@@ -37,7 +37,7 @@ A PR runs as **two agents in sequence**:
 | Stage | Does | Context |
 |---|---|---|
 | Implement | Plan Mode, `/plan-review internal`, implement and test, commit, push, open the PR | A fresh worktree; ends with a hand-off |
-| Review | `/greenlight unattended`, the CI gate, `/merge-pr`, the result | A fresh agent, working in the implement stage's worktree |
+| Review | `/greenlight unattended`, the CI gate, the merge of the reviewed commit, the result | A fresh agent, working in the implement stage's worktree |
 
 **Hand-off.** The implement stage ends by reporting the PR number and the
 absolute path of its worktree. Those two values are filled into the review

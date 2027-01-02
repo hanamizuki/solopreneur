@@ -79,7 +79,7 @@ as a JSON-encoded string rather than an object**; the script parses defensively:
    - **Review** — only after an implement `success` that carries both a PR number
      and a worktree path: `agent(<review_prompt with the two values filled in>,
      { agentType: 'general-purpose', schema: RESULT_SCHEMA, … })`. It runs
-     `/greenlight`, the CI gate and `/merge-pr` inside the implement stage's
+     `/greenlight`, the CI gate and the merge inside the implement stage's
      worktree. **No `isolation`** — a second worktree could not check out the
      PR's branch. The script never retries it: the PR exists, and while it is
      open `/greenlight` can simply be run on it again. (The
@@ -117,7 +117,7 @@ The orchestrator consumes each element of `results` and writes state.json
 
 | Workflow result field | Maps to state.json | Notes |
 |-----------------------|--------------------|-------|
-| `status == "success"` | PR status → `merged` | Merged path (the review agent ran `/merge-pr`) — once the orchestrator has confirmed the PR's state is `MERGED` (`orchestrator.md` Step 3). |
+| `status == "success"` | PR status → `merged` | Merged path (the review agent merged the PR) — once the orchestrator has confirmed the PR's state is `MERGED` (`orchestrator.md` Step 3). |
 | `status != "success"` | PR status → `blocked` | **Final** for the wave — in-script retries already happened; do NOT re-queue to `pending`. One exception: a `transient-dependency` review halt, which the orchestrator re-dispatches first (`orchestrator.md` Step 3). |
 | `stage` | — (not stored) | `implement` or `review`: which stage produced the row. Only a `review` row can be a transient review halt (`orchestrator.md` Step 3). |
 | `github_number` | `number` | May be non-null even for a blocked PR (it was opened, then stuck). |
@@ -389,7 +389,7 @@ async function runPr(pr) {
     // rather than asserting it is still open.
     return result("failed", impl.github_number, null,
       "review agent " + reviewDied + "; check PR #" + impl.github_number +
-      " — if it is still open, finish it with /greenlight and /merge-pr");
+      " — if it is still open, finish it with /greenlight and merge it by hand");
   }
   // The PR number is the implement stage's: it opened the PR, and a
   // model-reported copy from the review stage could drift. But a success that

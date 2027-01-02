@@ -256,7 +256,7 @@ the path string directly, not wrapped in another object).
 `config.sh`, beside this file, **is** the implementation — the five helpers and
 nothing else. It is sourced, never executed. Each consumer carries a
 marker-delimited block that resolves the path and sources it, and defines no
-functions of its own. `skills/solopreneur/merge-pr/SKILL.md` holds the
+functions of its own. `skills/solopreneur/greenlight/SKILL.md` holds the
 canonical copy; the block below reproduces it and must be updated from there,
 never the other way round:
 
