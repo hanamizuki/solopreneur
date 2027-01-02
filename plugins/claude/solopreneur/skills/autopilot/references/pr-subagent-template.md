@@ -238,16 +238,18 @@ the halt payload) and the payload's path into `error` — the Orchestrator
 matches that literal: it retries `reason_class: transient-dependency` and
 blocks on the others.
 
-Only two endings are a pass: greenlight's clean pass and its push-back exit. The
-moment it reports one, record the commit that was reviewed — the full `headSha`
-its last range check (`pr-range.mjs`) printed:
+Only two endings are a pass: greenlight's clean pass, with nothing left over from
+its closing sweep, and its push-back exit. The moment it reports one, record the
+commit that was reviewed — the full `headSha` its closing range check
+(`pr-range.mjs`) printed, which its report names:
 
     REVIEWED_SHA=<headSha>
 
 Do not read `HEAD` or the PR again for it: a commit that arrived since then is
-one nobody reviewed. Write the value out in every later command; shell variables
-do not survive between calls. Any other ending is a halt, and that includes
-running out of rounds right after a fix was pushed: no reviewer saw that fix.
+one nobody reviewed. If you lost the value, run greenlight again. Write it out in
+every later command; shell variables do not survive between calls. Any other
+ending is a halt: report `blocked`. That includes running out of rounds right
+after a fix was pushed, because no reviewer saw that fix.
 
 ### 6. CI Check + Merge
 Only `REVIEWED_SHA` may be merged. Wait for CI pinned to that SHA, for about 10
@@ -264,7 +266,8 @@ at most 4 calls per `REVIEWED_SHA` (the 10 minutes).
 foreground command to the background once it has run for 180 seconds.)
 
     END=$(( $(date +%s) + 150 ))
-    # decided = the PR head is not REVIEWED_SHA, OR checks reported AND (a check failed OR none still pending)
+    # decided = the head read returned another SHA, OR it returned REVIEWED_SHA
+    #           AND checks reported AND (a check failed OR none still pending)
     until <outcome decided>; do
       LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
       sleep $(( LEFT < 30 ? LEFT : 30 ))
@@ -273,9 +276,10 @@ foreground command to the background once it has run for 180 seconds.)
 - Check the PR head first:
   `gh pr view {PR_NUMBER} --json headRefOid --jq '.headRefOid'` must equal
   `REVIEWED_SHA`. A read that fails or prints nothing is pending. Any other SHA
-  means the PR moved after the review, whoever pushed: go back to Step 5 and run
-  greenlight again. If that happens a second time, stop — somebody else is
-  working on this branch.
+  means somebody else pushed after the review. Run
+  `git pull --ff-only origin {BRANCH}` (if it fails, stop), then go back to Step 5
+  and run greenlight again. Do this once per PR; the second time, stop — somebody
+  else is working on this branch.
 - Then read `gh pr checks {PR_NUMBER}`. **"No checks reported yet" for
   `REVIEWED_SHA` is treated as pending — keep polling, never as success.**
   Absence of checks is never a pass.
@@ -285,9 +289,9 @@ foreground command to the background once it has run for 180 seconds.)
 - Any check failed (even while others are still running) → read CI log,
   attempt one fix, once per PR. After pushing the fix,
   go back to Step 5: run greenlight again with the same arguments, record the
-  new `REVIEWED_SHA`, then restart this gate. The fix is a commit no reviewer has
-  seen, and its CI must never inherit the old SHA's result. This planned return
-  does not count as a moved head. If CI fails again → stop
+  new `REVIEWED_SHA`, then restart this gate. This planned return does not count as
+  a moved head. Re-running a flaky job is the one fix too, but pushes nothing:
+  keep `REVIEWED_SHA` and restart this gate. If CI fails again → stop
 - Still pending after the 4th call (about 10 minutes) → stop; do not merge.
 - A repo with **zero CI configured** is indistinguishable from "checks not
   registered yet" at this poll, so autopilot deliberately keeps treating it as

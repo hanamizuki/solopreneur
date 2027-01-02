@@ -85,13 +85,11 @@ here (1 of 494 open PRs, measured 2026-12-24).
 
 ## The merge side
 
-Done separately (2027-01-02), one layer outside this todo: once Greenlight has
-passed, the head can no longer change on the way to the merge. Autopilot's
-`Review Suffix`, which both hosts run, records the `headSha` of Greenlight's last
-range check as `REVIEWED_SHA`, pins the CI wait to it, and calls
-`/merge-pr expect-head <REVIEWED_SHA>`. A head that moved after the pass,
-including Autopilot's own CI fix, goes back through Greenlight first. Running out
-of rounds is not a pass.
+Done separately (2027-01-02), one layer outside this todo: Autopilot merges only
+the commit Greenlight ended on (`REVIEWED_SHA`), and a head that moves after the
+pass goes back through Greenlight first. The steps are in Autopilot's
+`Review Suffix` (`pr-subagent-template.md`), which both hosts run. Greenlight's
+push-back exit no longer ends on a commit pushed after its reviewers were triggered.
 
 What is left is everything inside the loop, as described above: `REVIEWED_SHA` is
 the commit Greenlight ended on, not proof that the gate's verdict was about that

@@ -2453,7 +2453,10 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 ### 2. Only repeated/low-value suggestions (push-back exit)
 - All suggestions this round were already pushed back in previous rounds (same file + same topic)
 - Or all suggestions this round were evaluated as not worth fixing (with solid technical reasoning)
-- Stop fixing — end the loop
+- Stop fixing — end the loop, but only when this round triggered its reviewers
+  (Step 1) and nothing was pushed since. Feedback that was already on the PR before
+  any trigger, or a push-back that pushed even a code comment, returns to Step 1:
+  otherwise the loop ends on a commit no reviewer has looked at
 
 ### 3. Maximum round protection
 - Max **`SIZE_MAX_ROUNDS` rounds** — **S 3 / M 5 / L 10** by effective size (see [Sizing](#sizing-sml-risk-profile)). If exceeded, stop and notify user, let them decide whether to continue
@@ -2461,7 +2464,8 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 ### On exit:
 1. Notify user: "Review loop complete" + exit reason + last round's reviewer feedback
 2. Report: total rounds run, items fixed, items pushed back, which gate closed the loop,
-   which other reviewers were collected, and any leftover items from the closing sweep
+   which other reviewers were collected, any leftover items from the closing sweep, and
+   on exits 1 and 2 the full `headSha` the closing range check printed
 3. Append the **Flags** section (Inner verify loop → Flags) if anything flagged this
    run — including "no objective verifier configured for this loop"; omit it
    otherwise. On a halt, report **blocked** and reference the `halts/` payload path.
