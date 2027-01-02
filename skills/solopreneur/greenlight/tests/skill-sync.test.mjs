@@ -117,6 +117,7 @@ test('mode detection hands over its own PR, with no file another run could overw
   assert.match(detect('{"number":7,"state":"MERGED"}'), /PR=yes\/MERGED PR_NUMBER=7\b/);
   assert.match(detect(''), /PR=no\/none PR_NUMBER=none\b/);
 
+  assert.doesNotMatch(block.replaceAll('2>/dev/null', ''), />/, 'the block writes no file, wherever it is');
   const fixed = instructionFiles.filter(([, text]) => text.includes('/tmp/')).map(([name]) => name);
   assert.deepEqual(fixed, [], 'a fixed /tmp path is shared by every concurrent run');
 });

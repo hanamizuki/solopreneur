@@ -2456,8 +2456,9 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 - All suggestions this round were already pushed back in previous rounds (same file + same topic)
 - Or all suggestions this round were evaluated as not worth fixing (with solid technical reasoning)
 - Stop fixing — end the loop, but only when this round triggered its reviewers
-  (Step 1), its gate has given a verdict, and nothing was pushed since; otherwise the
-  loop ends on a commit the gate never judged. A quota notice is not a verdict:
+  (Step 1), its gate has given a verdict, and nothing was pushed since: the closing
+  range check prints the same `headSha` as this round's Step 1 check did. Otherwise
+  the loop ends on a commit the gate never judged. A quota notice is not a verdict:
   handle the round as `quota`, and as `timeout` when the gate stayed silent for its
   whole window. Feedback that was already on the PR before any trigger, a window
   another reviewer's finding closed before the gate answered, or a push-back that
