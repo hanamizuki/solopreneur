@@ -24,8 +24,9 @@
 # Usage (from anywhere):
 #   ./scripts/validate-plugin-packages.sh
 #
-# Requires: jq, node >= 20, python3 >= 3.9, Claude Code, and Codex (no login
-# needed; local marketplace installs only write to throwaway config homes).
+# Requires: jq, node >= 20, python3 >= 3.9, Claude Code, Codex, and network
+# access to GitHub for the rorkai marketplace (no login needed; installs only
+# write to throwaway config homes).
 
 set -euo pipefail
 
@@ -313,8 +314,8 @@ while IFS= read -r plugin; do
 done < <(jq -r '.plugins[].name' "$CLAUDE_MARKETPLACE")
 # `plugin install` exits 0 even when a dependency is missing and the plugin
 # cannot load; only the listing shows it.
-if ! claude_listing="$(CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" claude plugin list --json)" \
-   || ! load_errors="$(jq -r '.[] | select(.errors) | "\(.id): \(.errors | join("; "))"' <<<"$claude_listing")"; then
+if ! load_errors="$(CLAUDE_CONFIG_DIR="$CLAUDE_SMOKE_HOME" claude plugin list --json \
+  | jq -r '.[] | select(.errors) | "\(.id): \(.errors | join("; "))"')"; then
   echo "error: cannot read the Claude plugin listing" >&2
   fail=1
 elif [[ -n "$load_errors" ]]; then

@@ -253,10 +253,10 @@ the hard dependency closure.
 
 `legacy` satisfies only unchanged Claude-to-Claude dependency closure. It
 cannot satisfy a gate for new behavior, a changed control flow, or any Codex
-promotion. `scripts/codex-legacy-skill-baseline.txt` freezes the original
-identities that still exist, with its bytes pinned by the validator. A promoted
-original skill may leave `legacy` without changing that list; a removed skill
-leaves the list; a later skill cannot enter it.
+promotion. `scripts/codex-legacy-skill-baseline.txt` freezes identities from
+the original 106, with its bytes pinned by the validator. A promoted original
+skill may leave `legacy` without changing that list; a removed skill's entry may
+be deleted; a later skill cannot enter it.
 
 For Codex, the validator rejects publication when any reachable surface is
 unsupported. A future surface-guard exception requires a separately reviewed

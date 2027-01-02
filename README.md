@@ -211,14 +211,8 @@ claude plugin install ios-dev@solopreneur
 
 Without the `rorkai` marketplace, the install still reports success, but
 `ios-dev` does not load and `claude plugin list` shows an error for the missing
-dependency `asc@rorkai`. To fix it, run:
-
-```bash
-claude plugin marketplace add rorkai/app-store-connect-cli-skills
-claude plugin install asc@rorkai
-```
-
-Then start a new session. Updating from a version that bundled the `asc-*`
+dependency `asc@rorkai`. To fix it, add the marketplace as above, run
+`claude plugin install asc@rorkai`, and start a new session. Updating from a version that bundled the `asc-*`
 skills needs the same step; see [MIGRATION.md](./MIGRATION.md#ios-dev-app-store-connect-skills-move-to-the-asc-plugin).
 
 #### Bundled skills
@@ -392,6 +386,10 @@ claude plugin marketplace update solopreneur
 
 # Update core
 claude plugin update solopreneur@solopreneur
+
+# ios-dev 0.4.16 or earlier: add its new dependency before updating it
+claude plugin marketplace add rorkai/app-store-connect-cli-skills
+claude plugin install asc@rorkai
 
 # Repeat for every installed role, for example:
 claude plugin update marketer@solopreneur

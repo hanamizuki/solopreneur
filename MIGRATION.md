@@ -28,7 +28,6 @@ upstream source instead, the `asc` plugin in the `rorkai` marketplace
 
 | Before | After |
 |---|---|
-| `ios-dev:asc-release-flow` | `asc:asc-release-flow` |
 | `ios-dev:asc-<name>` | `asc:asc-<name>` |
 
 ### What to run
@@ -159,6 +158,7 @@ claude plugin update solopreneur
 # 4. Reinstall the renamed sub-plugins you need
 claude plugin install marketer@solopreneur
 claude plugin install designer@solopreneur
+claude plugin marketplace add rorkai/app-store-connect-cli-skills   # ios-dev needs this first
 claude plugin install ios-dev@solopreneur
 claude plugin install android-dev@solopreneur
 claude plugin install ai-engineer@solopreneur
@@ -242,6 +242,7 @@ claude plugin install solopreneur@solopreneur
 # 4. Install the new and renamed sub-plugins you need
 claude plugin install marketer@solopreneur
 claude plugin install designer@solopreneur
+claude plugin marketplace add rorkai/app-store-connect-cli-skills   # ios-dev needs this first
 claude plugin install ios-dev@solopreneur
 claude plugin install android-dev@solopreneur
 claude plugin install ai-engineer@solopreneur
