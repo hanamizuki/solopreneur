@@ -25,11 +25,7 @@ Before any other action, check whether `CODEX_THREAD_ID` is set.
   deliberately omits Claude's plan-state housekeeping so an Autopilot call after
   Greenlight cannot mutate the reviewed head before merge.
 
-Both hosts merge the same way: pinned with GitHub's atomic
-`--match-head-commit`, successful only once GitHub reports the PR merged, and
-the current worktree stays. The remote branch is deleted afterwards, and only
-while it still points at the merged commit; failure to delete is cleanup debt,
-never a failed merge.
+Both hosts merge the same way, in Step 5.
 
 ## Input: `expect-head <full SHA>` (optional)
 
@@ -69,20 +65,16 @@ SHA that followed `expect-head` between the first pair of quotes.
 
 ```bash
 EXPECT_HEAD=""
-PLAN_COMMIT=""   # only Step 3 fills this
 
 if [ -n "$EXPECT_HEAD" ]; then
-  if ! [[ "$EXPECT_HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "expect-head needs the full 40-character SHA, got '$EXPECT_HEAD' — stopping, nothing was changed."
-    exit 1
-  fi
   PR_NOW=$(gh pr view --json state,headRefOid --jq '"\(.state) \(.headRefOid)"')
   if [ "$PR_NOW" != "OPEN $EXPECT_HEAD" ]; then
-    echo "expect-head wants an open PR at $EXPECT_HEAD, found '${PR_NOW:-no readable PR}' — stopping, nothing was changed."
+    echo "expect-head wants an open PR at exactly $EXPECT_HEAD (a full SHA), found '${PR_NOW:-no readable PR}' — stopping, nothing was changed."
     exit 1
   fi
 fi
 echo "EXPECT_HEAD=$EXPECT_HEAD"
+echo "PLAN_COMMIT="   # only Step 3 fills this
 ```
 
 ### Step 0: Scan and clean up stale worktrees from prior sessions (Claude only)
@@ -98,7 +90,9 @@ at. A branch *name* with a merged PR proves nothing, because people keep working
 in a worktree after its merge. Anything that cannot be read, or fails, keeps the
 worktree. **`Kept` is the final answer for this run:** report it, and do not
 follow up with a forced or manual removal, whatever git's own error suggests.
-Ignored files do not count as work; git deletes them along with the worktree.
+Ignored files, and files git was told not to check (`skip-worktree`,
+`assume-unchanged`), do not count as work; git deletes them along with the
+worktree.
 
 ```bash
 CURRENT_WORKTREE=$(git rev-parse --show-toplevel)
@@ -124,11 +118,8 @@ done | while IFS=$'\t' read -r wt br; do
   PRS=$(gh pr list --state all --head "$br" --limit 1000 --json state,headRefOid,number \
     --jq '.[] | "\(.state) \(.headRefOid) #\(.number)"') \
     || { echo "Kept $wt ($br): could not list its PRs."; continue; }
-  case "$PRS" in
-    *OPEN*) continue ;;     # still in use, possibly a reused branch name
-    *MERGED*) ;;
-    *) continue ;;          # never merged: not stale
-  esac
+  # Still open (possibly a reused branch name), or never merged: not stale.
+  [[ "$PRS" == *MERGED* && "$PRS" != *OPEN* ]] || continue
 
   TIP=$(git rev-parse --verify "refs/heads/$br") \
     || { echo "Kept $wt ($br): could not read its branch tip."; continue; }
@@ -139,9 +130,18 @@ done | while IFS=$'\t' read -r wt br; do
   [ -z "$CHANGES" ] \
     || { echo "Kept $wt ($br): it has modified or untracked files."; continue; }
 
+  # A worktree inside this one usually sits in an ignored directory, so git would
+  # delete it too, unsaved files included.
+  WORKTREES=$(git worktree list --porcelain) \
+    || { echo "Kept $wt ($br): could not list the worktrees."; continue; }
+  [[ "$WORKTREES" != *"worktree $wt/"* ]] \
+    || { echo "Kept $wt ($br): another worktree lives inside it."; continue; }
+  [ "$(grep -cxF "branch refs/heads/$br" <<<"$WORKTREES")" = 1 ] \
+    || { echo "Kept $wt ($br): another worktree has the same branch checked out."; continue; }
+
   echo "Cleaning up stale worktree: $wt (branch: $br, PR #${MERGED_PR##*#} merged)"
   git worktree remove "$wt" \
-    || { echo "Kept $wt ($br): git would not remove it."; continue; }
+    || { echo "Kept $wt ($br), at least in part: git stopped with the error above. Its branches stay."; continue; }
   # Compare-and-delete: a commit another session made since TIP was read survives.
   git update-ref -d "refs/heads/$br" "$TIP" \
     || { echo "Kept branch $br: it moved past $TIP."; continue; }
@@ -177,18 +177,13 @@ BRANCH=$(git branch --show-current)
 # `gh pr view` also answers with a merged or closed PR of this branch.
 PR=$(gh pr view --json number,state,headRefOid --jq '"\(.number) \(.state) \(.headRefOid)"' 2>/dev/null)
 PR_NUMBER=""
-case "$PR" in
-  *" OPEN "*) PR_NUMBER="${PR%% *}" ;;
-  *" MERGED "*)
-    echo "PR #${PR%% *} is already merged, at head ${PR##* } — nothing to merge."
-    exit 0 ;;
-esac
+[[ "$PR" == *" OPEN "* ]] && PR_NUMBER="${PR%% *}"
 
 if [ -z "$PR_NUMBER" ]; then
   if [ -n "${CODEX_THREAD_ID:-}" ]; then
-    echo "No open PR for the current branch — stopping without changes."
+    echo "No open PR for the current branch (found: ${PR:-none}) — stopping without changes."
   else
-    echo "No open PR for the current branch — cleanup only, not merging."
+    echo "No open PR for the current branch (found: ${PR:-none}) — cleanup only, not merging."
   fi
   exit 0
 fi
@@ -224,6 +219,10 @@ Progress, delete older same-branch Handoff Context sections, update the status
 line, optionally move the file to done/, and commit all of it once.
 
 #### Step 3a: Resolve plan file path
+
+Look through the plan roots for a file whose `Plan-Branch:` line names this
+branch; failing that, take the file of the newest handoff commit. Finding none is
+normal, since not every branch has a plan. Step 3b then does nothing.
 
 ```bash
 # --- solopreneur config helpers (sourced from shared/config.sh) ---
@@ -263,47 +262,29 @@ PLANS_DIR=$(jq -r '.dir // empty' <<<"$PLANS_CONFIG")
 PLANS_DIR="${PLANS_DIR:-docs/solopreneur/plans}"
 
 BRANCH=$(git branch --show-current)
+PLAN_FILE=""
+for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
+  [ -d "$root" ] || continue
+  while IFS= read -r match; do
+    [ -n "$match" ] || continue
+    # A finished plan this branch never touched is the record of an earlier PR
+    # under the same branch name. It is not ours to rewrite.
+    if [ "$root" = "$DONE_DIR" ] || grep -qE '^Status: (lands with PR|merged)' "$match"; then
+      TOUCHED=$(git log --format=%H origin/main..HEAD -- "$match") && [ -z "$TOUCHED" ] && continue
+    fi
+    PLAN_FILE="$match"
+    break 2
+  done <<<"$(grep -lxF "Plan-Branch: ${BRANCH}" "$root"/*.md 2>/dev/null)"
+done
+
+if [ -z "$PLAN_FILE" ]; then
+  HANDOFF_SHA=$(git log --pretty=format:'%H %s' main..HEAD \
+    | grep -F "docs(handoff): context for ${BRANCH}" | head -1 | cut -d' ' -f1)
+  [ -n "$HANDOFF_SHA" ] \
+    && PLAN_FILE=$(git show --name-only --format='' "$HANDOFF_SHA" | grep -E '\.md$' | head -1)
+fi
+printf '%s\n' "BRANCH=$BRANCH" "DOING=$DOING" "DONE_DIR=$DONE_DIR" "PLAN_FILE=$PLAN_FILE"
 ```
-
-Build the list of plan roots — union of `$BACKLOG`, `$DOING`, `$DONE_DIR`, and
-`$PLANS_DIR` (whichever are set and exist on disk).
-
-**Resolution order (first match wins):**
-
-1. **Plan-Branch marker (primary):** search for `*.md` files containing
-   `Plan-Branch: <exact branch>` in any plan root.
-
-   ```bash
-   PLAN_FILE=""
-   for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
-     [ -z "$root" ] && continue
-     [ -d "$root" ] || continue
-     match=$(grep -lF "Plan-Branch: ${BRANCH}" "$root"/*.md 2>/dev/null | head -1)
-     if [ -n "$match" ]; then
-       PLAN_FILE="$match"
-       break
-     fi
-   done
-   ```
-
-2. **Commit-history grep (fallback):** only if `PLAN_FILE` is still empty.
-   Find the most recent commit matching the handoff pattern and extract its
-   `.md` file path.
-
-   ```bash
-   if [ -z "$PLAN_FILE" ]; then
-     HANDOFF_SHA=$(git log --pretty=format:'%H %s' main..HEAD \
-       | grep -F "docs(handoff): context for ${BRANCH}" | head -1 | cut -d' ' -f1)
-     if [ -n "$HANDOFF_SHA" ]; then
-       PLAN_FILE=$(git show --name-only --format='' "$HANDOFF_SHA" \
-         | grep -E '\.md$' \
-         | head -1)
-     fi
-   fi
-   ```
-
-3. **No match → skip consolidation.** Not every branch has a plan file.
-   Step 3 still succeeds; consolidation is simply not performed.
 
 #### Step 3b: Consolidate, move and commit
 
@@ -313,19 +294,6 @@ whether it will land. So the text names the PR that carries the plan and never
 says it merged: that is true while the PR is open, it is true on main, and there
 is nothing to undo when a later step stops. Do not put a merge claim or a merge
 date back in.
-
-**Changes to `PLAN_FILE`:**
-
-1. Rename the latest `## Handoff Context (<date>, branch: <BRANCH>)` section to
-   `## Final Progress (branch: <BRANCH>)`. Never touch the `[ ]` or `[x]`
-   checkboxes inside it.
-2. Delete this branch's older sections, meaning earlier in the file. That
-   includes a `Final Progress` this skill wrote before a stop. Sections of other
-   branches stay.
-3. If one of the first 20 lines starts with `Status:`, replace it with
-   `Status: lands with PR #<N>`.
-4. In state-machine mode (both `$DOING` and `$DONE_DIR` set), move a file that
-   lives in `$DOING` to `$DONE_DIR`, keeping its name.
 
 All of it is one commit, so the merge can be checked as "the reviewed head plus
 this commit". A plan file this repository does not track is updated in place and
@@ -344,15 +312,17 @@ if [ -n "$PLAN_FILE" ] && [ -f "$PLAN_FILE" ]; then
   fi
 
   # Whatever can refuse, refuses before the file is written.
-  if [ -n "$TRACKED" ] && [ -n "$EXPECT_HEAD" ]; then
-    if [ "$BEFORE" != "$EXPECT_HEAD" ] || ! git diff --quiet HEAD -- "$PLAN_FILE"; then
-      echo "The local branch is not exactly $EXPECT_HEAD, so the plan commit would carry unreviewed changes — stopping, nothing was written."
-      exit 1
-    fi
-  fi
-  if [ "$PLAN_TARGET" != "$PLAN_FILE" ] && [ -e "$PLAN_TARGET" ]; then
-    echo "$PLAN_TARGET already exists, so $PLAN_FILE cannot move there — stopping, nothing was written."
+  if [ -n "$TRACKED" ] && [ -n "$EXPECT_HEAD" ] && [ "$BEFORE" != "$EXPECT_HEAD" ]; then
+    echo "The local branch is at $BEFORE, not at the expected $EXPECT_HEAD, so the plan commit would carry unreviewed commits — stopping, nothing was written."
     exit 1
+  fi
+  if [ -n "$TRACKED" ] && ! git diff --quiet HEAD -- "$PLAN_FILE"; then
+    echo "$PLAN_FILE has uncommitted changes — commit them first. Stopping, nothing was written."
+    exit 1
+  fi
+  if [ "$PLAN_TARGET" != "$PLAN_FILE" ]; then
+    mkdir -p "$DONE_DIR" && git mv -n -- "$PLAN_FILE" "$PLAN_TARGET" >/dev/null \
+      || { echo "$PLAN_FILE cannot move to $DONE_DIR — stopping, nothing was written."; exit 1; }
   fi
 
   python3 - "$PLAN_FILE" "$BRANCH" "$PR_NUMBER" << 'PYEOF' || { echo "Could not consolidate $PLAN_FILE — stopping, nothing was committed."; exit 1; }
@@ -372,9 +342,10 @@ def consolidate(path, branch, pr):
 
     content = '\n'.join(lines)
 
-    # 2. Find this branch's sections, including one an earlier run renamed
+    # 2. Find this branch's sections, including one an earlier run for this PR
+    # renamed. Another PR's Final Progress is a record and stays.
     name = re.escape(branch)
-    pattern = rf'^## (?:Handoff Context \([^)]*branch: {name}\)|Final Progress \(branch: {name}\))'
+    pattern = rf'^## (?:Handoff Context \([^)]*branch: {name}\)|Final Progress \(PR #{pr}, branch: {name}\))'
     matches = [(m.start(), m.group()) for m in re.finditer(pattern, content, re.MULTILINE)]
 
     if not matches:
@@ -385,7 +356,7 @@ def consolidate(path, branch, pr):
     # Safe: matches are sorted ascending by position; latest_start is always the highest
     # offset, so the rename does not affect byte offsets of earlier (old) headings.
     latest_start, latest_heading = matches[-1]
-    new_heading = f'## Final Progress (branch: {branch})'
+    new_heading = f'## Final Progress (PR #{pr}, branch: {branch})'
     content = content[:latest_start] + new_heading + content[latest_start + len(latest_heading):]
 
     # 4. Delete the older sections of this branch (all except latest)
@@ -415,21 +386,25 @@ PYEOF
     echo "$PLAN_FILE is not tracked in this repository: updated in place, not committed, not moved."
   else
     if [ "$PLAN_TARGET" != "$PLAN_FILE" ]; then
-      mkdir -p "$DONE_DIR" && git mv -- "$PLAN_FILE" "$PLAN_TARGET" \
+      git mv -- "$PLAN_FILE" "$PLAN_TARGET" \
         || { echo "Could not move $PLAN_FILE — stopping, nothing was committed."; exit 1; }
     fi
-    git add -- "$PLAN_TARGET"
     if ! git diff --quiet HEAD -- "$PLAN_FILE" "$PLAN_TARGET"; then
       # The pathspec keeps anything else that is staged out of the commit.
       git commit -m "docs: close out the plan of PR #${PR_NUMBER}" -- "$PLAN_FILE" "$PLAN_TARGET" \
         || { echo "Could not commit the plan — stopping. The edit is still in the working tree."; exit 1; }
       if ! git push; then
-        # Kept, this commit would leave a re-run nothing to consolidate, and the
-        # PR would merge without it.
-        git reset --quiet --keep "$BEFORE"
-        echo "Could not push the plan commit — undone locally, stopping."
+        git reset --quiet --soft "$BEFORE" \
+          && git restore --source="$BEFORE" --staged --worktree -- "$PLAN_FILE" "$PLAN_TARGET" \
+          && echo "Could not push the plan commit — undone locally, stopping." \
+          || echo "Could not push the plan commit, and could not undo it locally either — stopping."
         exit 1
       fi
+      PLAN_COMMIT=$(git rev-parse HEAD)
+    elif [ -n "$(git log --format=%H '@{push}..HEAD' -- "$PLAN_FILE" 2>/dev/null)" ]; then
+      # An earlier run was cut off between this commit and its push. Unpushed, the
+      # PR would merge without it.
+      git push || { echo "Could not push the plan commit this branch already has — stopping."; exit 1; }
       PLAN_COMMIT=$(git rev-parse HEAD)
     fi
   fi
@@ -577,7 +552,7 @@ it can fail after GitHub has merged, and with a merge queue it can succeed
 without merging. What counts is the PR read back as `MERGED` at `HEAD_SHA`.
 
 ```bash
-: "${PR_NUMBER:?}" "${BRANCH:?}" "${HEAD_SHA:?}" "${EXPECT_HEAD?}" "${PLAN_COMMIT?}"
+: "${PR_NUMBER:?}" "${HEAD_SHA:?}" "${EXPECT_HEAD?}" "${PLAN_COMMIT?}"
 
 # With expect-head, two commits may land: that one, or the plan commit this run
 # made directly on top of it. `^@` lists every parent, so a commit in between or
@@ -601,10 +576,10 @@ fi
 gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA" \
   || echo "gh pr merge exited non-zero (its error is above) — reading the PR back before deciding."
 
-for TRY in 1 2 3; do
+for DELAY in 0 5 5; do
+  sleep "$DELAY"
   STATE=$(gh pr view "$PR_NUMBER" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"')
   case "$STATE" in "MERGED "*) break ;; esac
-  sleep 5
 done
 echo "PR state: ${STATE:-unreadable}"
 if [ -z "$STATE" ]; then
@@ -617,12 +592,15 @@ if [ "$STATE" != "MERGED $HEAD_SHA" ]; then
 fi
 
 # From here on the merge stands; whatever fails below is cleanup debt.
+# The PR's own name for the branch; the local one can differ.
 REMOTE_BRANCH_STATUS="kept (could not read it — manual cleanup required)"
-if REMOTE_REF=$(git ls-remote --heads "$(git remote get-url --push origin)" "refs/heads/$BRANCH"); then
+PR_BRANCH=$(gh pr view "$PR_NUMBER" --json headRefName --jq '.headRefName')
+if [ -n "$PR_BRANCH" ] \
+  && REMOTE_REF=$(git ls-remote --heads "$(git remote get-url --push origin)" "refs/heads/$PR_BRANCH"); then
   case "$REMOTE_REF" in
-    "") REMOTE_BRANCH_STATUS="already gone" ;;
+    "") REMOTE_BRANCH_STATUS="not on origin (already deleted, or the PR's branch is in another repository)" ;;
     "$HEAD_SHA"*)
-      if git push --force-with-lease="refs/heads/${BRANCH}:${HEAD_SHA}" origin ":refs/heads/${BRANCH}"; then
+      if git push --force-with-lease="refs/heads/${PR_BRANCH}:${HEAD_SHA}" origin ":refs/heads/${PR_BRANCH}"; then
         REMOTE_BRANCH_STATUS="deleted"
       else
         REMOTE_BRANCH_STATUS="kept (the delete was refused — manual cleanup required)"
@@ -668,14 +646,6 @@ missed. Omit it entirely on the normal CI-green path:
 ---
 
 ## Notes
-
-### Worktree behaviour
-
-- **Never delete the current session's own worktree** — it would make the
-  session CWD unreachable and disable all further Bash calls.
-- Another session's worktree is safe to remove only under Step 0's conditions.
-
-### General
 
 - Only process the PR for the current conversation's branch; never merge
   unrelated PRs.

@@ -38,19 +38,13 @@ def option(name, default=None):
 
 
 def answer(value):
-    query = option("--jq")
-    text = json.dumps(value)
-    if query is None:
-        print(text)
-        return
     # gh prints an empty line for null, where jq prints the word.
-    query = f'({query}) | if . == null then "" else . end'
-    done = subprocess.run(["jq", "-r", query], input=text, text=True)
-    sys.exit(done.returncode)
+    query = f'({option("--jq")}) | if . == null then "" else . end'
+    sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(value), text=True).returncode)
 
 
 kind = args[:2]
-if " ".join(kind) in state.get("fail", []):
+if any(part in " ".join(args) for part in state.get("fail", [])):
     sys.exit("gh stub: simulated failure")
 if kind == ["pr", "list"]:
     wanted = option("--state", "open").upper()
@@ -63,9 +57,6 @@ elif kind == ["pr", "view"]:
         sys.exit("no pull requests found")
     answer(state["prs"][0])
 elif kind == ["pr", "merge"]:
-    pinned = option("--match-head-commit")
-    if pinned not in (None, state["prs"][0]["headRefOid"]):
-        sys.exit("gh stub: head branch was modified")
     state["prs"][0].update(state.get("merge_result", {"state": "MERGED"}))
     json.dump(state, open(path, "w"))
     if "after_merge" in state:
@@ -99,16 +90,18 @@ other branch
 """
 
 
-def section(heading: str, until: str | None = None) -> str:
-    """Every bash fence between two headings, joined in order."""
-    text = SKILL.read_text(encoding="utf-8")
-    start = text.index(f"\n{heading}")
-    end = text.index(f"\n{until}", start) if until else text.index("\n### ", start + 5)
-    blocks = re.findall(
-        r"^( *)```bash\n(.*?)^\1```", text[start:end], re.MULTILINE | re.DOTALL
-    )
-    assert blocks, f"no bash block under {heading!r}"
-    return "\n".join(textwrap.dedent(body) for _, body in blocks)
+def blocks(heading: str) -> list[str]:
+    """The bash fences under a heading. Each is its own shell call, as in a real run."""
+    text = SKILL.read_text(encoding="utf-8").split(f"\n{heading}", 1)[1].split("\n### ", 1)[0]
+    return [
+        textwrap.dedent(body)
+        for _, body in re.findall(r"^( *)```bash\n(.*?)^\1```", text, re.MULTILINE | re.DOTALL)
+    ]
+
+
+def block(heading: str) -> str:
+    (only,) = blocks(heading)
+    return only
 
 
 class MergePrCase:
@@ -188,13 +181,24 @@ class MergePrCase:
         self.git("push", "-q", "origin", branch, cwd=clone)
         return head
 
-    def run_shell(self, block: str, cwd: Path, **variables: str) -> subprocess.CompletedProcess[str]:
+    def run_shell(self, script: str, cwd: Path, **variables: str) -> subprocess.CompletedProcess[str]:
         prelude = "".join(f"{key}='{value}'\n" for key, value in variables.items())
-        block = block.replace("${CLAUDE_SKILL_DIR}", str(SKILL.parent))
+        script = script.replace("${CLAUDE_SKILL_DIR}", str(SKILL.parent))
         return subprocess.run(
-            [self.shell, "-c", prelude + block], cwd=cwd, env=self.env,
+            [self.shell, "-c", prelude + script], cwd=cwd, env=self.env,
             capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
         )
+
+    def after_git(self, subcommand: str, then: str) -> None:
+        """Run `then` once, right after git first runs `subcommand`: a concurrent session."""
+        real = shutil.which("git")
+        wrapper = self.root / "bin/git"
+        wrapper.write_text(
+            f'#!/bin/bash\n"{real}" "$@"; rc=$?\n'
+            f'if [[ " $* " == *" {subcommand} "* ]] && mkdir "{self.root}/fired" 2>/dev/null; then\n'
+            f'  {then.replace("git ", real + " ", 1)} >/dev/null 2>&1\nfi\nexit $rc\n'
+        )
+        wrapper.chmod(0o755)
 
     def remote_head(self, branch: str = "feature") -> str:
         return self.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=self.origin, check=False)
@@ -211,7 +215,7 @@ class MergePrCase:
     # --- Step 0: stale-worktree cleanup ----------------------------------
 
     def cleanup_run(self) -> subprocess.CompletedProcess[str]:
-        result = self.run_shell(section("### Step 0:"), self.repo)
+        result = self.run_shell(block("### Step 0:"), self.repo)
         self.assertIn("=== Step 0 complete ===", result.stdout, result.stderr)
         return result
 
@@ -245,9 +249,8 @@ class MergePrCase:
         self.assertFalse(gone.exists())
 
     def test_cleanup_keeps_uncommitted_and_untracked_files(self) -> None:
-        for name in ("work.txt", "new/notes.txt"):
+        for branch, name in (("edited", "work.txt"), ("untracked", "new/notes.txt")):
             with self.subTest(file=name):
-                branch = f"feature-{name.partition('.')[0].replace('/', '-')}"
                 path, head = self.worktree(branch)
                 (path / name).parent.mkdir(exist_ok=True)
                 (path / name).write_text("unsaved\n")
@@ -273,22 +276,66 @@ class MergePrCase:
         self.gh((8, "OPEN", "feature", head), (7, "MERGED", "feature", head))
         self.assert_kept(path, head, self.cleanup_run())
 
-        self.gh((7, "MERGED", "feature", head), fail=["pr list"])
+        self.gh((7, "MERGED", "feature", head), fail=["--state open", "--state all"])
         result = self.cleanup_run()
         self.assert_kept(path, head, result)
         self.assertIn(f"Kept {path}", result.stdout)
 
-    def test_cleanup_stops_at_a_failed_open_pr_probe(self) -> None:
-        # The first query failing and a later one succeeding used to read as
-        # "no open PR": only the call that lists open PRs fails here.
+    def test_cleanup_never_removes_the_worktree_it_runs_in(self) -> None:
         path, head = self.worktree()
         self.gh((7, "MERGED", "feature", head))
-        flaky = self.root / "bin/gh"
-        flaky.write_text(GH_STUB.replace(
-            "kind = args[:2]",
-            'kind = args[:2]\nif option("--state") in ("open", "all"):\n    sys.exit("gh stub: network")',
-        ))
+        self.assert_kept(path, head, self.run_shell(block("### Step 0:"), path))
+
+    def test_cleanup_keeps_a_worktree_with_another_one_inside(self) -> None:
+        path, head = self.worktree()
+        (self.repo / ".git/info/exclude").write_text(".worktrees/\n")
+        child = path / ".worktrees/child"
+        self.git("worktree", "add", "-q", "-b", "child", str(child), cwd=path)
+        (child / "notes.txt").write_text("unsaved\n")
+        self.gh((7, "MERGED", "feature", head))
+        result = self.cleanup_run()
+        self.assertTrue((child / "notes.txt").exists(), result.stdout)
+        self.assert_kept(path, head, result)
+        self.assertIn(f"Kept {path}", result.stdout)
+
+    def test_cleanup_keeps_a_branch_checked_out_twice(self) -> None:
+        path, head = self.worktree()
+        self.git("worktree", "add", "-q", "--force", str(self.root / "second"), "feature")
+        self.gh((7, "MERGED", "feature", head))
         self.assert_kept(path, head, self.cleanup_run())
+
+    def test_a_branch_that_moves_during_cleanup_survives(self) -> None:
+        path, head = self.worktree()
+        self.gh((7, "MERGED", "feature", head))
+        later = self.commit("later.txt", "later\n")
+        self.after_git("worktree remove", f"git -C '{self.repo}' update-ref refs/heads/feature {later}")
+        self.cleanup_run()
+        self.assertEqual(self.local_head(), later)
+
+    def test_a_remote_that_moves_after_it_was_read_survives(self) -> None:
+        for step in ("cleanup", "merge"):
+            with self.subTest(step=step):
+                path, head = self.worktree(step)
+                theirs = self.push_to_remote(step)
+                self.git("update-ref", f"refs/heads/{step}", head, cwd=self.origin)
+                shutil.rmtree(self.root / "fired", ignore_errors=True)
+                self.gh((42, "MERGED" if step == "cleanup" else "OPEN", step, head))
+                self.after_git("ls-remote", f"git -C '{self.origin}' update-ref refs/heads/{step} {theirs}")
+                self.cleanup_run() if step == "cleanup" else self.merge(path, head)
+                (self.root / "bin/git").unlink()
+                self.assertEqual(self.remote_head(step), theirs)
+
+    def test_cleanup_touches_no_branch_after_a_partial_removal(self) -> None:
+        path, head = self.worktree()
+        (self.repo / ".git/info/exclude").write_text("build/\n")
+        (path / "build").mkdir()
+        (path / "build/locked").write_text("x")
+        (path / "build").chmod(0o555)
+        self.addCleanup((path / "build").chmod, 0o755)
+        self.gh((7, "MERGED", "feature", head))
+        result = self.cleanup_run()
+        self.assertIn(f"Kept {path}", result.stdout)
+        self.assertEqual((self.local_head(), self.remote_head()), (head, head))
 
     def test_cleanup_touches_no_branch_when_the_worktree_cannot_be_removed(self) -> None:
         path, head = self.worktree()
@@ -314,9 +361,9 @@ class MergePrCase:
     # --- expect-head preflight -------------------------------------------
 
     def preflight(self, expected: str) -> subprocess.CompletedProcess[str]:
-        block = section("### Preflight")
-        self.assertIn('EXPECT_HEAD=""', block)
-        return self.run_shell(block.replace('EXPECT_HEAD=""', f'EXPECT_HEAD="{expected}"'), self.repo)
+        script = block("### Preflight")
+        self.assertIn('EXPECT_HEAD=""', script)
+        return self.run_shell(script.replace('EXPECT_HEAD=""', f'EXPECT_HEAD="{expected}"'), self.repo)
 
     def test_expect_head_is_checked_before_anything_changes(self) -> None:
         text = SKILL.read_text(encoding="utf-8")
@@ -325,7 +372,10 @@ class MergePrCase:
         head = "a" * 40
         self.gh((42, "OPEN", "feature", head))
         self.assertEqual(self.preflight("").returncode, 0)
-        self.assertEqual(self.preflight(head).returncode, 0)
+        result = self.preflight(head)
+        self.assertEqual(result.returncode, 0)
+        # Codex skips Step 3, so this is the only place it can get PLAN_COMMIT from.
+        self.assertEqual(result.stdout, f"EXPECT_HEAD={head}\nPLAN_COMMIT=\n")
         for wrong in ("b" * 40, head[:12], "HEAD", head + "a"):
             with self.subTest(expected=wrong):
                 result = self.preflight(wrong)
@@ -339,13 +389,13 @@ class MergePrCase:
 
     def test_step_1_does_not_take_a_merged_pr_for_an_open_one(self) -> None:
         self.gh((42, "MERGED", "feature", "a" * 40))
-        result = self.run_shell(section("### Step 1:"), self.repo)
+        result = self.run_shell(block("### Step 1:"), self.repo)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Ready to merge", result.stdout)
-        self.assertIn("already merged", result.stdout)
+        self.assertIn("42 MERGED", result.stdout)
 
         self.gh((42, "OPEN", "feature", "a" * 40))
-        result = self.run_shell(section("### Step 1:"), self.repo)
+        result = self.run_shell(block("### Step 1:"), self.repo)
         self.assertIn("PR=#42", result.stdout)
 
     # --- Step 3: plan consolidation --------------------------------------
@@ -356,17 +406,19 @@ class MergePrCase:
         todos = {"backlog": "todos/backlog", "doing": "todos/doing", "done": "todos/done"} | dirs
         (home / "solopreneur.json").write_text(json.dumps({"default": {"todos": todos, "plans": {"dir": "docs/plans"}}}))
 
-    def plan_worktree(self, text: str = PLAN) -> tuple[Path, str]:
+    def plan_worktree(self) -> tuple[Path, str]:
         self.configure()
-        return self.worktree(files={"todos/doing/plan.md": text, "work.txt": "done\n"})
+        return self.worktree(files={"todos/doing/plan.md": PLAN, "work.txt": "done\n"})
 
-    def consolidate(self, path: Path, expect: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
-        result = self.run_shell(
-            section("### Step 3:", "### Step 4:") + '\necho "PLAN=[$PLAN_COMMIT]"',
-            path, PR_NUMBER="42", EXPECT_HEAD=expect, PLAN_COMMIT="",
-        )
-        commit = re.search(r"PLAN=\[(.*)\]", result.stdout)
-        return result, commit[1] if commit else ""
+    def consolidate(self, path: Path, expect: str = "", pr: str = "42") -> tuple[subprocess.CompletedProcess[str], str]:
+        """Step 3 block by block, handing on only what each block printed."""
+        carried = {"PR_NUMBER": pr, "EXPECT_HEAD": expect}
+        for script in blocks("### Step 3:"):
+            result = self.run_shell(script, path, **carried)
+            if result.returncode:
+                break
+            carried |= re.findall(r"^([A-Z_]+)=(.*)$", result.stdout, re.MULTILINE)
+        return result, carried.get("PLAN_COMMIT", "")
 
     def test_a_branch_never_says_merged_before_the_merge(self) -> None:
         path, head = self.plan_worktree()
@@ -378,7 +430,7 @@ class MergePrCase:
         plan = self.git("show", f"{commit}:todos/done/plan.md", cwd=path)
         self.assertNotIn("merged", plan)
         self.assertIn("Status: lands with PR #42", plan)
-        self.assertIn("## Final Progress (branch: feature)\n\n- [x] finished\n- [ ] left open", plan)
+        self.assertIn("## Final Progress (PR #42, branch: feature)\n\n- [x] finished\n- [ ] left open", plan)
         self.assertIn("## Handoff Context (2026-01-02, branch: other)", plan)
         self.assertNotIn("old notes", plan)
 
@@ -407,8 +459,35 @@ class MergePrCase:
         self.assertTrue(commit, result.stdout + result.stderr)
         text = plan.read_text()
         self.assertEqual(text.count("## Final Progress"), 1)
-        self.assertIn("## Final Progress (branch: feature)\n\nnewest", text)
+        self.assertIn("## Final Progress (PR #42, branch: feature)\n\nnewest", text)
         self.assertNotIn("left open", text)
+
+        # The next PR of this branch leaves the record of this one alone.
+        self.commit("todos/done/plan.md", text + "\n## Handoff Context (2026-01-10, branch: feature)\n\nround two\n", cwd=path)
+        self.consolidate(path, pr="43")
+        text = plan.read_text()
+        self.assertIn("## Final Progress (PR #42, branch: feature)\n\nnewest", text)
+        self.assertIn("## Final Progress (PR #43, branch: feature)\n\nround two", text)
+
+    def test_only_this_branchs_own_plan_is_touched(self) -> None:
+        self.configure()
+        # Two records of earlier PRs under this branch name, and a longer name.
+        self.commit("todos/done/a-old.md", PLAN)
+        self.commit("docs/plans/a-old.md", PLAN.replace("in progress", "lands with PR #7"))
+        self.commit("todos/doing/a-other.md", PLAN.replace("Plan-Branch: feature", "Plan-Branch: feature-two"))
+        self.git("push", "-q", "origin", "main")
+        path, head = self.worktree()
+        result, commit = self.consolidate(path)
+        self.assertEqual((result.returncode, commit), (0, ""), result.stdout + result.stderr)
+        self.assertEqual(self.local_head(), head)
+        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+
+        head = self.commit("todos/doing/plan.md", PLAN, cwd=path)
+        result, commit = self.consolidate(path)
+        self.assertEqual(
+            self.git("diff", "--no-renames", "--name-only", head, commit, cwd=path).split(),
+            ["todos/doing/plan.md", "todos/done/plan.md"],
+        )
 
     def test_consolidation_stops_before_writing_on_an_unreviewed_base(self) -> None:
         path, head = self.plan_worktree()
@@ -418,6 +497,39 @@ class MergePrCase:
         self.assertEqual(self.local_head(), extra)
         self.assertEqual(self.remote_head(), head)
         self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+
+    def test_consolidation_stops_on_an_unsaved_plan_edit(self) -> None:
+        path, head = self.plan_worktree()
+        plan = path / "todos/doing/plan.md"
+        plan.write_text(PLAN + "\nunsaved\n")
+        for expect in ("", head):
+            with self.subTest(expect=expect):
+                result, _ = self.consolidate(path, expect=expect)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.local_head(), head)
+                self.assertEqual(plan.read_text(), PLAN + "\nunsaved\n")
+
+    def test_consolidation_stops_before_writing_when_the_plan_cannot_move(self) -> None:
+        path, head = self.plan_worktree()
+        self.configure(done=str(self.root / "elsewhere"))
+        result, _ = self.consolidate(path)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.local_head(), head)
+        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+
+    def test_a_plan_commit_that_never_got_pushed_is_pushed(self) -> None:
+        path, head = self.plan_worktree()
+        _, commit = self.consolidate(path)
+        # As left by a run that was killed between the commit and its push.
+        self.git("update-ref", "refs/heads/feature", head, cwd=self.origin)
+        self.git("update-ref", "refs/remotes/origin/feature", head)
+        self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
+        self.assertNotEqual(self.consolidate(path)[0].returncode, 0)
+
+        self.git("remote", "set-url", "--push", "origin", str(self.origin))
+        result, again = self.consolidate(path)
+        self.assertEqual((result.returncode, again), (0, commit), result.stdout + result.stderr)
+        self.assertEqual(self.remote_head(), commit)
 
     def test_a_failed_push_leaves_nothing_behind(self) -> None:
         path, head = self.plan_worktree()
@@ -455,18 +567,14 @@ class MergePrCase:
     # --- Steps 4 and 5: gate and merge -----------------------------------
 
     def gated_head(self, path: Path, **variables: str) -> str:
-        result = self.run_shell(
-            section("### Step 4:") + '\necho "HEAD=[$HEAD_SHA]"', path,
-            **{"PR_NUMBER": "42", "EXPECT_HEAD": "", "PLAN_COMMIT": ""} | variables,
-        )
+        values = {"PR_NUMBER": "42", "EXPECT_HEAD": "", "PLAN_COMMIT": ""}
+        result = self.run_shell(block("### Step 4:"), path, **values | variables)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return re.search(r"HEAD=\[(.*)\]", result.stdout)[1]
+        return re.search(r"head SHA: (.*)", result.stdout)[1]
 
     def merge(self, path: Path, head: str, **variables: str) -> subprocess.CompletedProcess[str]:
-        values = {"PR_NUMBER": "42", "BRANCH": "feature", "HEAD_SHA": head, "EXPECT_HEAD": "", "PLAN_COMMIT": ""}
-        return self.run_shell(
-            section("### Step 5:") + '\necho "REMOTE=[$REMOTE_BRANCH_STATUS]"', path, **values | variables
-        )
+        values = {"PR_NUMBER": "42", "HEAD_SHA": head, "EXPECT_HEAD": "", "PLAN_COMMIT": ""}
+        return self.run_shell(block("### Step 5:"), path, **values | variables)
 
     def test_the_gate_pins_our_own_commit_then_the_expected_one(self) -> None:
         path, _ = self.worktree()
@@ -476,22 +584,17 @@ class MergePrCase:
         self.assertEqual(self.gated_head(path, EXPECT_HEAD="a" * 40, PLAN_COMMIT="b" * 40), "b" * 40)
 
     def test_a_merge_that_landed_is_a_success_whatever_gh_exits_with(self) -> None:
-        for host in ("claude", "codex"):
-            with self.subTest(host=host):
-                if host == "codex":
-                    self.env["CODEX_THREAD_ID"] = "fixture"
-                path, head = self.worktree() if host == "claude" else (path, head)
-                self.git("push", "-q", "origin", f"{head}:refs/heads/feature")
-                self.gh((42, "OPEN", "feature", head), merge_exit=1)
-                result = self.merge(path, head)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(self.remote_head(), "")
-                self.assertIn("REMOTE=[deleted]", result.stdout)
-                self.assertTrue(path.is_dir())
-                self.assertEqual(
-                    self.calls("pr", "merge")[-1],
-                    ["pr", "merge", "42", "--squash", "--match-head-commit", head],
-                )
+        path, head = self.worktree()
+        self.gh((42, "OPEN", "feature", head), merge_exit=1)
+        result = self.merge(path, head)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.remote_head(), "")
+        self.assertIn("Remote branch: deleted", result.stdout)
+        self.assertTrue(path.is_dir())
+        self.assertEqual(
+            self.calls("pr", "merge"),
+            [["pr", "merge", "42", "--squash", "--match-head-commit", head]],
+        )
 
     def test_a_merge_that_did_not_land_is_a_failure_and_deletes_nothing(self) -> None:
         path, head = self.worktree()
@@ -507,13 +610,7 @@ class MergePrCase:
 
     def test_an_unreadable_outcome_is_not_called_a_failed_merge(self) -> None:
         path, head = self.worktree()
-        self.gh((42, "OPEN", "feature", head))
-        unread = self.root / "bin/gh"
-        unread.write_text(GH_STUB.replace(
-            'elif kind == ["pr", "view"]:\n',
-            'elif kind == ["pr", "view"] and state["prs"][0]["state"] == "MERGED":\n'
-            '    sys.exit("gh stub: network")\nelif kind == ["pr", "view"]:\n',
-        ))
+        self.gh((42, "OPEN", "feature", head), after_merge=f"rm '{self.gh_state}'")
         result = self.merge(path, head)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown", result.stdout)
@@ -526,14 +623,22 @@ class MergePrCase:
         result = self.merge(path, head)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.remote_head(), theirs)
-        self.assertIn("REMOTE=[kept", result.stdout)
+        self.assertIn("Remote branch: kept", result.stdout)
+
+    def test_the_remote_branch_goes_by_the_prs_name_for_it(self) -> None:
+        path, head = self.worktree()
+        self.git("push", "-q", "origin", f"{head}:refs/heads/their-name")
+        unrelated = self.push_to_remote()
+        self.gh((42, "OPEN", "their-name", head))
+        result = self.merge(path, head)
+        self.assertEqual((self.remote_head("their-name"), self.remote_head()), ("", unrelated), result.stdout)
 
     def test_a_remote_branch_github_already_deleted_is_not_debt(self) -> None:
         path, head = self.worktree()
         self.gh((42, "OPEN", "feature", head), after_merge=f"git -C '{self.origin}' update-ref -d refs/heads/feature")
         result = self.merge(path, head)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("REMOTE=[already gone]", result.stdout)
+        self.assertIn("Remote branch: not on origin", result.stdout)
 
     def test_expect_head_allows_only_itself_or_our_commit_on_top(self) -> None:
         path, head = self.plan_worktree()
@@ -558,7 +663,7 @@ class MergePrCase:
         self.gh((42, "OPEN", "feature", head))
         for step in ("### Step 4:", "### Step 5:"):
             with self.subTest(step=step):
-                result = self.run_shell(section(step), path, PR_NUMBER="42", BRANCH="feature", HEAD_SHA=head, PLAN_COMMIT="")
+                result = self.run_shell(block(step), path, PR_NUMBER="42", HEAD_SHA=head, PLAN_COMMIT="")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.calls("pr", "merge"), [])
 

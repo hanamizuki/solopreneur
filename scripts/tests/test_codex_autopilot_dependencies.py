@@ -78,6 +78,8 @@ if args[:2] == ["pr", "view"]:
         print("new-sha" if scenario == "moved" else "old-sha")
     elif field == "state,headRefOid":
         print("MERGED old-sha")
+    elif field == "headRefName":
+        print("feature")
 elif args and args[0] == "api":
     joined = " ".join(args)
     if "check-runs" in joined:
@@ -135,7 +137,7 @@ raise SystemExit(0)
         self.assertIn('--match-head-commit "$HEAD_SHA"', merge_pr)
         self.assertLess(
             merge_pr.index('STATE=$(gh pr view "$PR_NUMBER"'),
-            merge_pr.index('git push --force-with-lease="refs/heads/${BRANCH}:${HEAD_SHA}"'),
+            merge_pr.index('git push --force-with-lease="refs/heads/${PR_BRANCH}:${HEAD_SHA}"'),
         )
 
     def test_claude_review_command_passes_inert_input_and_preserves_failure(self) -> None:
@@ -447,7 +449,7 @@ raise SystemExit(0)
         self.assertIn("CI FAILED", result.stdout)
         self.assert_no_mutation(calls)
 
-        prelude = "PR_NUMBER=42\nHEAD_SHA=old-sha\nBRANCH=feature\nEXPECT_HEAD=\nPLAN_COMMIT="
+        prelude = "PR_NUMBER=42\nHEAD_SHA=old-sha\nEXPECT_HEAD=\nPLAN_COMMIT="
         result, calls = self.run_block(step_5, "moved", prelude)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PR head moved", result.stdout)
