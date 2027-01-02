@@ -2454,10 +2454,11 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 - All suggestions this round were already pushed back in previous rounds (same file + same topic)
 - Or all suggestions this round were evaluated as not worth fixing (with solid technical reasoning)
 - Stop fixing — end the loop, but only when this round triggered its reviewers
-  (Step 1), its gate has responded, and nothing was pushed since. Feedback that was
-  already on the PR before any trigger, a window another reviewer's finding closed
-  before the gate answered, or a push-back that pushed even a code comment returns
-  to Step 1: otherwise the loop ends on a commit the gate never judged
+  (Step 1), its gate has responded, and nothing was pushed since; otherwise the loop
+  ends on a commit the gate never judged. If only the gate's answer is missing
+  (another reviewer's finding closed the window first), resume this round's wait in
+  Step 2 for the rest of its budget. Feedback that was already on the PR before any
+  trigger, or a push-back that pushed even a code comment, returns to Step 1
 
 ### 3. Maximum round protection
 - Max **`SIZE_MAX_ROUNDS` rounds** — **S 3 / M 5 / L 10** by effective size (see [Sizing](#sizing-sml-risk-profile)). If exceeded, stop and notify user, let them decide whether to continue

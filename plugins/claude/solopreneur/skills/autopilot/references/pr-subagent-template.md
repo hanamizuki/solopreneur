@@ -298,7 +298,8 @@ foreground command to the background once it has run for 180 seconds.)
     the same arguments, record the new `REVIEWED_SHA`, then restart this gate. This
     planned return does not count as a moved head.
   - A flaky job: re-run it. Nothing was pushed, so keep `REVIEWED_SHA` and restart
-    this gate, counting the failed attempt as pending until the new one shows up.
+    this gate with 4 new calls, counting the failed attempt as pending until the
+    new one shows up.
 
   If CI fails again → stop
 - Still pending after the 4th call (about 10 minutes) → stop; do not merge.
