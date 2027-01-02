@@ -6,7 +6,7 @@
       "repo": "https://github.com/glittercowboy/taches-cc-resources",
       "branch": "main",
       "rev": "1757615b99ab789a72ff2d02e9f6112af2a15c04",
-      "synced_at": "2027-01-01T11:45:26Z",
+      "synced_at": "2027-01-02T17:01:49Z",
       "license": "MIT",
       "license_path": "LICENSE",
       "license_file": "LICENSES/taches-cc-resources-LICENSE",
@@ -21,7 +21,7 @@
       "name": "emilkowalski-skills",
       "repo": "https://github.com/emilkowalski/skills",
       "branch": "main",
-      "rev": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
+      "rev": "f5ea3bc7340940483154e298c5c30905bad43b94",
       "license": "MIT",
       "license_path": "LICENSE",
       "license_file": "LICENSES/emilkowalski-skills-LICENSE",
@@ -31,7 +31,7 @@
           "to": "apple-design"
         }
       ],
-      "synced_at": "2027-01-01T11:45:27Z"
+      "synced_at": "2027-01-02T17:01:50Z"
     }
   ]
 }
