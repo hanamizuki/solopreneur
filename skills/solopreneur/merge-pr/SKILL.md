@@ -125,7 +125,7 @@ done | while IFS=$'\t' read -r wt br; do
   # One query for every state, so a failed call can never read as "no open PR".
   PRS=$(gh pr list --state all --head "$br" --limit 1000 \
     --json state,headRefOid,headRepositoryOwner,headRepository,number \
-    --jq '.[] | "\(.state) \(.headRefOid) \(.headRepositoryOwner.login)/\(.headRepository.name) #\(.number)"') \
+    --jq '.[] | "\(.state) \(.headRefOid) \("\(.headRepositoryOwner.login)/\(.headRepository.name)" | ascii_downcase) #\(.number)"') \
     || { echo "Kept $wt ($br): could not list its PRs."; continue; }
   # Still open (possibly a reused branch name), or never merged: not stale.
   grep -q '^MERGED ' <<<"$PRS" && ! grep -q '^OPEN ' <<<"$PRS" || continue
@@ -158,7 +158,8 @@ done | while IFS=$'\t' read -r wt br; do
   git config --remove-section "branch.$br" 2>/dev/null
 
   # A branch of that name on origin is not the PR's, even at the same commit.
-  [[ "${PUSH_URL%.git}" == *[/:]"$HEAD_REPO" ]] \
+  # GitHub's names have no case; the URL itself may, so only the comparison drops it.
+  [[ "$(tr '[:upper:]' '[:lower:]' <<<"${PUSH_URL%.git}")" == *[/:]"$HEAD_REPO" ]] \
     || { echo "Left origin alone for $br: the PR's branch is in another repository."; continue; }
   # The lease makes the remote do the same comparison.
   REMOTE_REF=$(git ls-remote --heads "$PUSH_URL" "refs/heads/$br") \
@@ -277,6 +278,9 @@ PLANS_DIR="${PLANS_DIR:-docs/solopreneur/plans}"
 
 BASE=$(gh pr view "$PR_NUMBER" --json baseRefName --jq '.baseRefName') && [ -n "$BASE" ] \
   || { echo "Could not read the base branch of PR #$PR_NUMBER — stopping."; exit 1; }
+# Behind the real base, the tracking ref makes a plan that came with the base look like
+# this PR's. That only matters to a finished plan, so a failure stops further down.
+BASE_FETCHED=$(git fetch --quiet origin "+refs/heads/${BASE}:refs/remotes/origin/${BASE}" && echo yes)
 BRANCH=$(git branch --show-current)
 PLAN_FILE=""
 MARKER="Plan-Branch: $BRANCH"
@@ -284,17 +288,15 @@ for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
   [ -d "$root" ] || continue
   while IFS= read -r match; do
     [ -n "$match" ] || continue
-    # A finished plan can be the record of an earlier PR under the same branch name,
-    # and is not ours to rewrite then. Ours names this PR or is touched by its commits;
-    # one git does not track has no history to ask, so its Status alone decides.
+    # A finished plan that neither names this PR nor is touched by its commits is the
+    # record of an earlier PR under this branch name. Untracked, only its Status tells.
     STATUS=$(grep -m 1 -E '^Status: (lands with PR|merged)' "$match")
-    if [ "${STATUS%$'\r'}" = "Status: lands with PR #$PR_NUMBER" ]; then
-      :
+    if [ "${STATUS%$'\r'}" = "Status: lands with PR #$PR_NUMBER" ]; then :
     elif [ -z "$(git ls-files -- "$match" 2>/dev/null)" ]; then
       [ -z "$STATUS" ] || continue
     elif [ -n "$STATUS" ] || [ "$root" = "$DONE_DIR" ]; then
-      TOUCHED=$(git log --format=%H "origin/$BASE..HEAD" -- "$match") \
-        || { echo "Cannot tell whether $match is this PR's plan without origin/$BASE. Run \`git fetch origin ${BASE}:refs/remotes/origin/${BASE}\`, then /merge-pr again. Stopping."; exit 1; }
+      TOUCHED=$([ -n "$BASE_FETCHED" ] && git log --format=%H "origin/$BASE..HEAD" -- "$match") \
+        || { echo "Cannot tell whether $match is this PR's plan: $BASE could not be fetched from origin. Stopping."; exit 1; }
       [ -n "$TOUCHED" ] || continue
     fi
     PLAN_FILE="$match"
@@ -303,7 +305,7 @@ for root in "$BACKLOG" "$DOING" "$DONE_DIR" "$PLANS_DIR"; do
 done
 
 if [ -z "$PLAN_FILE" ]; then
-  HANDOFF_SHA=$(git log --pretty=format:'%H %s' main..HEAD \
+  HANDOFF_SHA=$(git log --pretty=format:'%H %s' "origin/$BASE..HEAD" \
     | grep -F "docs(handoff): context for ${BRANCH}" | head -1 | cut -d' ' -f1)
   [ -n "$HANDOFF_SHA" ] \
     && PLAN_FILE=$(git show --name-only --format='' "$HANDOFF_SHA" | grep -E '\.md$' | head -1)
@@ -421,9 +423,9 @@ PYEOF
       if [ -n "$EXPECT_HEAD" ]; then
         PUSH_URL=$(git remote get-url --push origin)
         PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefName,headRepositoryOwner,headRepository \
-          --jq '"\(.headRepositoryOwner.login)/\(.headRepository.name) \(.headRefName)"')
+          --jq '"\("\(.headRepositoryOwner.login)/\(.headRepository.name)" | ascii_downcase) \(.headRefName)"')
         PR_BRANCH="${PR_HEAD#* }"
-        if [[ "${PUSH_URL%.git}" != *[/:]"${PR_HEAD%% *}" ]]; then
+        if [[ "$(tr '[:upper:]' '[:lower:]' <<<"${PUSH_URL%.git}")" != *[/:]"${PR_HEAD%% *}" ]]; then
           echo "The PR's branch is not on origin, or could not be read (${PR_HEAD:-no answer})."
           false
         elif [ "$(git rev-parse "$PLAN_COMMIT^@")" != "$EXPECT_HEAD" ]; then
@@ -444,16 +446,14 @@ PYEOF
       }
     else
       # A run whose push failed leaves its commit here. The PR would merge without it,
-      # and a push from here could take other unpushed commits along. Both the PR's
-      # head and the tracking refs count as pushed: a push by URL leaves the tracking
-      # ref behind, and a head somebody else pushed may be missing here.
-      PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefOid --jq '.headRefOid')
-      UNPUSHED=$(git log --ignore-missing --format=%H HEAD --not --remotes "$PR_HEAD" -- "$PLAN_FILE") \
+      # and a push from here could take other unpushed commits along. Only the PR's own
+      # head tells; it may not be here yet, and an empty one would compare HEAD with HEAD.
+      PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefOid --jq '.headRefOid') && [ -n "$PR_HEAD" ] \
+        && { git cat-file -e "$PR_HEAD^{commit}" 2>/dev/null || git fetch --quiet origin "$PR_HEAD"; } \
+        && UNPUSHED=$(git log --format=%H "$PR_HEAD..HEAD" -- "$PLAN_FILE") \
         || { echo "Could not tell whether the plan is pushed — stopping."; exit 1; }
-      if [ -n "$UNPUSHED" ]; then
-        echo "The local branch has unpushed commits with changes to $PLAN_FILE — push or drop them first. Stopping."
-        exit 1
-      fi
+      [ -z "$UNPUSHED" ] \
+        || { echo "The local branch has unpushed commits with changes to $PLAN_FILE — push or drop them first. Stopping."; exit 1; }
     fi
   fi
 fi
@@ -640,9 +640,9 @@ echo "PR state: ${STATE:-unreadable}"
 REMOTE_BRANCH_STATUS="kept (could not read it — manual cleanup required)"
 PUSH_URL=$(git remote get-url --push origin)
 PR_HEAD=$(gh pr view "$PR_NUMBER" --json headRefName,headRepositoryOwner,headRepository \
-  --jq '"\(.headRepositoryOwner.login)/\(.headRepository.name) \(.headRefName)"')
+  --jq '"\("\(.headRepositoryOwner.login)/\(.headRepository.name)" | ascii_downcase) \(.headRefName)"')
 PR_BRANCH="${PR_HEAD#* }"
-if [ -n "$PR_HEAD" ] && [[ "${PUSH_URL%.git}" != *[/:]"${PR_HEAD%% *}" ]]; then
+if [ -n "$PR_HEAD" ] && [[ "$(tr '[:upper:]' '[:lower:]' <<<"${PUSH_URL%.git}")" != *[/:]"${PR_HEAD%% *}" ]]; then
   REMOTE_BRANCH_STATUS="not ours to delete (the PR's branch is in another repository)"
 elif [ -n "$PR_HEAD" ] && REMOTE_REF=$(git ls-remote --heads "$PUSH_URL" "refs/heads/$PR_BRANCH"); then
   case "$REMOTE_REF" in

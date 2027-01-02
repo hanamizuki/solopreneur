@@ -134,10 +134,13 @@ class MergePrCase:
             "GH_STATE": str(self.gh_state),
             "CALL_LOG": str(self.call_log),
             "GIT_CONFIG_NOSYSTEM": "1",
+            # HOME alone leaves the one under XDG_CONFIG_HOME, hooks included.
+            "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
             "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
         }
-        self.git("init", "-q", "--bare", str(self.origin), cwd=self.root)
+        # With a HEAD that resolves, as on GitHub: `git fetch origin ""` works there.
+        self.git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.root)
         self.git("init", "-q", "-b", "main", str(self.repo), cwd=self.root)
         self.git("remote", "add", "origin", str(self.origin))
         self.commit("README.md", "base\n")
@@ -359,26 +362,38 @@ class MergePrCase:
                 (self.root / "bin/git").unlink()
                 self.assertEqual(self.remote_head(step), theirs)
 
-    def test_only_the_push_url_that_was_checked_is_written_to(self) -> None:
+    def assert_every_step_writes_to_origin(self, head_repo: str = "acme/widgets") -> dict[str, str]:
+        """Run each step that pushes to origin on a branch named after it; returns the old heads."""
         self.configure()
-        mirror = self.root / "acme/mirror.git"
-        self.git("init", "-q", "--bare", str(mirror), cwd=self.root)
-        for url in (self.origin, mirror):
-            self.git("remote", "set-url", "--add", "--push", "origin", str(url))
+        heads = {}
         for step in ("cleanup", "merge", "plan"):
             with self.subTest(step=step):
                 path, head = self.worktree(step, files={"todos/doing/plan.md": PLAN.replace("feature", step)})
-                self.gh((42, "MERGED" if step == "cleanup" else "OPEN", step, head))
+                heads[step] = head
+                self.gh((42, "MERGED" if step == "cleanup" else "OPEN", step, head), head_repo=head_repo)
                 expected = ""
                 if step == "cleanup":
                     self.cleanup_run()
                 elif step == "merge":
                     self.merge(path, head)
                 else:
-                    _, expected = self.consolidate(path, expect=head)
-                    self.assertTrue(expected)
+                    result, expected = self.consolidate(path, expect=head)
+                    self.assertTrue(expected, result.stdout)
                 self.assertEqual(self.remote_head(step), expected)
-                self.assertEqual(self.git("rev-parse", f"refs/heads/{step}", cwd=mirror), head)
+        return heads
+
+    def test_only_the_push_url_that_was_checked_is_written_to(self) -> None:
+        mirror = self.root / "acme/mirror.git"
+        self.git("init", "-q", "--bare", str(mirror), cwd=self.root)
+        for url in (self.origin, mirror):
+            self.git("remote", "set-url", "--add", "--push", "origin", str(url))
+        for step, head in self.assert_every_step_writes_to_origin().items():
+            self.assertEqual(self.git("rev-parse", f"refs/heads/{step}", cwd=mirror), head)
+
+    def test_a_repository_is_the_same_one_in_any_case(self) -> None:
+        self.origin = self.origin.rename(self.root / "Widgets.git").rename(self.root / "acme/Widgets.git")
+        self.git("remote", "set-url", "origin", str(self.origin))
+        self.assert_every_step_writes_to_origin(head_repo="ACME/widgets")
 
     def test_origin_is_left_alone_when_the_pr_branch_lives_elsewhere(self) -> None:
         # origin has a branch of the same name at the same commit; it is not the PR's.
@@ -567,23 +582,34 @@ class MergePrCase:
         self.configure()
         self.git("checkout", "-q", "-b", "release")
         self.commit("todos/done/a-old.md", PLAN)
+        self.git("commit", "-q", "--amend", "-m", "docs(handoff): context for feature")
         self.git("push", "-q", "origin", "release", "release:never-fetched")
         self.git("update-ref", "-d", "refs/remotes/origin/never-fetched")
         # As in a single-branch clone, where a plain fetch does not bring it.
         self.git("config", "remote.origin.fetch", "+refs/heads/feature:refs/remotes/origin/feature")
         path, head = self.worktree()
-        for base, goes_on in (("release", True), ("never-fetched", False), ("", False)):
-            with self.subTest(base=base):
+        for base, tracking, goes_on in (
+            ("release", "release", True), ("release", "main", True), ("never-fetched", "", True),
+            # Without a refresh, a tracking ref that happens to be there proves nothing.
+            ("not-on-origin", "release", False), ("", "", False),
+        ):
+            with self.subTest(base=base, tracking_ref_at=tracking):
+                self.git("reset", "-q", "--hard", head, cwd=path)
+                if tracking:
+                    self.git("update-ref", f"refs/remotes/origin/{base}", tracking)
                 self.gh((42, "OPEN", "feature", head), base=base)
                 result, commit = self.consolidate(path)
                 self.assertEqual((result.returncode == 0, commit), (goes_on, ""), result.stdout + result.stderr)
                 self.assertEqual(self.local_head(), head)
                 self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
-                if base == "never-fetched":
-                    fetch = re.search(r"`(git fetch [^`]*)`", result.stdout)
-                    self.assertTrue(fetch, result.stdout)
-                    self.git(*fetch[1].split()[1:], cwd=path)
-                    self.assertEqual(self.consolidate(path)[0].returncode, 0)
+
+        # This PR's own handoff commit still finds a plan that has no marker.
+        self.commit("todos/doing/plan.md", PLAN.replace("Plan-Branch: feature", ""), cwd=path)
+        self.git("commit", "-q", "--amend", "-m", "docs(handoff): context for feature", cwd=path)
+        self.gh((42, "OPEN", "feature", self.local_head()), base="release")
+        result, commit = self.consolidate(path)
+        self.assertTrue(commit, result.stdout + result.stderr)
+        self.assertIn("todos/done/plan.md", self.git("show", "--name-only", "--format=", commit, cwd=path))
 
     def test_consolidation_stops_before_writing_on_an_unreviewed_base(self) -> None:
         path, head = self.plan_worktree()
@@ -630,21 +656,24 @@ class MergePrCase:
                 self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
 
                 # Whatever else is unpushed would go out with it, so a re-run does not push.
+                # That another remote has the commit does not put it in the PR.
+                self.git("update-ref", "refs/remotes/backup/feature", commit)
                 self.git("remote", "set-url", "--push", "origin", str(self.origin))
                 result, _ = self.consolidate(path)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual((self.remote_head(), self.local_head()), (head, commit))
 
         self.git("push", "-q", "origin", "feature", cwd=path)
-        # A single-branch clone has no tracking ref for it; the PR's own head counts too.
-        self.git("update-ref", "-d", "refs/remotes/origin/feature")
-        self.gh((42, "OPEN", "feature", commit))
-        result, again = self.consolidate(path)
-        self.assertEqual((result.returncode, again), (0, ""), result.stdout + result.stderr)
-        self.assertEqual(self.remote_head(), commit)
-
-        self.gh((42, "OPEN", "feature", commit), fail=["pr view"])
-        self.assertNotEqual(self.consolidate(path)[0].returncode, 0)
+        theirs = self.push_to_remote()
+        self.assertNotEqual(self.git("cat-file", "-t", theirs, check=False), "commit")
+        for pr_head, fail, goes_on in (
+            (commit, [], True), (theirs, [], True), ("d" * 40, [], False), ("", [], False), (commit, ["headRefOid"], False),
+        ):
+            with self.subTest(pr_head=pr_head, fail=fail):
+                self.gh((42, "OPEN", "feature", pr_head), fail=fail)
+                result, again = self.consolidate(path)
+                self.assertEqual((result.returncode == 0, again), (goes_on, ""), result.stdout + result.stderr)
+                self.assertEqual((self.remote_head(), self.local_head()), (theirs, commit))
 
     def test_the_plan_push_does_not_undo_a_rewind_under_expect_head(self) -> None:
         path, head = self.plan_worktree()
