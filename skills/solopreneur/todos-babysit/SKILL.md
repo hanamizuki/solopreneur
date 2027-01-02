@@ -375,12 +375,15 @@ fi
 if [ "$WANT" = OPEN ]; then
   [ -n "$WT" ] || keep "it has no worktree"
   grep -q "^OPEN $TIP main " <<<"$PRS" || keep "its PR is not based on main"
-  [ "$(git rev-parse "refs/heads/$BRANCH")" = "$TIP" ] || keep "its tip moved during this check"
   # With updateRefs in the user's config, a rebase also moves other branches on the way.
   if git -C "$WT" -c rebase.updateRefs=false rebase origin/main; then
+    NEW=$(git -C "$WT" rev-parse HEAD)
+    # ORIG_HEAD is where the rebase started; git sets it only if there was something to do.
+    [ "$NEW" = "$TIP" ] || [ "$(git -C "$WT" rev-parse ORIG_HEAD)" = "$TIP" ] \
+      || keep "someone committed to it during this check, nothing was pushed"
     # The lease names the commit that was checked. A bare lease compares with the last
     # fetch, and a fetch that saw someone's new commit lets this push overwrite it.
-    git -C "$WT" push --force-with-lease="$BRANCH:$TIP" origin "$BRANCH"
+    git -C "$WT" push --force-with-lease="$BRANCH:$TIP" origin "${NEW}:refs/heads/$BRANCH"
   else
     echo "CONFLICT in $WT, lease $BRANCH:$TIP"
     git -C "$WT" diff --name-only --diff-filter=U
@@ -443,20 +446,27 @@ After the last move or link, in a call of its own, leaving out todos that git ig
 
 ```bash
 PATHS=$(sort -u <<<'{old and new path of each moved todo and path of each edited one, one per line}')
-files() { git -c core.quotePath=false "$@" --name-only --no-renames | sort; }
+files() { git -c core.quotePath=false diff --name-only --no-renames "$@" | sort; }
+BEFORE=$(git rev-parse HEAD)
 if [ "$(git branch --show-current)" != main ]; then echo "KEPT: this checkout is not on main"
-elif [ "$(files diff --cached)" != "$PATHS" ]; then echo "KEPT: something else is staged"
+elif [ "$(files --cached)" != "$PATHS" ]; then echo "KEPT: something else is staged"
 elif ! git commit -m "{message}"; then echo "KEPT: git refused the commit"
-# Another session may have staged something between the check and the commit.
-elif [ "$(files show --format= HEAD)" != "$PATHS" ]; then
-  git reset --soft HEAD^ && echo "KEPT: something else was staged meanwhile, the commit is taken back"
-else git push; fi
+elif [ "$(files "$BEFORE" HEAD)" = "$PATHS" ]; then git push
+# Another session staged or committed something meanwhile. Take back only this run's own
+# commit, which is the one on top of $BEFORE, and only while it is still the newest.
+elif OURS=$(git rev-parse HEAD) && [ "$(git rev-parse "$OURS^")" = "$BEFORE" ] \
+  && git update-ref refs/heads/main "$BEFORE" "$OURS"; then
+  echo "KEPT: something else was staged meanwhile, the commit is taken back"
+else echo "NOT PUSHED: another session committed to main meanwhile"; fi
 ```
 
 The message is `chore: babysit — move completed/stale todos` here and
 `chore: move {filename} to {done|later}/` in Phase 8. After `KEPT`, take back this run's
-own moves and edits, so that nobody else's commit picks them up. After that or a rejected
-push, report it and move, link or claim nothing more in this run.
+own moves and edits, so that nobody else's commit picks them up. After that, `NOT PUSHED` or
+a rejected push, report it and move, link or claim nothing more in this run.
+
+If the user asked for a move and it was `KEPT` because of uncommitted changes, as with a new
+todo nobody has committed, ask whether to commit that file first.
 
 ### Phase 5: Review
 
@@ -625,7 +635,8 @@ it.
 ```bash
 if git show-ref --verify --quiet "refs/heads/{branch}"; then git worktree add .worktrees/{dir} {branch}
 # From origin's branch if it has one. Left to itself, git may pick another remote.
-else git worktree add .worktrees/{dir} -b {branch} $(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/{branch}"); fi
+else git worktree add .worktrees/{dir} -b {branch} \
+  $(git show-ref --verify --quiet "refs/remotes/origin/{branch}" && echo "origin/{branch}"); fi
 ```
 
 Enter the worktree using `EnterWorktree`, implement the feature, then stage the files

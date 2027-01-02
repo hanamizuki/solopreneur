@@ -139,12 +139,20 @@ ones that are relevant to this project.
 `$SRC`, which also has the ones nobody has committed yet:
 
 ```bash
-: "${SRC:?set it again}" "${MODE:?set it again}"
+: "${WT:?set it again}" "${SRC:?set it again}" "${MODE:?set it again}"
+# git adds nothing beyond a symlinked directory, and a write there misses the branch. Asked
+# about such a path, check-ignore fails with 128; 0 and 1 are its answers.
+inside() {
+  git -C "$WT" check-ignore "$@" >/dev/null 2>&1
+  [ $? -le 1 ] || { echo "HALT: a plan directory is behind a symlink"; exit 1; }
+}
 if [ "$MODE" = "state-machine" ]; then
   : "${BACKLOG:?set it again}" "${DOING:?set it again}"
+  inside "$BACKLOG/x" "$DOING/x"
   ALL_FILES=$(cd "$SRC" && find "$BACKLOG" "$DOING" -maxdepth 1 -name "*.md" 2>/dev/null)
 else
   : "${PLANS_DIR:?set it again}"
+  inside "$PLANS_DIR/x"
   ALL_FILES=$(cd "$SRC" && find "$PLANS_DIR" -maxdepth 1 -name "*.md" 2>/dev/null)
 fi
 printf '%s\n' "$ALL_FILES"
@@ -243,7 +251,8 @@ Fill in the five sections based on context from the current conversation.
    ```bash
    : "${WT:?set it again}" "${SRC:?set it again}"
    PLAN_REL="<path from Step 5>"
-   # Through a symlink, this would read or change a file outside the branch.
+   # Through a symlink, this would read or change a file outside the branch. Step 5 has
+   # checked the directories.
    [ ! -L "$SRC/$PLAN_REL" ] && [ ! -L "$WT/$PLAN_REL" ] || { echo "HALT: $PLAN_REL is a symlink"; exit 1; }
    # The branch was just cut from $SRC's HEAD, so any difference is uncommitted work.
    if [ -f "$SRC/$PLAN_REL" ] && ! cmp -s "$SRC/$PLAN_REL" "$WT/$PLAN_REL"; then

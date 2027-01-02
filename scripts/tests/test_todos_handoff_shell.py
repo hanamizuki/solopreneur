@@ -402,6 +402,21 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(self.remote(repo), tip)
 
     @each_shell()
+    def test_does_not_publish_what_is_committed_right_before_the_rebase(self, repo: Repo, shell: str) -> None:
+        tree, tip = repo.branch("fix/a")
+        self.advance_main(repo)
+        repo.prs((1, "OPEN", "fix/a", tip))
+        real, wrapper = shutil.which("git"), repo.box / "bin" / "git"
+        wrapper.write_text(f'''#!/bin/sh
+case " $* " in *" rebase origin/main "*) "{real}" -C "{tree}" commit -q --allow-empty -m "not pushed yet" ;; esac
+exec "{real}" "$@"
+''')
+        wrapper.chmod(0o755)
+        self.assertRegex(self.maintain(repo, shell), "KEPT .*nothing was pushed")
+        self.assertEqual(self.remote(repo), tip)
+        self.assertIn("not pushed yet", repo.git("log", "--format=%s", "fix/a"))
+
+    @each_shell()
     def test_does_not_touch_what_it_cannot_judge(self, repo: Repo, shell: str) -> None:
         tree, tip = repo.branch("fix/a")
         self.advance_main(repo)
@@ -433,6 +448,9 @@ class Resume(unittest.TestCase):
         create = block("todos-babysit", "git worktree add .worktrees/{dir} -b")
         main = repo.git("rev-parse", "HEAD")
         # With a second remote, git does not pick origin's branch on its own.
+        below, _ = repo.branch("fix/new/below")  # on origin only, and not fix/new
+        repo.git("worktree", "remove", str(below))
+        repo.git("branch", "-qD", "fix/new/below")
         for name, where in (("fix/new", ""), ("fix/local", "here"), ("fix/pushed", "origin"), ("fix/fork", "both")):
             tip = main
             if where:
@@ -489,7 +507,19 @@ class TodoMoves(unittest.TestCase):
         self.assertEqual(repo.git("rev-parse", "HEAD", "origin/main").split(), [head, head])
         self.assertEqual(repo.git("-c", "core.quotePath=false", "diff", "--cached", "--name-only", "--no-renames"), staged)
 
+        # Another session commits on top, before this commit is looked at.
         repo.git("restore", "--staged", "plans/backlog/theirs.md")
+        hook.unlink()
+        after = repo.main / ".git/hooks/post-commit"
+        after.write_text("#!/bin/sh\nrm .git/hooks/post-commit\ngit commit -qm theirs plans/backlog/theirs.md\n")
+        after.chmod(0o755)
+        self.assertIn("NOT PUSHED", self.commit(repo, shell))
+        self.assertEqual(repo.git("log", "--format=%s", f"{head}..main").split("\n"), ["theirs", "chore: x"])
+        self.assertEqual(repo.git("rev-parse", "origin/main"), head)
+        repo.git("reset", "-q", "--soft", head)
+
+        repo.git("restore", "--staged", "plans/backlog/theirs.md")
+        hook.touch(0o755)
         hook.write_text("#!/bin/sh\nexit 1\n")
         self.assertIn("KEPT: git refused", self.commit(repo, shell))
         hook.unlink()
@@ -616,14 +646,15 @@ class Handoff(unittest.TestCase):
         self.assertEqual(repo.git("show", "origin/fix/sync:plans/doing/new.md"),
                          marked("fix/old", "fix/sync") + "## Handoff Context")
 
-    @each_shell({"plans/doing/sync.md": "# Sync\n"})
+    @each_shell({"plans/doing/sync.md": marked("fix/old")})
     def test_uncommitted_edits_to_a_plan_reach_the_branch(self, repo: Repo, shell: str) -> None:
         repo.config({"default": {"todos": TODOS}})
         head = repo.git("rev-parse", "HEAD")
-        repo.put("plans/doing/sync.md", "# Sync\nedited\n")
+        repo.put("plans/doing/sync.md", marked("fix/old") + "edited\n")
         self.handoff(repo, shell, "plans/doing/sync.md", move=False)
         self.assert_main_untouched(repo, head, "M plans/doing/sync.md")
-        self.assertIn("edited", repo.git("show", "origin/fix/sync:plans/doing/sync.md"))
+        self.assertEqual(repo.git("show", "origin/fix/sync:plans/doing/sync.md"),
+                         marked("fix/old", "fix/sync") + "edited\n## Handoff Context")
 
     @each_shell()
     def test_a_plan_that_is_a_symlink_is_not_written_to(self, repo: Repo, shell: str) -> None:
@@ -639,6 +670,18 @@ class Handoff(unittest.TestCase):
         repo.put("plans/backlog/sync.md", "# Mine\n")
         self.assertIn("HALT", repo.run(shell, bring).stdout)
         self.assertEqual(target.read_text(), "# Theirs\n")
+
+    @each_shell()
+    def test_a_plan_directory_behind_a_symlink_stops_the_handoff(self, repo: Repo, shell: str) -> None:
+        (repo.box / "shared").mkdir()
+        (repo.main / "plans").symlink_to(repo.box / "shared")
+        repo.commit("a linked directory", push="main")
+        tree, _ = repo.branch("fix/sync")
+        given = f'SRC="{repo.main}"; WT="{tree}"\n{DIRS}'
+        for mode in ("MODE=state-machine\n", "MODE=flat; PLANS_DIR=plans/all\n"):
+            done = repo.run(shell, given + mode + LIST)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("HALT", done.stdout)
 
     @each_shell({"docs/solopreneur/plans/sync.md": "# Sync\n"})
     def test_directories_outside_the_repo_count_as_not_configured(self, repo: Repo, shell: str) -> None:
