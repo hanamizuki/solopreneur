@@ -169,9 +169,11 @@ class MergePrCase:
         self.git("push", "-q", "-u", "origin", branch, cwd=path)
         return path, head
 
-    def gh(self, *prs: tuple[int, str, str, str], **extra: object) -> None:
+    def gh(self, *prs: tuple[int, str, str, str], fork: bool = False, **extra: object) -> None:
         keys = ("number", "state", "headRefName", "headRefOid")
-        self.gh_state.write_text(json.dumps({"prs": [dict(zip(keys, pr)) for pr in prs], **extra}))
+        self.gh_state.write_text(json.dumps(
+            {"prs": [dict(zip(keys, pr)) | {"isCrossRepository": fork} for pr in prs], **extra}
+        ))
 
     def push_to_remote(self, branch: str = "feature") -> str:
         """A commit by somebody else, straight onto the remote branch."""
@@ -325,17 +327,16 @@ class MergePrCase:
                 (self.root / "bin/git").unlink()
                 self.assertEqual(self.remote_head(step), theirs)
 
-    def test_cleanup_touches_no_branch_after_a_partial_removal(self) -> None:
-        path, head = self.worktree()
-        (self.repo / ".git/info/exclude").write_text("build/\n")
-        (path / "build").mkdir()
-        (path / "build/locked").write_text("x")
-        (path / "build").chmod(0o555)
-        self.addCleanup((path / "build").chmod, 0o755)
-        self.gh((7, "MERGED", "feature", head))
-        result = self.cleanup_run()
-        self.assertIn(f"Kept {path}", result.stdout)
-        self.assertEqual((self.local_head(), self.remote_head()), (head, head))
+    def test_a_fork_prs_branch_is_not_looked_for_on_origin(self) -> None:
+        # origin has a branch of the same name at the same commit; it is not the PR's.
+        for step in ("cleanup", "merge"):
+            with self.subTest(step=step):
+                path, head = self.worktree(step)
+                self.gh((42, "MERGED" if step == "cleanup" else "OPEN", step, head), fork=True)
+                result = self.cleanup_run() if step == "cleanup" else self.merge(path, head)
+                self.assertEqual(self.remote_head(step), head, result.stdout)
+                self.assertIn("another repository", result.stdout)
+                self.assertEqual(path.exists(), step == "merge")
 
     def test_cleanup_touches_no_branch_when_the_worktree_cannot_be_removed(self) -> None:
         path, head = self.worktree()
@@ -531,6 +532,47 @@ class MergePrCase:
         self.assertEqual((result.returncode, again), (0, commit), result.stdout + result.stderr)
         self.assertEqual(self.remote_head(), commit)
 
+    def test_an_unpushed_plan_commit_takes_no_other_commit_along(self) -> None:
+        path, head = self.plan_worktree()
+        self.consolidate(path)
+        self.git("update-ref", "refs/heads/feature", head, cwd=self.origin)
+        self.git("update-ref", "refs/remotes/origin/feature", head)
+        self.commit("unreviewed.txt", "x\n", cwd=path)
+        result, _ = self.consolidate(path)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.remote_head(), head)
+
+    def test_the_plan_push_does_not_undo_a_rewind_under_expect_head(self) -> None:
+        path, head = self.plan_worktree()
+        rewound = self.git("rev-parse", "HEAD^", cwd=path)
+        self.after_git("commit", f"git -C '{self.origin}' update-ref refs/heads/feature {rewound}")
+        result, _ = self.consolidate(path, expect=head)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.remote_head(), self.local_head()), (rewound, head))
+        self.assertEqual(self.git("status", "--porcelain", cwd=path), "")
+
+    def test_undoing_a_failed_push_spares_newer_work(self) -> None:
+        path, head = self.plan_worktree()
+        self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
+        plan = path / "todos/done/plan.md"
+        for newer in ("commit", "edit"):
+            with self.subTest(newer=newer):
+                self.git("reset", "-q", "--hard", head, cwd=path)
+                shutil.rmtree(self.root / "fired", ignore_errors=True)
+                self.after_git("push", {
+                    "commit": f"git -C '{path}' commit -q --allow-empty -m theirs",
+                    "edit": f"cp '{self.repo}/README.md' '{plan}'",
+                }[newer])
+                result, _ = self.consolidate(path)
+                (self.root / "bin/git").unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("still on the local branch", result.stdout)
+                subjects = self.git("log", "--format=%s", f"{head}..HEAD", cwd=path).split("\n")
+                ours = "docs: close out the plan of PR #42"
+                self.assertEqual(subjects, ["theirs", ours] if newer == "commit" else [ours])
+                if newer == "edit":
+                    self.assertEqual(plan.read_text(), "base\n")
+
     def test_a_failed_push_leaves_nothing_behind(self) -> None:
         path, head = self.plan_worktree()
         self.git("remote", "set-url", "--push", "origin", str(self.root / "missing.git"))
@@ -638,7 +680,7 @@ class MergePrCase:
         self.gh((42, "OPEN", "feature", head), after_merge=f"git -C '{self.origin}' update-ref -d refs/heads/feature")
         result = self.merge(path, head)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Remote branch: not on origin", result.stdout)
+        self.assertIn("Remote branch: already deleted", result.stdout)
 
     def test_expect_head_allows_only_itself_or_our_commit_on_top(self) -> None:
         path, head = self.plan_worktree()

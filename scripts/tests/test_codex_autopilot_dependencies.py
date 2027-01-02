@@ -78,8 +78,8 @@ if args[:2] == ["pr", "view"]:
         print("new-sha" if scenario == "moved" else "old-sha")
     elif field == "state,headRefOid":
         print("MERGED old-sha")
-    elif field == "headRefName":
-        print("feature")
+    elif field == "headRefName,isCrossRepository":
+        print("fork=false feature")
 elif args and args[0] == "api":
     joined = " ".join(args)
     if "check-runs" in joined:
