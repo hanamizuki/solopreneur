@@ -332,13 +332,16 @@ test('only the commit greenlight passed can reach the merge', () => {
   // gh files a cancelled check apart from a failed one; neither may pass the gate.
   assert.match(gate, /Every check for `REVIEWED_SHA` passed or was skipped/);
   assert.match(gate, /Any check failed or was cancelled/);
-  // One merge command, pinned, and never on a base with a merge queue: there gh
-  // only schedules the PR and exits 0.
+  // One merge command, pinned, and only after one query has cleared CI for that SHA
+  // and ruled out a merge queue: there gh only schedules the PR and exits 0.
   assert.deepEqual(gate.match(/gh pr merge \{[^`\n]*/g), [
     'gh pr merge {PR_NUMBER} --squash --match-head-commit <REVIEWED_SHA>',
   ]);
-  assert.ok(gate.indexOf('{isMergeQueueEnabled}') !== -1
-    && gate.indexOf('{isMergeQueueEnabled}') < gate.indexOf('gh pr merge {'));
+  const preflight = gate.slice(0, gate.indexOf('gh pr merge {'));
+  for (const part of ['{isMergeQueueEnabled}', '-f sha=<REVIEWED_SHA>',
+    'object(oid:$sha){... on Commit{statusCheckRollup{state}}}', '`false SUCCESS` → stop']) {
+    assert.ok(preflight.includes(part), part);
+  }
   assert.match(gate, /`MERGED` with `headRefOid` equal to `REVIEWED_SHA` → `success`/);
   assert.match(gate, /After pushing the fix,\s+go back to Step 5/);
 });

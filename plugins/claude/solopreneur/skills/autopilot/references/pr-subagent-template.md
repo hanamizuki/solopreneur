@@ -310,18 +310,22 @@ foreground command to the background once it has run for 180 seconds.)
   user can merge the PR by hand.
 
 **Merge.** First run `git diff --quiet HEAD` in the PR's worktree: a tracked
-change left there is work the merge would not contain, so stop. Then ask whether
-the base branch has a merge queue:
+change left there is work the merge would not contain, so stop. Then ask
+GitHub, in one query, whether the base branch has a merge queue and what CI says
+about `REVIEWED_SHA` itself (`gh pr checks` reads whatever commit is newest):
 
-    gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr={PR_NUMBER} -f query='
-      query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){
-        pullRequest(number:$pr){isMergeQueueEnabled}}}' \
-      --jq .data.repository.pullRequest.isMergeQueueEnabled
+    gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr={PR_NUMBER} \
+      -f sha=<REVIEWED_SHA> -f query='
+      query($owner:String!,$repo:String!,$pr:Int!,$sha:GitObjectID!){
+        repository(owner:$owner,name:$repo){
+          pullRequest(number:$pr){isMergeQueueEnabled}
+          object(oid:$sha){... on Commit{statusCheckRollup{state}}}}}' \
+      --jq '.data.repository | "\(.pullRequest.isMergeQueueEnabled) \(.object.statusCheckRollup.state)"'
 
-(`{owner}` and `{repo}` stay as written; `gh` fills them in.) Anything but `false`
-→ stop: with a queue, `gh pr merge` only schedules the PR, and it could merge later,
-at a commit pushed after the review. On `false`, run exactly this, once, with the
-full SHA:
+(`{owner}` and `{repo}` stay as written; `gh` fills them in.) Anything but
+`false SUCCESS` → stop. With a queue, `gh pr merge` only schedules the PR, and it
+could merge later, at a commit pushed after the review. On `false SUCCESS`, run
+exactly this, once, with the full SHA:
 
     gh pr merge {PR_NUMBER} --squash --match-head-commit <REVIEWED_SHA>
 
