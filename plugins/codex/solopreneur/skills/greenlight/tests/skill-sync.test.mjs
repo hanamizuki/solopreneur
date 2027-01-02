@@ -100,6 +100,36 @@ test('no instruction compares a PR with a hard-coded main', () => {
   assert.deepEqual(offenders, [], 'use the baseSha that scripts/pr-range.mjs prints');
 });
 
+test('mode detection hands over its own PR, with no file another run could overwrite', () => {
+  // Autopilot reviews several PRs at once, one worktree each. A fixed path in the
+  // shared temp directory hands one run the PR number of whichever wrote last.
+  const block = md.match(/^```bash\n(CURRENT_BRANCH=\$\(git branch --show-current\)[\s\S]*?)^```/m)?.[1];
+  assert.ok(block, 'mode detection block not found');
+  const detect = (view) => spawnSync('bash', ['-c', `
+    git() { [ "$1" = branch ] && echo feature/x; return 0; }
+    gh() {
+      [ -n "$VIEW" ] || return 1
+      while [ $# -gt 0 ]; do [ "$1" = --jq ] && { jq -r "$2" <<<"$VIEW"; return; }; shift; done
+      echo "$VIEW"
+    }
+    ${block}`], { env: { PATH: process.env.PATH, RAW_ARGS: '', VIEW: view }, encoding: 'utf8' }).stdout;
+  assert.match(detect('{"number":41,"state":"OPEN"}'), /PR=yes\/OPEN PR_NUMBER=41\b/);
+  assert.match(detect('{"number":7,"state":"MERGED"}'), /PR=yes\/MERGED PR_NUMBER=7\b/);
+  assert.match(detect(''), /PR=no\/none PR_NUMBER=none\b/);
+
+  assert.doesNotMatch(block.replaceAll('2>/dev/null', ''), />/, 'the block writes no file, wherever it is');
+  const fixed = instructionFiles.filter(([, text]) => text.includes('/tmp/')).map(([name]) => name);
+  assert.deepEqual(fixed, [], 'a fixed /tmp path is shared by every concurrent run');
+});
+
+test('the loop ends only on the commit its gate judged, and says which one', () => {
+  // Autopilot merges the headSha this report names, so losing either half lets a
+  // commit nobody reviewed through.
+  const exits = md.slice(md.indexOf('### Exit Conditions'));
+  assert.match(exits, /prints the same `headSha` as this round's Step 1 check/);
+  assert.match(exits.slice(exits.indexOf('### On exit')), /on exits 1 and 2 the full `headSha`/);
+});
+
 test('the grok probe runs for every name a caller can give it', () => {
   // `resolve` turns an alias into its recipe, but admits a local CLI only when the
   // probe before it ran. A name the probe misses gets another reviewer instead.

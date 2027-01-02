@@ -15,7 +15,6 @@ VALIDATOR = Path(__file__).resolve().parents[1] / "validate-skills-compatibility
 LEGACY_BASELINE = Path(__file__).resolve().parents[1] / "codex-legacy-skill-baseline.txt"
 CORE_SKILLS = (
     "autopilot",
-    "merge-pr",
     "plan-review",
     "preview",
 )
@@ -149,7 +148,7 @@ class ValidateSkillsCompatibilityTests(unittest.TestCase):
         result = self.run_validator()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("4 skills", result.stdout)
+        self.assertIn("3 skills", result.stdout)
         self.assertIn("Codex included=0", result.stdout)
 
     def test_codex_default_must_remain_excluded(self) -> None:
@@ -200,11 +199,11 @@ class ValidateSkillsCompatibilityTests(unittest.TestCase):
         )
 
     def test_published_skill_cannot_depend_on_excluded_skill(self) -> None:
-        self.publish("solopreneur:autopilot", ("solopreneur:merge-pr",))
+        self.publish("solopreneur:autopilot", ("solopreneur:preview",))
         self.write_registry()
 
         self.assert_failure_contains(
-            "solopreneur:autopilot has excluded Codex dependency solopreneur:merge-pr"
+            "solopreneur:autopilot has excluded Codex dependency solopreneur:preview"
         )
 
     def test_published_skill_cannot_depend_across_plugins(self) -> None:
@@ -221,14 +220,14 @@ class ValidateSkillsCompatibilityTests(unittest.TestCase):
         self.add_skill("solopreneur:helper")
         self.publish(
             "solopreneur:helper",
-            ("solopreneur:merge-pr",),
+            ("solopreneur:preview",),
             claude_full=True,
         )
         self.publish("solopreneur:autopilot", ("solopreneur:helper",))
         self.write_registry()
 
         self.assert_failure_contains(
-            "solopreneur:helper has excluded Codex dependency solopreneur:merge-pr"
+            "solopreneur:helper has excluded Codex dependency solopreneur:preview"
         )
 
     def test_platform_resource_must_be_present_in_generated_snapshot(self) -> None:

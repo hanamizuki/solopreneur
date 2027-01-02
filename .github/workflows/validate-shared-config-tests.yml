@@ -13,7 +13,6 @@ on:
     paths:
       - 'src/solopreneur/shared/**'
       - 'skills/solopreneur/greenlight/SKILL.md'
-      - 'skills/solopreneur/merge-pr/SKILL.md'
       - 'skills/solopreneur/todos-cleanup/SKILL.md'
       - '.github/workflows/validate-shared-config-tests.yml'
   push:
@@ -21,7 +20,6 @@ on:
     paths:
       - 'src/solopreneur/shared/**'
       - 'skills/solopreneur/greenlight/SKILL.md'
-      - 'skills/solopreneur/merge-pr/SKILL.md'
       - 'skills/solopreneur/todos-cleanup/SKILL.md'
       - '.github/workflows/validate-shared-config-tests.yml'
 

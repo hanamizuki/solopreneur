@@ -316,3 +316,32 @@ test('the result schema the script enforces is the one the template shows the ag
   assert.ok(block, 'RESULT_SCHEMA block not found in the template');
   assert.deepEqual(calls[1].opts.schema, JSON.parse(block[1]));
 });
+
+test('only the commit greenlight passed can reach the merge', () => {
+  // The Review Suffix is the one text both hosts run: Claude Code's review agent
+  // and the single Codex V1 child.
+  const suffix = template.match(/^## Review Suffix\n\n```\n([\s\S]*?)^```$/m)?.[1];
+  assert.ok(suffix, 'Review Suffix block not found in the template');
+  const [review, gate] = suffix.split(/^### [67]\. .*$/m);
+
+  assert.match(review, /^ +REVIEWED_SHA=<headSha>$/m, 'the review step records what was reviewed');
+  // CI and merge are pinned to that value. Reading HEAD again here is how a CI
+  // fix nobody reviewed used to be merged.
+  assert.doesNotMatch(gate, /SHA=\$\(/);
+  assert.match(gate, /must equal\s+`REVIEWED_SHA`/);
+  // gh files a cancelled check apart from a failed one; neither may pass the gate.
+  assert.match(gate, /Every check for `REVIEWED_SHA` passed or was skipped/);
+  assert.match(gate, /Any check failed or was cancelled/);
+  // One merge command, pinned, and only after one query has cleared CI for that SHA
+  // and ruled out a merge queue: there gh only schedules the PR and exits 0.
+  assert.deepEqual(gate.match(/gh pr merge \{[^`\n]*/g), [
+    'gh pr merge {PR_NUMBER} --squash --match-head-commit <REVIEWED_SHA>',
+  ]);
+  const preflight = gate.slice(0, gate.indexOf('gh pr merge {'));
+  for (const part of ['{isMergeQueueEnabled}', '-f sha=<REVIEWED_SHA>',
+    'object(oid:$sha){... on Commit{statusCheckRollup{state}}}', '`false SUCCESS` → stop']) {
+    assert.ok(preflight.includes(part), part);
+  }
+  assert.match(gate, /`MERGED` with `headRefOid` equal to `REVIEWED_SHA` → `success`/);
+  assert.match(gate, /After pushing the fix,\s+go back to Step 5/);
+});

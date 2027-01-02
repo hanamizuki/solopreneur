@@ -166,9 +166,7 @@ resets between commands, so:
   path under it. The
   one repository path outside it you may touch is the spec below, read-only; a
   skill's own files, config and temp files are not covered by this rule.
-- Do not create, rename, remove, or switch a worktree or branch yourself. What
-  `/merge-pr` does on its own — deleting the merged branch, cleaning up other
-  already-merged worktrees — is expected; let it run.
+- Do not create, rename, remove, or switch a worktree or branch.
 - First verify all five: `git rev-parse --show-toplevel` is exactly that path,
   `git branch --show-current` is `{BRANCH}`,
   `git status --porcelain --untracked-files=all` lists nothing but untracked
@@ -238,56 +236,118 @@ the halt payload) and the payload's path into `error` — the Orchestrator
 matches that literal: it retries `reason_class: transient-dependency` and
 blocks on the others.
 
+Only two endings are a pass, each with nothing left over from its closing sweep:
+greenlight's clean pass and its push-back exit. The moment it reports one, record
+the commit that was reviewed — the full `headSha` its closing range check
+(`pr-range.mjs`) printed, which its report names:
+
+    REVIEWED_SHA=<headSha>
+
+Do not read `HEAD` or the PR again for it: a commit that arrived since then is
+one nobody reviewed. If you lost the value, run greenlight again. Write it out in
+every later command; shell variables do not survive between calls. Any other
+ending is a halt: report `blocked`. That includes running out of rounds right
+after a fix was pushed, because no reviewer saw that fix.
+
+Greenlight ends by asking whether to merge the PR. Do not act on that question: the
+merge happens only in Step 6, after CI.
+
+Keep the three cursor ceilings of that run's last round as well. When Step 6 sends
+you back here, the new greenlight run uses them in its first round instead of
+taking new ones: a push wakes the automatic reviewers, and new ceilings would count
+what they already posted as old.
+
 ### 6. CI Check + Merge
-After the final push (greenlight may have pushed fix commits in Step 5),
-capture the exact commit CI must pass for — the pushed head SHA:
-
-    PUSHED_SHA=$(git rev-parse HEAD)
-
-Wait for CI pinned to that SHA, for about 10 minutes. No result is trusted
-until it reflects `PUSHED_SHA` — a just-pushed commit whose CI has not
-registered yet must never inherit an earlier commit's green.
+Only `REVIEWED_SHA` may be merged. Wait for CI pinned to that SHA, for about 10
+minutes. No result is trusted until it reflects `REVIEWED_SHA` — a just-pushed
+commit whose CI has not registered yet must never inherit an earlier commit's
+green.
 
 Poll inside the shell, never one model turn per check: each shell call (on
 Claude Code, set the Bash `timeout` to 170000) loops the
 two reads below every 30 seconds and returns as soon as the outcome is decided
 or after about 150 seconds; call it again while the outcome is still pending —
-at most 4 calls per pushed SHA (the 10 minutes).
+at most 4 calls per `REVIEWED_SHA` (the 10 minutes).
 (Every model turn re-reads your whole context, and Claude Code moves a
 foreground command to the background once it has run for 180 seconds.)
 
     END=$(( $(date +%s) + 150 ))
-    # decided = head caught up AND checks reported AND (a check failed OR none still pending)
+    # decided = the head read returned another SHA, OR it returned REVIEWED_SHA
+    #           AND checks reported AND (a check failed or was cancelled OR none still pending)
     until <outcome decided>; do
       LEFT=$(( END - $(date +%s) )); [ "$LEFT" -gt 0 ] || break
       sleep $(( LEFT < 30 ? LEFT : 30 ))
     done
 
-- Confirm the PR head has caught up first:
+- Check the PR head first:
   `gh pr view {PR_NUMBER} --json headRefOid --jq '.headRefOid'` must equal
-  `PUSHED_SHA`. Until it does, keep polling (do not read checks against a stale
-  head SHA).
+  `REVIEWED_SHA`. A read that fails or prints nothing is pending. Any other SHA
+  means somebody else pushed after the review. Run
+  `git pull --ff-only origin {BRANCH}` (if it fails, stop), then go back to Step 5
+  and run greenlight again. Do this once in this run; the second time, stop —
+  somebody else is working on this branch.
 - Then read `gh pr checks {PR_NUMBER}`. **"No checks reported yet" for
-  `PUSHED_SHA` is treated as pending — keep polling, never as success.**
+  `REVIEWED_SHA` is treated as pending — keep polling, never as success.**
   Absence of checks is never a pass.
-- All checks green for `PUSHED_SHA` → invoke /merge-pr skill (which
-  re-verifies the same head-SHA gate before merging).
-- Any check failed (even while others are still running) → read CI log,
-  attempt one fix. After pushing the fix,
-  re-capture `PUSHED_SHA=$(git rev-parse HEAD)` and restart this gate from the
-  headRefOid check — the new commit needs its own CI and must never inherit the
-  old SHA's result. If still failing → stop
+- Every check for `REVIEWED_SHA` passed or was skipped (`gh`'s `pass` and `skipping`
+  buckets) → merge, as below. Nothing else is green.
+- Any check failed or was cancelled (even while others are still running) → read the PR head again:
+  if it moved, the failure may be another commit's, so handle the moved head as
+  above. Otherwise read the CI log and attempt one fix, once in this run:
+  - A code fix. After pushing the fix, go back to Step 5, run greenlight again with
+    the same arguments, record the new `REVIEWED_SHA`, then restart this gate. This
+    planned return does not count as a moved head.
+  - A flaky job: re-run it. Nothing was pushed, so keep `REVIEWED_SHA` and restart
+    this gate with 4 new calls, counting the failed attempt as pending until the
+    new one shows up.
+
+  If CI fails again → stop
 - Still pending after the 4th call (about 10 minutes) → stop; do not merge.
 - A repo with **zero CI configured** is indistinguishable from "checks not
   registered yet" at this poll, so autopilot deliberately keeps treating it as
   pending and stops rather than auto-merging with no signal — an unattended run
-  must not merge blind. To land a genuinely CI-less repo, run `/merge-pr`
-  directly; its gate merges with an explicit `merged with no CI signal` flag.
+  must not merge blind. Say in `error` that no check was ever reported, so the
+  user can merge the PR by hand.
+
+**Merge.** First run `git diff --quiet HEAD` in the PR's worktree: a tracked
+change left there is work the merge would not contain, so stop. Then ask
+GitHub, in one query, whether the base branch has a merge queue and what CI says
+about `REVIEWED_SHA` itself (`gh pr checks` reads whatever commit is newest):
+
+    gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr={PR_NUMBER} \
+      -f sha=<REVIEWED_SHA> -f query='
+      query($owner:String!,$repo:String!,$pr:Int!,$sha:GitObjectID!){
+        repository(owner:$owner,name:$repo){
+          pullRequest(number:$pr){isMergeQueueEnabled}
+          object(oid:$sha){... on Commit{statusCheckRollup{state}}}}}' \
+      --jq '.data.repository | "\(.pullRequest.isMergeQueueEnabled) \(.object.statusCheckRollup.state)"'
+
+(`{owner}` and `{repo}` stay as written; `gh` fills them in.) Anything but
+`false SUCCESS` → stop. With a queue, `gh pr merge` only schedules the PR, and it
+could merge later, at a commit pushed after the review. On `false SUCCESS`, run
+exactly this, once, with the full SHA:
+
+    gh pr merge {PR_NUMBER} --squash --match-head-commit <REVIEWED_SHA>
+
+GitHub refuses it when the PR head is any other commit. Add no other flag:
+`--admin` and `--auto` go around the checks, and `--delete-branch` fails inside a
+worktree after the merge went through.
+
+Whatever it printed or returned, read the PR back:
+`gh pr view {PR_NUMBER} --json state,headRefOid`. Exit status 0 is not proof —
+`gh` also exits 0 when somebody else already merged the PR, at whatever commit.
+If the read fails, or still says `OPEN` after an exit 0, repeat the read (never the
+merge) up to 5 times, 10 seconds apart.
+- `MERGED` with `headRefOid` equal to `REVIEWED_SHA` → `success`.
+- Anything else → `blocked`, with `gh`'s own message in `error`. This covers a moved
+  head, a conflict, missing permission, and a repo that does not
+  allow squash merges. Do not retry, rebase, or merge another way. If no
+  read succeeded, say in `error` that the outcome is unknown.
 
 ### 7. Cleanup
-- Claude Code: do not remove the worktree yourself. `/merge-pr` leaves it for a
-  later cleanup pass (its own Step 0 on the next run, or the Orchestrator's
-  Phase 0).
+- Claude Code: do not remove the worktree or any branch. The Orchestrator's next
+  Phase 0 removes the worktree of a scheduled run; after a run-now it is the
+  user's to remove. The branches stay.
 - Codex: do not remove the worktree or local branch. The parent owns cleanup and
   performs it only after independently verifying the merge. Leave the assigned
   worktree clean and report its exact path.
@@ -301,7 +361,7 @@ Result JSON:
   "status": "success | failed | blocked",
   "github_number": <PR number or null>,
   "review_summary": {
-    "rounds": <number of review rounds>,
+    "rounds": <number of review rounds, over every greenlight run of this PR>,
     "fixed": <number of items fixed>,
     "pushed_back": <number of items pushed back>
   },
@@ -338,8 +398,9 @@ How you emit the result depends on how you were dispatched:
 - Legacy Agent dispatch (spawned directly via the Agent tool): print the same
   JSON as today (the Result JSON block above), exactly as prior versions did.
 - Codex `spawn_agent` dispatch: FINAL output MUST be exactly the result object —
-  no surrounding prose, markdown, or code fence. `success` means `/merge-pr`
-  verified `MERGED`; the parent still independently verifies before cleanup.
+  no surrounding prose, markdown, or code fence. `success` means Step 6
+  read the PR back as `MERGED`; the parent still independently verifies before
+  cleanup.
 ```
 
 ---

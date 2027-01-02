@@ -105,9 +105,8 @@ install smoke into both a throwaway `CLAUDE_CONFIG_DIR` and a throwaway
 `CODEX_HOME`.
 
 The publication fixture asserts the generated Codex tree is exactly its canary
-plus `autopilot`, `greenlight`, `handoff`, `merge-pr`, `perspective`,
-`plan-review`, and `post-mortem`. The throwaway Codex install exposed exactly
-those seven production skills, and the App protocol resolved
+plus the skills the registry includes. The throwaway Codex install exposed exactly
+the seven production skills included at the time, and the App protocol resolved
 `solopreneur:handoff` and `solopreneur:perspective` to SKILL.md paths inside
 the installed plugin cache — not the canonical tree.
 

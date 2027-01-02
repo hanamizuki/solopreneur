@@ -68,7 +68,8 @@ LOOP (max SIZE_MAX_ROUNDS rounds — S 3 / M 5 / L 10; see Sizing):
      push wakes the auto reviewers, so a ceiling captured after it sits above
      their response and that feedback is lost for good. Note that the fix
      subagent pushes at the END of the previous round, so:
-       round 1      → capture here, at loop start
+       round 1      → capture here, at loop start (or use the ceilings the
+                      caller kept from an earlier run)
        later rounds → captured in Step 3 of the previous round, immediately
                       before the fix subagent was dispatched
   2. (The previous round's fix push has already happened by this point.)
@@ -731,11 +732,15 @@ Determine whether to run **PR mode** or **Uncommitted mode** based on current re
 CURRENT_BRANCH=$(git branch --show-current)
 HAS_UNCOMMITTED=$(git status --porcelain | grep -q . && echo yes || echo no)
 # Probe PR existence for current branch (stderr suppressed; no PR → non-zero exit)
-if gh pr view --json number,state >/tmp/gl-pr.json 2>/dev/null; then
+# No file: several runs review different PRs at once, and a shared path would hand
+# one of them another's PR number.
+if PR_INFO=$(gh pr view --json number,state --jq '"\(.number) \(.state)"' 2>/dev/null); then
   PR_EXISTS=yes
-  PR_STATE=$(jq -r .state /tmp/gl-pr.json)
+  PR_NUMBER=${PR_INFO%% *}
+  PR_STATE=${PR_INFO#* }
 else
   PR_EXISTS=no
+  PR_NUMBER=none
   PR_STATE=none
 fi
 # Peek at args (case-insensitive) for the `post-commit` keyword — it forces
@@ -743,7 +748,7 @@ fi
 # RAW_ARGS = the args string from the skill invocation; the orchestrator must
 # export this before evaluating the snippet.
 HAS_POST_COMMIT_ARG=$(echo "$RAW_ARGS" | grep -iq "post-commit" && echo true || echo false)
-echo "BRANCH=$CURRENT_BRANCH UNCOMMITTED=$HAS_UNCOMMITTED PR=$PR_EXISTS/$PR_STATE POST_COMMIT_ARG=$HAS_POST_COMMIT_ARG"
+echo "BRANCH=$CURRENT_BRANCH UNCOMMITTED=$HAS_UNCOMMITTED PR=$PR_EXISTS/$PR_STATE PR_NUMBER=$PR_NUMBER POST_COMMIT_ARG=$HAS_POST_COMMIT_ARG"
 ```
 
 **Override:**
@@ -812,7 +817,7 @@ If `MODE=post-commit`, skip PR-mode pre-flight Step 2 below; do Argument Parsing
 
 ### Step 2: PR mode pre-flight (MODE=pr only)
 
-1. PR info already recorded in Step 1 (`/tmp/gl-pr.json`). Confirm state is `OPEN`; if not, stop.
+1. Step 1 printed the PR number and state. Confirm state is `OPEN`; if not, stop.
 
 2. Confirm working directory is clean:
    ```bash
@@ -820,7 +825,7 @@ If `MODE=post-commit`, skip PR-mode pre-flight Step 2 below; do Argument Parsing
    ```
    If uncommitted changes exist, ask the user whether to commit first.
 
-3. Record the PR number and repo owner/name (from `gh repo view --json owner,name`).
+3. Record the PR number Step 1 printed and the repo owner/name (from `gh repo view --json owner,name`).
 
 4. Read reviewer fallback config:
    ```bash
@@ -1787,7 +1792,8 @@ findings arrive next round" promises.
 **The fix subagent pushes, and it does so at the end of the previous round** — so
 "before the push" cannot mean "at the top of this step" for any round after the
 first. Capture the ceilings at the last moment before anything can push: round 1
-here, every later round in [Step 3](#step-3-process-feedback-via-subagent),
+here (unless the caller kept an earlier run's ceilings for it: use those), every
+later round in [Step 3](#step-3-process-feedback-via-subagent),
 immediately **before** dispatching the fix subagent. Re-capturing here on a later
 round would defeat the whole ordering, because the subagent's push already
 happened:
@@ -2380,6 +2386,8 @@ part of 3c's resolve list; they have nothing to resolve.
    ceilings now, before dispatching.** The subagent
    commits *and pushes*, and that push wakes every `auto` reviewer — so this is
    the last moment at which a ceiling is guaranteed to sit below their response.
+   Exception: when Step 0 or the pre-loop check sent this round straight here and
+   the caller kept ceilings, leave those in place, because nothing has read past them.
    Capturing at the top of the next round instead would place the ceiling above
    it, dropping that feedback from the next round and, since ceilings only rise,
    from every round after. Use the same three commands as Step 1.
@@ -2436,7 +2444,9 @@ push by itself, and its threads are picked up by the next round's Step 2 poll.
 ### Exit Conditions
 
 After each Step 3 fix-and-push, **must return to Step 1 for another round** until one of
-these conditions is met (1 and 2 only after a [range check](#step-1-trigger-reviewer)):
+these conditions is met. 1 and 2 need a closing [range check](#step-1-trigger-reviewer)
+that prints the same `headSha` as this round's Step 1 check did; with any other, the
+loop would end on a commit the gate never judged, so return to Step 1:
 
 ### 1. No new suggestions (clean pass)
 - The round classified as **`clean`** in [Step 2b](#step-2b-classify-the-round):
@@ -2449,7 +2459,15 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 ### 2. Only repeated/low-value suggestions (push-back exit)
 - All suggestions this round were already pushed back in previous rounds (same file + same topic)
 - Or all suggestions this round were evaluated as not worth fixing (with solid technical reasoning)
-- Stop fixing — end the loop
+- Stop fixing — end the loop, but only when this round triggered its reviewers
+  (Step 1) and its gate has given a verdict. A quota notice is not a verdict:
+  handle the round as `quota`, and as `timeout` when the gate stayed silent for its
+  whole window. Feedback that was already on the PR before any trigger, a window
+  another reviewer's finding closed before the gate answered, or a push-back that
+  pushed even a code comment returns to Step 1
+- Before ending, do the same final sweep as exit 1, read from the ceilings this round
+  started with rather than the ones Step 3b took: what arrived since the window
+  closed has no next round to catch it
 
 ### 3. Maximum round protection
 - Max **`SIZE_MAX_ROUNDS` rounds** — **S 3 / M 5 / L 10** by effective size (see [Sizing](#sizing-sml-risk-profile)). If exceeded, stop and notify user, let them decide whether to continue
@@ -2457,7 +2475,8 @@ these conditions is met (1 and 2 only after a [range check](#step-1-trigger-revi
 ### On exit:
 1. Notify user: "Review loop complete" + exit reason + last round's reviewer feedback
 2. Report: total rounds run, items fixed, items pushed back, which gate closed the loop,
-   which other reviewers were collected, and any leftover items from the closing sweep
+   which other reviewers were collected, any leftover items from the closing sweep, and
+   on exits 1 and 2 the full `headSha` the closing range check printed
 3. Append the **Flags** section (Inner verify loop → Flags) if anything flagged this
    run — including "no objective verifier configured for this loop"; omit it
    otherwise. On a halt, report **blocked** and reference the `halts/` payload path.

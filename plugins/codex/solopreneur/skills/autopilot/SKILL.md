@@ -55,23 +55,15 @@ Step 5: Execute
 
 Before proceeding, confirm that the execution-phase skills are available.
 
-**Co-packaged in `solopreneur`** (always present alongside this skill —
-no runtime check needed):
+Both are co-packaged in `solopreneur`, always present alongside this skill, so
+Claude Code needs no runtime check:
 - `/greenlight` — Automated PR review loop
 - `/plan-review` — Pre-implementation plan review (called by PR subagent
   after planning, in `internal` mode)
 
-**External dependency** (must be verified at runtime):
-- `/merge-pr` — PR merge workflow
-
-Verification: check if `/merge-pr` appears in the current available skills
-list (system-reminder). If it's missing, stop and tell the user what needs
-to be installed.
-
-On Codex, all three dependencies are part of the filtered publication. Verify
-that `/greenlight`, `/plan-review`, and `/merge-pr` all appear in the current
-available-skills list; if any is absent, stop before side effects and report the
-missing skill. Do not substitute an unpublished sibling skill.
+On Codex, both are part of the filtered publication. Verify that `/greenlight`
+and `/plan-review` appear in the current available-skills list; if either is
+absent, stop before side effects and report the missing skill. Do not substitute an unpublished sibling skill.
 
 ## Step 1: Understand the Task
 
@@ -427,7 +419,7 @@ the explicit worktree passes validation.
 The full lifecycle still runs, split across the two agents defined in
 `pr-subagent-template.md`: Plan Mode → `/plan-review internal` → implement + test →
 commit + push + `gh pr create` in the implement agent, then `/greenlight` → CI
-poll → `/merge-pr` → result JSON in the review agent.
+poll → merge → result JSON in the review agent.
 
 **Failure / interruption (run-now mode)**: there is no `state.json` to resume
 from. If the session crashes mid-execution, manual cleanup is required: run
@@ -607,8 +599,7 @@ fi
 7. After verified merge, probe
    `git ls-remote --heads "$PUSH_REMOTE_URL" "refs/heads/$BRANCH"` and inspect
    both its exit status and output. Only a successful empty result confirms the
-   child deleted the remote branch; a probe failure is cleanup debt. If the ref
-   still equals `WORKTREE_HEAD`, try this conditional deletion once and re-probe:
+   remote branch is gone; a probe failure is cleanup debt. If the ref still equals `WORKTREE_HEAD`, try this conditional deletion once and re-probe:
    `git push --force-with-lease="refs/heads/$BRANCH:$WORKTREE_HEAD"
    "$PUSH_REMOTE_URL" ":refs/heads/$BRANCH"`. A lease failure or surviving ref
    is cleanup debt without changing the verified merge to failure. If the
@@ -622,7 +613,7 @@ fi
 
 The Codex lifecycle is: inline implementation plan → `/plan-review internal` →
 implement + test → commit + push + PR → `/greenlight unattended` → exact-head
-CI → `/merge-pr` → parent-verified merge and cleanup → structured report.
+CI → merge → parent-verified merge and cleanup → structured report.
 There are no Codex retries, waves, schedules, Workflow calls, or implicit
 worktrees in V1.
 
@@ -656,6 +647,7 @@ Autopilot Single-PR done
 ✅ #91 feat(scope): <summary> — 2 rounds, fixed 1, pushed back 0
    merged into main
    spec: docs/loops/<YYYY-MM-DD>_<short-name>/pr1-<short>.md
+   left in place: <worktree_path> and local branch <branch>   (Claude Code only)
 ```
 
 **Post-merge acceptance reminder.** Before printing the success report, check
@@ -679,7 +671,7 @@ On block:
    pr: #<github_number>                        (only when the result carries a number)
    worktree: <worktree_path>                   (only when one was reported)
    spec: docs/loops/<YYYY-MM-DD>_<short-name>/pr1-<short>.md
-   recovery: an open PR is finished in that worktree (/greenlight, then /merge-pr);
+   recovery: an open PR is finished in that worktree (/greenlight, then merge it by hand once CI is green);
              re-run /autopilot only when no PR was opened
 ```
 

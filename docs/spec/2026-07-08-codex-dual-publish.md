@@ -427,7 +427,7 @@ byte-identical to its source and preserving Claude's Markdown-agent behavior.
 The next product priority is the `solopreneur` core. Registry and filtered
 publication work may land first only as minimum release-safety prerequisites;
 they are not a 106-skill parity project. The core execution order is Greenlight
-pull-request mode, `plan-review` and `merge-pr` dependency closure, then a
+pull-request mode, `plan-review` dependency closure, then a
 run-now single-pull-request Autopilot V1. Greenlight's other modes, Autopilot
 multi-PR and scheduling, remaining core engines, marketer domain-skill parity,
 and other specialist adapters follow in that order.
